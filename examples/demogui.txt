@@ -10,7 +10,7 @@
 #
 # Parentage is by NESTING (CREATE blocks nest inside their container).
 #
-# Run with:   python gui.py demogui.txt
+# Run with:   python gui.py examples/demogui.txt
 # (requires wxPython; on Linux also needs the wx/gtk runtime + a display.)
 # =============================================================================
 

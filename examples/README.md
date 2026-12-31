@@ -10,8 +10,8 @@ in the Notes example — are resolved next to the script's own directory):
 | `bench.txt`   | `python basic.py examples/bench.txt` | nothing (try `--jit` too) |
 
 Also useful:
-- `python basic.py testsuite.txt` — core language test suite (32 tests)
-- `python basic.py testsuite1.txt` — edge-case test suite (30 tests)
+- `python basic.py examples/testsuite.txt` — core language test suite (32 tests)
+- `python basic.py examples/testsuite1.txt` — edge-case test suite (30 tests)
 
 `demogui.txt` exercises the whole declarative GUI dialect: notebook tabs,
 inputs (entry, textarea, spinbox, slider, checkbox, radio, combobox, choice,

@@ -1,6 +1,6 @@
 # testsuite1.txt
 # PyBASIC edge-case test suite.
-# Run with: python basic.py testsuite1.txt
+# Run with: python basic.py examples/testsuite1.txt
 
 IMPORT math AS mathmod
 FROM math IMPORT sqrt, pi, floor, ceil
