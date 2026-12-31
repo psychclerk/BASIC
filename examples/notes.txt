@@ -1,0 +1,326 @@
+# notes.pyb — a multi-feature Notes application.
+# Demonstrates: nested layout, listbox + selection, entry + textarea,
+# multiple handlers, canvas drawing, dialogs, simple persistence.
+
+IMPORT gui
+IMPORT json
+IMPORT os
+
+SAVE_FILE = "notes.json"
+notes = []
+current_idx = -1
+search_text = ""
+
+# ---------- Persistence helpers ----------
+
+FUNCTION load_notes()
+    IF NOT os.path.exists(SAVE_FILE) THEN
+        RETURN []
+    END IF
+    TRY
+        f = OPEN(SAVE_FILE, "r")
+        text = f.read()
+        f.close()
+        data = json.loads(text)
+        RETURN data
+    CATCH Exception AS e
+        RETURN []
+    END TRY
+END FUNCTION
+
+SUB save_notes()
+    TRY
+        text = json.dumps(notes)
+        f = OPEN(SAVE_FILE, "w")
+        f.write(text)
+        f.close()
+        gui.MSG("Saved " + STR(LEN(notes)) + " note(s)", "Saved")
+    CATCH Exception AS e
+        gui.ERROR("Save failed: " + STR(e), "Save Error")
+    END TRY
+END SUB
+
+SUB refresh_list()
+    items = []
+    st = LOWER(search_text)
+    FOR n IN notes DO
+        title = n["title"]
+        IF st == "" OR INSTR(LOWER(title), st) > 0 THEN
+            items = items + [title]
+        END IF
+    END FOR
+    notes_list.ITEMS = items
+    notes_list.SEL = -1
+END SUB
+
+FUNCTION LOWER(s)
+    # simple lowercase via str method
+    RETURN s.lower()
+END FUNCTION
+
+FUNCTION INSTR(s, sub)
+    RETURN s.find(sub)
+END FUNCTION
+
+# ---------- Handlers ----------
+
+SUB on_new()
+    notes = notes + [{"title": "Untitled", "body": ""}]
+    refresh_list()
+    notes_list.SEL = LEN(notes) - 1
+    on_select()
+    title_entry.VALUE = "Untitled"
+    title_entry.FOCUS = TRUE
+    status_label.TEXT = "New note created"
+END SUB
+
+SUB on_select()
+    idx = notes_list.SEL
+    IF idx < 0 OR idx >= LEN(notes) THEN
+        RETURN
+    END IF
+    current_idx = idx
+    title_entry.VALUE = notes[idx]["title"]
+    body_area.VALUE = notes[idx]["body"]
+    status_label.TEXT = "Editing: " + notes[idx]["title"]
+END SUB
+
+SUB on_title_change()
+    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+        RETURN
+    END IF
+    notes[current_idx]["title"] = title_entry.VALUE
+    refresh_list()
+    status_label.TEXT = "Title updated"
+END SUB
+
+SUB on_body_change()
+    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+        RETURN
+    END IF
+    notes[current_idx]["body"] = body_area.VALUE
+    status_label.TEXT = "Body updated"
+END SUB
+
+SUB on_delete()
+    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+        gui.MSG("No note selected", "Delete")
+        RETURN
+    END IF
+    ok = gui.ASK("Delete '" + notes[current_idx]["title"] + "'?", "Confirm Delete")
+    IF NOT ok THEN
+        RETURN
+    END IF
+    new_list = []
+    FOR i = 0, LEN(notes) - 1 DO
+        IF i != current_idx THEN
+            new_list = new_list + [notes[i]]
+        END IF
+    END FOR
+    notes = new_list
+    current_idx = -1
+    title_entry.VALUE = ""
+    body_area.VALUE = ""
+    refresh_list()
+    status_label.TEXT = "Deleted"
+END SUB
+
+SUB on_save()
+    IF current_idx >= 0 AND current_idx < LEN(notes) THEN
+        notes[current_idx]["title"] = title_entry.VALUE
+        notes[current_idx]["body"] = body_area.VALUE
+    END IF
+    save_notes()
+    status_label.TEXT = "Saved to " + SAVE_FILE
+END SUB
+
+SUB on_load()
+    notes = load_notes()
+    refresh_list()
+    IF LEN(notes) > 0 THEN
+        notes_list.SEL = 0
+        on_select()
+    END IF
+    status_label.TEXT = "Loaded " + STR(LEN(notes)) + " note(s)"
+END SUB
+
+SUB on_about()
+    gui.MSG("PyBASIC Notes\n\nA demo of the gui.py dialect.\n\nFeatures:\n- Multi-container layout\n- List selection + editing\n- JSON persistence\n- Canvas drawing", "About Notes")
+END SUB
+
+SUB on_search()
+    search_text = search_entry.VALUE
+    refresh_list()
+    IF notes_list.ITEM_COUNT > 0 THEN
+        notes_list.SEL = 0
+    END IF
+    status_label.TEXT = "Search: " + search_text
+END SUB
+
+SUB on_search_clear()
+    search_entry.VALUE = ""
+    search_text = ""
+    refresh_list()
+    status_label.TEXT = "Search cleared"
+END SUB
+
+SUB on_canvas_click(x, y)
+    cv.CIRCLE(x, y, 6, "#569cd6", "#ffffff")
+    cv.TEXT(x + 10, y, "(" + STR(x) + "," + STR(y) + ")")
+    status_label.TEXT = "Drew at " + STR(x) + ", " + STR(y)
+END SUB
+
+# ---------- GUI ----------
+
+CREATE WINDOW main
+    TITLE = "PyBASIC Notes"
+    WIDTH = 900
+    HEIGHT = 620
+
+    CREATE VBOX root
+        PADDING = 8
+        SPACING = 6
+
+        # ---- Toolbar row ----
+        CREATE HBOX toolbar
+            SPACING = 6
+
+            CREATE BUTTON btn_new
+                TEXT = "New"
+                ON CLICK DO
+                    on_new()
+                END ON
+            END CREATE
+
+            CREATE BUTTON btn_load
+                TEXT = "Load"
+                ON CLICK DO
+                    on_load()
+                END ON
+            END CREATE
+
+            CREATE BUTTON btn_save
+                TEXT = "Save"
+                ON CLICK DO
+                    on_save()
+                END ON
+            END CREATE
+
+            CREATE BUTTON btn_delete
+                TEXT = "Delete"
+                ON CLICK DO
+                    on_delete()
+                END ON
+            END CREATE
+
+            CREATE BUTTON btn_about
+                TEXT = "About"
+                ON CLICK DO
+                    on_about()
+                END ON
+            END CREATE
+        END CREATE
+
+        # ---- Main area: split into left (search + list) and right (edit) ----
+        CREATE HBOX main_area
+            SPACING = 8
+            EXPAND = TRUE
+            FILL = "both"
+
+            # ---- Left panel: search + notes list ----
+            CREATE VBOX left_panel
+                SPACING = 4
+                WEIGHT = 1
+
+                CREATE LABEL search_label
+                    TEXT = "Search"
+                    FONT = "Segoe UI 10 bold"
+                END CREATE
+
+                CREATE ENTRY search_entry
+                    PLACEHOLDER = "filter notes..."
+                    ON CHANGE DO
+                        on_search()
+                    END ON
+                END CREATE
+
+                CREATE LISTBOX notes_list
+                    ITEMS = []
+                    EXPAND = TRUE
+                    FILL = "both"
+                    ON SELECT DO
+                        on_select()
+                    END ON
+                END CREATE
+            END CREATE
+
+            # ---- Right panel: editor ----
+            CREATE VBOX right_panel
+                SPACING = 4
+                WEIGHT = 2
+
+                CREATE LABEL title_label
+                    TEXT = "Title"
+                    FONT = "Segoe UI 10 bold"
+                END CREATE
+
+                CREATE ENTRY title_entry
+                    PLACEHOLDER = "note title"
+                    ON CHANGE DO
+                        on_title_change()
+                    END ON
+                END CREATE
+
+                CREATE LABEL body_label
+                    TEXT = "Body"
+                    FONT = "Segoe UI 10 bold"
+                END CREATE
+
+                CREATE TEXTAREA body_area
+                    ROWS = 15
+                    COLS = 40
+                    EXPAND = TRUE
+                    FILL = "both"
+                    WRAP = "word"
+                    ON CHANGE DO
+                        on_body_change()
+                    END ON
+                END CREATE
+
+                CREATE LABEL cv_label
+                    TEXT = "Canvas (click to draw)"
+                    FONT = "Segoe UI 10 bold"
+                END CREATE
+
+                CREATE CANVAS cv
+                    WIDTH = 700
+                    HEIGHT = 80
+                    BG = "#1a1a1a"
+                    ON CLICK_AT DO
+                        on_canvas_click()
+                    END ON
+                END CREATE
+            END CREATE
+        END CREATE
+
+        # ---- Status bar ----
+        CREATE LABEL status_label
+            TEXT = "Ready"
+            FG = "#888888"
+            FONT = "Segoe UI 9"
+            FILL = "x"
+        END CREATE
+    END CREATE
+END CREATE
+
+# ---------- Initialization ----------
+
+notes = load_notes()
+IF LEN(notes) == 0 THEN
+    notes = [{"title": "Welcome", "body": "This is your first note. Edit it, add more, or clear the list."}]
+END IF
+
+gui.SHOW(main)
+on_load()
+
+gui.RUN()

@@ -1297,6 +1297,10 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         else:
             _hide(wx_w)
         return
+    if name_up == "FOCUS":
+        if bool(value):
+            _safe(wx_w.SetFocus)
+        return
 
     # ---- geometry ----
     if name_up == "WIDTH":
@@ -8011,6 +8015,9 @@ def preprocess(source, evaluator, env):
 def run_gui(source, filename="<gui>"):
     """Parse + run a PyBASIC GUI script with CREATE preprocessed."""
     global _evaluator, _env
+
+    # Relative paths (saves, data files) resolve next to the script.
+    basic._chdir_to_script(filename)
 
     # 1. Reset global state (both the original dicts and the wx registry).
     _windows.clear()

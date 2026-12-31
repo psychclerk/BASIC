@@ -1,0 +1,445 @@
+# benchmark.txt
+# PyBASIC benchmark suite.
+# Run with: python basic.py benchmark.txt
+#
+# Each benchmark prints its name and elapsed seconds. Lower is better.
+# Compare runs to measure the effect of interpreter changes.
+
+IMPORT time AS tm
+
+# ---------------------------------------------------------------
+# Timing harness
+# ---------------------------------------------------------------
+results = []
+
+SUB bench(name, fn)
+    # Warm up once (so first-call JIT / cache effects don't skew).
+    fn()
+    start = tm.perf_counter()
+    fn()
+    elapsed = tm.perf_counter() - start
+    results = results + [(name, elapsed)]
+    PRINT name + ": " + str(round(elapsed, 4)) + "s"
+END SUB
+
+# ---------------------------------------------------------------
+# 1. Tight numeric loop (arithmetic throughput)
+# ---------------------------------------------------------------
+SUB bench_numeric_loop()
+    total = 0
+    FOR i = 1, 100000 DO
+        total = total + i
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 2. While-loop overhead
+# ---------------------------------------------------------------
+SUB bench_while_loop()
+    i = 0
+    total = 0
+    WHILE i < 100000 DO
+        total = total + i
+        i = i + 1
+    END WHILE
+END SUB
+
+# ---------------------------------------------------------------
+# 3. Function call overhead
+# ---------------------------------------------------------------
+SUB inc(x)
+    RETURN x + 1
+END SUB
+
+SUB bench_function_calls()
+    total = 0
+    FOR i = 1, 50000 DO
+        total = inc(total)
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 4. Recursive function (Fibonacci, small n)
+# ---------------------------------------------------------------
+SUB fib(n)
+    IF n < 2 THEN
+        RETURN n
+    END IF
+    RETURN fib(n - 1) + fib(n - 2)
+END SUB
+
+SUB bench_recursion()
+    x = fib(20)
+END SUB
+
+# ---------------------------------------------------------------
+# 5. List building and iteration
+# ---------------------------------------------------------------
+SUB bench_list_ops()
+    xs = []
+    FOR i = 1, 20000 DO
+        xs = xs + [i]
+    END FOR
+    total = 0
+    FOR x IN xs DO
+        total = total + x
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 6. List comprehension
+# ---------------------------------------------------------------
+SUB bench_comprehension()
+    xs = [i * 2 FOR i IN range(20000)]
+    evens = [x FOR x IN xs IF x % 4 == 0]
+END SUB
+
+# ---------------------------------------------------------------
+# 7. Dict operations
+# ---------------------------------------------------------------
+SUB bench_dict_ops()
+    d = {}
+    FOR i = 1, 10000 DO
+        d[str(i)] = i
+    END FOR
+    total = 0
+    FOR i = 1, 10000 DO
+        total = total + d[str(i)]
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 8. String concatenation
+# ---------------------------------------------------------------
+SUB bench_string_concat()
+    s = ""
+    FOR i = 1, 5000 DO
+        s = s + "x"
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 9. String interpolation
+# ---------------------------------------------------------------
+SUB bench_string_interp()
+    s = ""
+    FOR i = 1, 5000 DO
+        s = "item-${i}"
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 10. List indexing and slicing
+# ---------------------------------------------------------------
+SUB bench_indexing()
+    xs = range(10000)
+    total = 0
+    FOR i = 0, 9999 DO
+        total = total + xs[i]
+    END FOR
+    FOR i = 0, 100 DO
+        sliced = xs[i:i + 100]
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 11. Nested loops (multiplicative)
+# ---------------------------------------------------------------
+SUB bench_nested_loops()
+    total = 0
+    FOR i = 1, 300 DO
+        FOR j = 1, 300 DO
+            total = total + i * j
+        END FOR
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 12. Sorting
+# ---------------------------------------------------------------
+SUB bench_sort()
+    xs = []
+    FOR i = 1, 5000 DO
+        xs = xs + [(i * 7919) % 5000]
+    END FOR
+    ys = sorted(xs)
+END SUB
+
+# ---------------------------------------------------------------
+# 13. Class instantiation and method calls
+# ---------------------------------------------------------------
+CLASS Counter
+    SUB new()
+        self.n = 0
+    END SUB
+    SUB inc()
+        self.n = self.n + 1
+    END SUB
+    SUB get()
+        RETURN self.n
+    END SUB
+END CLASS
+
+SUB bench_class_methods()
+    c = Counter()
+    FOR i = 1, 20000 DO
+        c.inc()
+    END FOR
+    result = c.get()
+END SUB
+
+# ---------------------------------------------------------------
+# 14. Class with inheritance
+# ---------------------------------------------------------------
+CLASS Base
+    SUB new()
+        self.v = 1
+    END SUB
+    SUB value()
+        RETURN self.v
+    END SUB
+END CLASS
+
+CLASS Derived EXTENDS Base
+    SUB value()
+        RETURN super.value() + 1
+    END SUB
+END CLASS
+
+SUB bench_inheritance()
+    total = 0
+    FOR i = 1, 10000 DO
+        d = Derived()
+        total = total + d.value()
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 15. Exceptions (raise/catch)
+# ---------------------------------------------------------------
+SUB thrower()
+    RAISE ValueError("x")
+END SUB
+
+SUB bench_exceptions()
+    count = 0
+    FOR i = 1, 2000 DO
+        TRY
+            thrower()
+        CATCH ValueError
+            count = count + 1
+        END TRY
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 16. Lambda calls
+# ---------------------------------------------------------------
+SUB bench_lambdas()
+    f = LAMBDA x: x * 2 + 1
+    total = 0
+    FOR i = 1, 50000 DO
+        total = total + f(i)
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 17. Map / filter pipelines
+# ---------------------------------------------------------------
+SUB bench_map_filter()
+    xs = range(10000)
+    ys = map(LAMBDA x: x * 2, xs)
+    zs = filter(LAMBDA x: x % 3 == 0, ys)
+END SUB
+
+# ---------------------------------------------------------------
+# 18. Tuple creation and unpacking
+# ---------------------------------------------------------------
+SUB pair(a, b)
+    RETURN a, b
+END SUB
+
+SUB bench_tuples()
+    total = 0
+    FOR i = 1, 20000 DO
+        a, b = pair(i, i + 1)
+        total = total + a + b
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 19. Switch statement
+# ---------------------------------------------------------------
+SUB classify(n)
+    SWITCH n
+        CASE 0
+            RETURN "zero"
+        CASE 1, 2, 3
+            RETURN "small"
+        CASE 4..100
+            RETURN "medium"
+        CASE ELSE
+            RETURN "large"
+    END SWITCH
+END SUB
+
+SUB bench_switch()
+    total = 0
+    FOR i = 0, 20000 DO
+        r = classify(i % 200)
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 20. Deep recursion (stack behavior)
+# ---------------------------------------------------------------
+SUB countdown(n)
+    IF n <= 0 THEN
+        RETURN 0
+    END IF
+    RETURN countdown(n - 1)
+END SUB
+
+SUB bench_deep_recursion()
+    x = countdown(500)
+END SUB
+
+# ---------------------------------------------------------------
+# 21. Closure creation
+# ---------------------------------------------------------------
+SUB make_adder(n)
+    SUB add(x)
+        RETURN x + n
+    END SUB
+    RETURN add
+END SUB
+
+SUB bench_closures()
+    total = 0
+    FOR i = 1, 5000 DO
+        f = make_adder(i)
+        total = total + f(1)
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 22. Numeric for with step
+# ---------------------------------------------------------------
+SUB bench_for_step()
+    total = 0
+    FOR i = 0, 100000, 2 DO
+        total = total + i
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 23. Nested data structure traversal
+# ---------------------------------------------------------------
+SUB bench_nested_data()
+    data = {}
+    FOR i = 1, 100 DO
+        data[str(i)] = {"a": i, "b": i * 2, "c": [i, i + 1, i + 2]}
+    END FOR
+    total = 0
+    FOR k, v IN data DO
+        total = total + v["a"] + v["b"] + v["c"][0]
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 24. Bitwise operations
+# ---------------------------------------------------------------
+SUB bench_bitwise()
+    x = 0
+    FOR i = 1, 100000 DO
+        x = x | i
+    END FOR
+END SUB
+
+# ---------------------------------------------------------------
+# 25. Combined realistic workload
+# ---------------------------------------------------------------
+SUB bench_combined()
+    # Build a dataset
+    records = []
+    FOR i = 1, 2000 DO
+        records = records + [{"id": i, "score": (i * 37) % 100}]
+    END FOR
+
+    # Filter high scores
+    high = [r FOR r IN records IF r["score"] >= 50]
+
+    # Sort by score descending
+    ranked = sorted(high, key = LAMBDA r: -r["score"])
+
+    # Compute total
+    total = 0
+    FOR r IN ranked DO
+        total = total + r["score"]
+    END FOR
+
+    # Build a lookup dict
+    by_id = {r["id"]: r["score"] FOR r IN ranked}
+END SUB
+
+# ---------------------------------------------------------------
+# Driver
+# ---------------------------------------------------------------
+PRINT "=========================================="
+PRINT "PyBASIC benchmark suite"
+PRINT "=========================================="
+
+bench("numeric_loop", bench_numeric_loop)
+bench("while_loop", bench_while_loop)
+bench("function_calls", bench_function_calls)
+bench("recursion_fib20", bench_recursion)
+bench("list_ops", bench_list_ops)
+bench("comprehension", bench_comprehension)
+bench("dict_ops", bench_dict_ops)
+bench("string_concat", bench_string_concat)
+bench("string_interp", bench_string_interp)
+bench("indexing", bench_indexing)
+bench("nested_loops", bench_nested_loops)
+bench("sort", bench_sort)
+bench("class_methods", bench_class_methods)
+bench("inheritance", bench_inheritance)
+bench("exceptions", bench_exceptions)
+bench("lambdas", bench_lambdas)
+bench("map_filter", bench_map_filter)
+bench("tuples", bench_tuples)
+bench("switch", bench_switch)
+bench("deep_recursion", bench_deep_recursion)
+bench("closures", bench_closures)
+bench("for_step", bench_for_step)
+bench("nested_data", bench_nested_data)
+bench("bitwise", bench_bitwise)
+bench("combined", bench_combined)
+
+PRINT "=========================================="
+PRINT "Benchmark summary"
+PRINT "=========================================="
+
+total_time = 0
+slowest_name = ""
+slowest_time = 0
+fastest_name = ""
+fastest_time = 999999
+
+FOR r IN results DO
+    name = r[0]
+    t = r[1]
+    total_time = total_time + t
+    IF t > slowest_time THEN
+        slowest_time = t
+        slowest_name = name
+    END IF
+    IF t < fastest_time THEN
+        fastest_time = t
+        fastest_name = name
+    END IF
+END FOR
+
+PRINT "Total: " + str(round(total_time, 4)) + "s"
+PRINT "Slowest: " + slowest_name + " (" + str(round(slowest_time, 4)) + "s)"
+PRINT "Fastest: " + fastest_name + " (" + str(round(fastest_time, 4)) + "s)"
+PRINT "=========================================="

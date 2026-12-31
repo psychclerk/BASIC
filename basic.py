@@ -1996,6 +1996,8 @@ class Evaluator:
             if ndigits is None: return round(x)
             return round(x, ndigits)
         def builtin_isinstance(x, cls):
+            # Uppercase casts shadow the Python types (INT is builtin_int),
+            # so map them back for the documented ISINSTANCE(x, INT) form.
             cast_map = {builtin_int: int, builtin_str: str,
                         builtin_float: float, builtin_bool: bool}
             if cls in cast_map:
@@ -2679,9 +2681,19 @@ class Evaluator:
         return value
 
 # ==================== PROGRAM RUNNER ====================
+def _chdir_to_script(filename):
+    """Resolve relative paths (OPEN, saves, imports) against the script's
+    own directory rather than the directory basic.py was launched from."""
+    try:
+        if filename and os.path.isfile(filename):
+            os.chdir(os.path.dirname(os.path.abspath(filename)))
+    except OSError:
+        pass
+
 def run_source(source, filename="<stdin>", evaluator=None):
     # Detect GUI scripts — they contain CREATE / END CREATE blocks that need
     # preprocessing before this parser can handle them. Delegate to gui.py.
+    _chdir_to_script(filename)
     if "IMPORT gui" in source or "IMPORT GUI" in source:
         try:
             import gui as _gui_mod
@@ -2723,6 +2735,7 @@ def main():
     except OSError as e:
         print(f"Cannot read file: {e}", file=sys.stderr)
         sys.exit(1)
+    _chdir_to_script(path)
     if use_jit:
         try:
             jit_run(source, path)
