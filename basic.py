@@ -907,6 +907,7 @@ class Lexer:
     def read_string(self, quote_char):
         start_line = self.line; start_col = self.col; self.advance()
         parts = []; current_literal = ""; source = self.source; n = len(source)
+        closed = False
         while self.pos < n:
             ch = source[self.pos]
             if ch == '\\':
@@ -950,9 +951,11 @@ class Lexer:
                     current_literal += self.advance()
                 else:
                     parts.append(('interp', expr_str.strip()))
-            elif ch == quote_char: self.advance(); break
+            elif ch == quote_char: closed = True; self.advance(); break
             elif ch == '\n': raise LexerError("Unterminated string", start_line, start_col)
             else: current_literal += self.advance()
+        if not closed and quote_char == "'":
+            raise LexerError("Unterminated string", start_line, start_col)
         if current_literal: parts.append(('literal', current_literal))
         return parts
     def read_raw_string(self, quote_char):
@@ -1198,15 +1201,26 @@ class Lexer:
                 continue
             if ch == '"' or ch == "'":
                 is_raw = False
+                r_tok = None
                 if (tokens and tokens[-1].tok_type == TokenType.IDENTIFIER and tokens[-1].value == 'r'):
-                    is_raw = True; tokens.pop()
+                    is_raw = True; r_tok = tokens.pop()
                 if ch == '"' and self.peek(1) == '"' and self.peek(2) == '"':
                     if is_raw: parts = self.read_raw_multiline_string()
                     else: parts = self.read_multiline_string()
                     tokens.append(Token(TokenType.MULTILINE_STRING, parts, line, col))
                 else:
-                    if is_raw: parts = self.read_raw_string(ch)
-                    else: parts = self.read_string(ch)
+                    try:
+                        if is_raw: parts = self.read_raw_string(ch)
+                        else: parts = self.read_string(ch)
+                    except LexerError as e:
+                        # An unterminated single-quoted "string" is an
+                        # apostrophe comment — skip the rest of the line.
+                        if ch == "'" and e.message == "Unterminated string":
+                            if r_tok is not None: tokens.append(r_tok)
+                            while self.pos < n and source[self.pos] != '\n':
+                                self.advance()
+                            continue
+                        raise
                     tokens.append(Token(TokenType.STRING, parts, line, col))
                 continue
             if ch.isalpha() or ch == '_':
@@ -1982,7 +1996,31 @@ class Evaluator:
             if ndigits is None: return round(x)
             return round(x, ndigits)
         def builtin_isinstance(x, cls):
+            cast_map = {builtin_int: int, builtin_str: str,
+                        builtin_float: float, builtin_bool: bool}
+            if cls in cast_map:
+                cls = cast_map[cls]
+            if isinstance(cls, PyLuaClass):
+                if isinstance(x, PyLuaInstance):
+                    return cls in x.class_.compute_mro()
+                return False
+            if isinstance(cls, tuple):
+                return any(builtin_isinstance(x, c) for c in cls)
             return isinstance(x, cls)
+        def builtin_issubclass(a, b):
+            if isinstance(a, PyLuaClass) or isinstance(b, PyLuaClass):
+                a_mro = a.compute_mro() if isinstance(a, PyLuaClass) else [a]
+                b_list = list(b) if isinstance(b, tuple) else [b]
+                for c in a_mro:
+                    if isinstance(c, PyLuaClass):
+                        if c in b_list:
+                            return True
+                    elif isinstance(c, type) and any(
+                            isinstance(t, type) and issubclass(c, t)
+                            for t in b_list):
+                        return True
+                return False
+            return issubclass(a, b)
         def builtin_hasattr(x, name):
             try:
                 getattr(x, name); return True
@@ -2029,7 +2067,8 @@ class Evaluator:
             'reversed': builtin_reversed, 'list': builtin_list, 'tuple': builtin_tuple,
             'dict': builtin_dict, 'set': builtin_set, 'ord': builtin_ord, 'chr': builtin_chr,
             'hex': builtin_hex, 'bin': builtin_bin, 'round': builtin_round,
-            'isinstance': builtin_isinstance, 'hasattr': builtin_hasattr, 'getattr': builtin_getattr,
+            'isinstance': builtin_isinstance, 'issubclass': builtin_issubclass,
+            'hasattr': builtin_hasattr, 'getattr': builtin_getattr,
             'callable': builtin_callable, 'iter': builtin_iter, 'next': builtin_next,
             'id': builtin_id, 'hash': builtin_hash, 'repr': builtin_repr,
             'any': builtin_any, 'all': builtin_all, 'open': builtin_open,
@@ -3693,6 +3732,7 @@ PRINT = _jit_builtins.print
 LEN = _jit_builtins.len
 TYPE = _jit_builtins.type
 ISINSTANCE = _jit_builtins.isinstance
+ISSUBCLASS = _jit_builtins.issubclass
 RANGE = _jit_builtins.range
 INT = _jit_builtins.int
 FLOAT = _jit_builtins.float
