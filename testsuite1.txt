@@ -1,0 +1,1207 @@
+# testsuite1.txt
+# PyBASIC edge-case test suite.
+# Run with: python basic.py testsuite1.txt
+
+IMPORT math AS mathmod
+FROM math IMPORT sqrt, pi, floor, ceil
+
+# ---------------------------------------------------------------
+# Harness
+# ---------------------------------------------------------------
+passed = 0
+failed = 0
+failures = []
+
+SUB run_test(name, fn)
+    TRY
+        fn()
+        passed = passed + 1
+    CATCH AssertionError AS e
+        failed = failed + 1
+        failures = failures + [name + ": " + str(e)]
+    CATCH PyBASICException AS e
+        failed = failed + 1
+        failures = failures + [name + ": unexpected " + str(e)]
+    END TRY
+END SUB
+
+SUB eq(actual, expected, label)
+    IF actual != expected THEN
+        ASSERT FALSE, label + " expected " + str(expected) + " got " + str(actual)
+    END IF
+END SUB
+
+SUB is_true(value, label)
+    IF NOT value THEN
+        ASSERT FALSE, label
+    END IF
+END SUB
+
+SUB raises(fn, exc_name, label)
+    caught_type = NULL
+    TRY
+        fn()
+    CATCH AssertionError
+        ASSERT FALSE, label + " (test asserted instead of raising " + exc_name + ")"
+    CATCH ValueError
+        caught_type = "ValueError"
+    CATCH TypeError
+        caught_type = "TypeError"
+    CATCH IndexError
+        caught_type = "IndexError"
+    CATCH KeyError
+        caught_type = "KeyError"
+    CATCH ZeroDivisionError
+        caught_type = "ZeroDivisionError"
+    CATCH PyBASICException
+        caught_type = "PyBASICException"
+    END TRY
+    IF caught_type == NULL THEN
+        ASSERT FALSE, label + " (did not raise " + exc_name + ")"
+    END IF
+    IF caught_type != exc_name THEN
+        ASSERT FALSE, label + " (raised " + caught_type + ", expected " + exc_name + ")"
+    END IF
+END SUB
+
+# ---------------------------------------------------------------
+# 1. Empty collections
+# ---------------------------------------------------------------
+SUB test_empty_collections()
+    eq([], [], "empty list eq")
+    eq(LEN([]), 0, "empty list len")
+    eq(tuple([]), tuple([]), "empty tuple eq")
+    eq(LEN(tuple([])), 0, "empty tuple len")
+    eq({}, {}, "empty dict eq")
+    eq(LEN({}), 0, "empty dict len")
+    eq(set([]), set([]), "empty set eq")
+    eq(LEN(set([])), 0, "empty set len")
+
+    total = 0
+    FOR x IN [] DO
+        total = total + 1
+    END FOR
+    eq(total, 0, "for over empty list")
+
+    total = 0
+    FOR i = 1, 0 DO
+        total = total + 1
+    END FOR
+    eq(total, 0, "for numeric empty range")
+END SUB
+
+# ---------------------------------------------------------------
+# 2. Single-element collections
+# ---------------------------------------------------------------
+SUB test_single_element()
+    eq([42], [42], "single list")
+    eq(LEN([42]), 1, "single list len")
+    eq([42][0], 42, "single list index")
+    eq([42][-1], 42, "single list negative index")
+    eq((7,), (7,), "single tuple")
+    eq({"k": "v"}, {"k": "v"}, "single dict")
+    eq({"k": "v"}["k"], "v", "single dict get")
+    eq(LEN({"k": "v"}), 1, "single dict len")
+    eq(set([1]), set([1]), "single set")
+END SUB
+
+# ---------------------------------------------------------------
+# 3. Nested collections
+# ---------------------------------------------------------------
+SUB test_nested()
+    m = [[1, 2], [3, 4], [5, 6]]
+    eq(m[0][0], 1, "nested 0 0")
+    eq(m[1][1], 4, "nested 1 1")
+    eq(m[2][0], 5, "nested 2 0")
+    eq(m[0], [1, 2], "nested row 0")
+
+    d = {"a": {"b": {"c": 99}}}
+    eq(d["a"]["b"]["c"], 99, "deep dict")
+    d["a"]["b"]["c"] = 100
+    eq(d["a"]["b"]["c"], 100, "deep dict assign")
+
+    people = [{"name": "alice", "age": 30}, {"name": "bob", "age": 25}]
+    eq(people[0]["name"], "alice", "list of dicts 0")
+    eq(people[1]["age"], 25, "list of dicts 1")
+
+    groups = {"odd": [1, 3, 5], "even": [2, 4, 6]}
+    eq(groups["odd"][1], 3, "dict of lists")
+    eq(LEN(groups["even"]), 3, "dict of lists len")
+END SUB
+
+# ---------------------------------------------------------------
+# 4. Numeric for edge cases
+# ---------------------------------------------------------------
+SUB test_for_numeric_edges()
+    total = 0
+    FOR i = 5, 5 DO
+        total = total + i
+    END FOR
+    eq(total, 5, "for single iteration")
+
+    total = 0
+    FOR i = 5, 5, -1 DO
+        total = total + i
+    END FOR
+    eq(total, 5, "for neg step single iteration")
+
+    count = 0
+    FOR i = 1, 10, 100 DO
+        count = count + 1
+    END FOR
+    eq(count, 1, "for step larger than range")
+
+    count = 0
+    FOR i = 5, 1 DO
+        count = count + 1
+    END FOR
+    eq(count, 0, "for descending positive step")
+
+    count = 0
+    FOR i = 1, 5, -1 DO
+        count = count + 1
+    END FOR
+    eq(count, 0, "for ascending negative step")
+
+    out = []
+    FOR i = 1, 3 DO
+        out = out + [i]
+    END FOR
+    eq(out, [1, 2, 3], "for ascending values")
+
+    out = []
+    FOR i = 3, 1, -1 DO
+        out = out + [i]
+    END FOR
+    eq(out, [3, 2, 1], "for descending values")
+END SUB
+
+# ---------------------------------------------------------------
+# 5. While edge cases
+# ---------------------------------------------------------------
+SUB test_while_edges()
+    count = 0
+    WHILE FALSE DO
+        count = count + 1
+    END WHILE
+    eq(count, 0, "while false never enters")
+
+    count = 0
+    WHILE TRUE DO
+        count = count + 1
+        BREAK
+    END WHILE
+    eq(count, 1, "while break first iteration")
+
+    outer = 0
+    inner = 0
+    i = 0
+    WHILE i < 3 DO
+        outer = outer + 1
+        j = 0
+        WHILE j < 5 DO
+            inner = inner + 1
+            IF j == 1 THEN
+                BREAK
+            END IF
+            j = j + 1
+        END WHILE
+        i = i + 1
+    END WHILE
+    eq(outer, 3, "nested while outer count")
+    eq(inner, 6, "nested while inner count")
+END SUB
+
+# ---------------------------------------------------------------
+# 6. Recursion
+# ---------------------------------------------------------------
+SUB test_recursion()
+    FUNCTION fact(n)
+        IF n <= 1 THEN
+            RETURN 1
+        END IF
+        RETURN n * fact(n - 1)
+    END FUNCTION
+    eq(fact(0), 1, "fact 0")
+    eq(fact(1), 1, "fact 1")
+    eq(fact(5), 120, "fact 5")
+    eq(fact(10), 3628800, "fact 10")
+
+    FUNCTION fib(n)
+        IF n < 2 THEN
+            RETURN n
+        END IF
+        RETURN fib(n - 1) + fib(n - 2)
+    END FUNCTION
+    eq(fib(0), 0, "fib 0")
+    eq(fib(1), 1, "fib 1")
+    eq(fib(10), 55, "fib 10")
+
+    FUNCTION is_even(n)
+        IF n == 0 THEN
+            RETURN TRUE
+        END IF
+        RETURN is_odd(n - 1)
+    END FUNCTION
+    FUNCTION is_odd(n)
+        IF n == 0 THEN
+            RETURN FALSE
+        END IF
+        RETURN is_even(n - 1)
+    END FUNCTION
+    is_true(is_even(10), "is_even 10")
+    is_true(is_odd(7), "is_odd 7")
+    is_true(NOT is_even(7), "not is_even 7")
+END SUB
+
+# ---------------------------------------------------------------
+# 7. Operator precedence traps
+# ---------------------------------------------------------------
+SUB test_precedence()
+    eq(2 + 3 * 4, 14, "mul before add")
+    eq((2 + 3) * 4, 20, "parens override")
+    eq(2 * 3 ** 2, 18, "power before mul")
+    eq((2 * 3) ** 2, 36, "parens before power")
+    eq(2 ** 3 ** 2, 512, "power right-assoc")
+    eq(-2 ** 2, -4, "unary minus vs power")
+    eq(10 - 3 - 2, 5, "left-assoc sub")
+    eq(100 / 10 / 2, 5.0, "left-assoc div")
+    eq(1 + 2 == 3, TRUE, "add before eq")
+    eq(NOT FALSE AND FALSE, FALSE, "not before and")
+    eq(TRUE OR FALSE AND FALSE, TRUE, "and before or")
+    eq(1 < 2 AND 3 < 4, TRUE, "comparisons with and")
+    eq(1 | 2 == 3, TRUE, "bitwise-or vs eq")
+END SUB
+
+# ---------------------------------------------------------------
+# 8. String edge cases
+# ---------------------------------------------------------------
+SUB test_string_edges()
+    eq("", "", "empty string eq")
+    eq(LEN(""), 0, "empty string len")
+    eq("a" * 3, "aaa", "string repeat")
+    eq("abc" + "", "abc", "concat empty right")
+    eq("" + "abc", "abc", "concat empty left")
+    eq("abc" [1], "b", "middle char")
+    eq("abc" [-1], "c", "last char negative")
+    eq("abcdef" [1:4], "bcd", "substring")
+    eq("abcdef" [::2], "ace", "step slice")
+    eq("abcdef" [::-1], "fedcba", "reverse string")
+    eq("abc" [:2], "ab", "open start")
+    eq("abc" [1:], "bc", "open end")
+    eq("a" IN "abc", TRUE, "char in string")
+    eq("z" IN "abc", FALSE, "char not in string")
+    eq("bc" IN "abc", TRUE, "substring in string")
+    eq("abc" == "abc", TRUE, "string eq")
+    eq("abc" < "abd", TRUE, "string lt")
+    eq("" < "a", TRUE, "empty lt nonempty")
+END SUB
+
+# ---------------------------------------------------------------
+# 9. String interpolation edge cases
+# ---------------------------------------------------------------
+SUB test_interpolation_edges()
+    n = 42
+    eq("${n}", "42", "simple interp")
+    eq("a${n}b", "a42b", "interp with surrounding")
+    eq("${n}${n}", "4242", "two interps")
+    eq("${1 + 2}", "3", "interp expression")
+    eq("${n * 2}", "84", "interp uses var")
+    s = "world"
+    eq("hello ${s}", "hello world", "interp string var")
+    eq("${[1,2,3]}", "[1, 2, 3]", "interp list")
+    eq("nested ${n} and ${s}", "nested 42 and world", "two different vars")
+    eq("literal ${ not interp", "literal ${ not interp", "stray dollar-brace")
+    eq("price is $5", "price is $5", "dollar without brace")
+END SUB
+
+# ---------------------------------------------------------------
+# 10. Boolean / truthiness edge cases
+# ---------------------------------------------------------------
+SUB test_truthiness()
+    IF 0 THEN
+        ASSERT FALSE, "0 should be falsy"
+    END IF
+    IF 1 THEN
+    ELSE
+        ASSERT FALSE, "1 should be truthy"
+    END IF
+    IF "" THEN
+        ASSERT FALSE, "empty string falsy"
+    END IF
+    IF "x" THEN
+    ELSE
+        ASSERT FALSE, "nonempty string truthy"
+    END IF
+    IF [] THEN
+        ASSERT FALSE, "empty list falsy"
+    END IF
+    IF [1] THEN
+    ELSE
+        ASSERT FALSE, "nonempty list truthy"
+    END IF
+    IF {} THEN
+        ASSERT FALSE, "empty dict falsy"
+    END IF
+    IF NULL THEN
+        ASSERT FALSE, "null falsy"
+    END IF
+    IF 0.0 THEN
+        ASSERT FALSE, "0.0 falsy"
+    END IF
+    IF 0.1 THEN
+    ELSE
+        ASSERT FALSE, "0.1 truthy"
+    END IF
+    eq(TRUE AND 0, 0, "and returns falsy operand")
+    eq(FALSE OR "x", "x", "or returns truthy operand")
+    eq(1 AND 2, 2, "and returns second when first truthy")
+    eq(0 OR 5, 5, "or returns second when first falsy")
+END SUB
+
+# ---------------------------------------------------------------
+# 11. Short-circuit evaluation
+# ---------------------------------------------------------------
+SUB test_short_circuit()
+    SUB boom()
+        RAISE ValueError("boom")
+    END SUB
+    eq(FALSE AND boom(), FALSE, "and short-circuits")
+    eq(TRUE OR boom(), TRUE, "or short-circuits")
+
+    counter = 0
+    SUB bump()
+        counter = counter + 1
+        RETURN TRUE
+    END SUB
+    eq(FALSE AND bump(), FALSE, "and skipped bump")
+    eq(counter, 0, "and bump not called")
+    eq(TRUE OR bump(), TRUE, "or skipped bump")
+    eq(counter, 0, "or bump not called")
+    eq(TRUE AND bump(), TRUE, "and called bump")
+    eq(counter, 1, "and bump called once")
+    eq(FALSE OR bump(), TRUE, "or called bump")
+    eq(counter, 2, "or bump called again")
+END SUB
+
+# ---------------------------------------------------------------
+# 12. Variable shadowing and scoping
+# ---------------------------------------------------------------
+SUB test_scoping()
+    x = 10
+    SUB inner()
+        RETURN x
+    END SUB
+    eq(inner(), 10, "inner reads outer")
+
+    SUB shadow()
+        x = 99
+        RETURN x
+    END SUB
+    eq(shadow(), 99, "shadow returns 99")
+    eq(x, 10, "outer x unchanged after shadow")
+
+    SUB param(x)
+        RETURN x
+    END SUB
+    eq(param(5), 5, "param shadows")
+    eq(x, 10, "outer x unchanged after param")
+
+    SUB make()
+        y = 0
+        SUB inc()
+            y = y + 1
+            RETURN y
+        END SUB
+        RETURN inc
+    END SUB
+    c = make()
+    eq(c(), 1, "closure 1")
+    eq(c(), 2, "closure 2")
+    d = make()
+    eq(d(), 1, "independent closure 1")
+    eq(c(), 3, "first closure continues")
+END SUB
+
+# ---------------------------------------------------------------
+# 13. Multiple assignment edge cases
+# ---------------------------------------------------------------
+SUB test_multi_assign()
+    a, b = 1, 2
+    eq(a, 1, "multi a")
+    eq(b, 2, "multi b")
+
+    a, b, c = 10, 20, 30
+    eq(a, 10, "triple a")
+    eq(b, 20, "triple b")
+    eq(c, 30, "triple c")
+
+    x, y = 1, 2
+    x, y = y, x
+    eq(x, 2, "swap x")
+    eq(y, 1, "swap y")
+
+    a, b = (100, 200)
+    eq(a, 100, "unpack tuple a")
+    eq(b, 200, "unpack tuple b")
+
+    a, b = [7, 8]
+    eq(a, 7, "unpack list a")
+    eq(b, 8, "unpack list b")
+
+    SUB pair()
+        RETURN 11, 22
+    END SUB
+    a, b = pair()
+    eq(a, 11, "pair a")
+    eq(b, 22, "pair b")
+
+    a, b = (1, (2, 3))
+    eq(a, 1, "nested unpack a")
+    eq(b, (2, 3), "nested unpack b")
+END SUB
+
+# ---------------------------------------------------------------
+# 14. Chained / compound assignment edge cases
+# ---------------------------------------------------------------
+SUB test_compound_edges()
+    x = 0
+    x += 0
+    eq(x, 0, "+= 0")
+    x -= 0
+    eq(x, 0, "-= 0")
+    x *= 1
+    eq(x, 0, "*= 1")
+    x += 5
+    eq(x, 5, "+= 5")
+    x *= 2
+    eq(x, 10, "*= 2")
+    x -= 3
+    eq(x, 7, "-= 3")
+    x %= 4
+    eq(x, 3, "%= 4")
+
+    xs = [1, 2, 3]
+    xs[1] += 10
+    eq(xs[1], 12, "index +=")
+    xs[0] *= 5
+    eq(xs[0], 5, "index *=")
+
+    CLASS Box
+        SUB new()
+            self.v = 10
+        END SUB
+    END CLASS
+    b = Box()
+    b.v += 5
+    eq(b.v, 15, "member +=")
+    b.v *= 2
+    eq(b.v, 30, "member *=")
+END SUB
+
+# ---------------------------------------------------------------
+# 15. Index and slice edge cases
+# ---------------------------------------------------------------
+SUB test_index_edges()
+    xs = [0, 1, 2, 3, 4]
+    eq(xs[0], 0, "first")
+    eq(xs[4], 4, "last")
+    eq(xs[-1], 4, "last negative")
+    eq(xs[-5], 0, "first negative")
+
+    raises(LAMBDA : xs[10], "IndexError", "index out of range")
+    raises(LAMBDA : xs[-10], "IndexError", "negative index out of range")
+
+    eq(xs[0:0], [], "empty slice")
+    eq(xs[3:1], [], "reverse empty slice")
+    eq(xs[0:5], xs, "full slice")
+    eq(xs[1:100], [1, 2, 3, 4], "slice past end")
+    eq(xs[-100:2], [0, 1], "slice from far negative")
+    eq(xs[::1], xs, "step 1")
+    eq(xs[::2], [0, 2, 4], "step 2")
+    eq(xs[1::2], [1, 3], "step 2 from 1")
+    eq(xs[::-1], [4, 3, 2, 1, 0], "full reverse")
+    eq(xs[3:0:-1], [3, 2, 1], "reverse range")
+    eq(xs[::100], [0], "huge step")
+END SUB
+
+# ---------------------------------------------------------------
+# 16. Dict edge cases
+# ---------------------------------------------------------------
+SUB test_dict_edges()
+    d = {}
+    d["a"] = 1
+    d["b"] = 2
+    d["a"] = 10
+    eq(d["a"], 10, "dict overwrite")
+    eq(LEN(d), 2, "dict len after overwrite")
+
+    eq({"a": 1, "a": 2}, {"a": 2}, "dict duplicate key last wins")
+    eq(LEN({"a": 1, "a": 2}), 1, "dict dup key len")
+
+    raises(LAMBDA : d["missing"], "KeyError", "missing key")
+
+    d2 = {1: "one", "2": "two", (3, 4): "tuple"}
+    eq(d2[1], "one", "int key")
+    eq(d2["2"], "two", "str key")
+    eq(d2[(3, 4)], "tuple", "tuple key")
+
+    d3 = {TRUE: "yes", 1: "one"}
+    eq(LEN(d3), 1, "true and 1 are same key")
+
+    count = 0
+    FOR k, v IN {} DO
+        count = count + 1
+    END FOR
+    eq(count, 0, "empty dict for")
+END SUB
+
+# ---------------------------------------------------------------
+# 17. Set edge cases
+# ---------------------------------------------------------------
+SUB test_set_edges()
+    s = set([1, 2, 3])
+    is_true(1 IN s, "in set")
+    is_true(4 NOT IN s, "not in set")
+    s2 = set([1, 2, 3])
+    eq(s, s2, "set eq")
+    eq(set([1, 1, 1]), set([1]), "set dedup")
+    eq(LEN(set([1, 1, 2, 2, 3])), 3, "set dedup len")
+
+    arr = []
+    FOR x IN set([3, 1, 2]) DO
+        arr = arr + [x]
+    END FOR
+    eq(sorted(arr), [1, 2, 3], "set iteration sorted")
+END SUB
+
+# ---------------------------------------------------------------
+# 18. Comprehension edge cases
+# ---------------------------------------------------------------
+SUB test_comprehension_edges()
+    eq([x FOR x IN []], [], "comp empty source")
+    eq([x FOR x IN [1, 2, 3] IF FALSE], [], "comp filter all out")
+    eq([x FOR x IN [1, 2, 3] IF TRUE], [1, 2, 3], "comp filter all in")
+
+    pairs = [(x, y) FOR x IN [1, 2] FOR y IN [10, 20]]
+    eq(LEN(pairs), 4, "comp cartesian len")
+    eq(pairs[0], (1, 10), "comp cartesian 0")
+    eq(pairs[1], (1, 20), "comp cartesian 1")
+    eq(pairs[2], (2, 10), "comp cartesian 2")
+    eq(pairs[3], (2, 20), "comp cartesian 3")
+
+    d = {k: k * 2 FOR k IN [1, 2, 3]}
+    eq(d[1], 2, "dict comp 1")
+    eq(d[2], 4, "dict comp 2")
+    eq(d[3], 6, "dict comp 3")
+
+    d2 = {k: k FOR k IN [1, 2, 3, 4] IF k % 2 == 0}
+    eq(LEN(d2), 2, "dict comp filtered len")
+    is_true(2 IN d2, "dict comp filtered has 2")
+    is_true(4 IN d2, "dict comp filtered has 4")
+
+    x = "outer"
+    ys = [x * 2 FOR x IN [1, 2, 3]]
+    eq(x, "outer", "comp var doesn't leak")
+    eq(ys, [2, 4, 6], "comp result")
+END SUB
+
+# ---------------------------------------------------------------
+# 19. Class edge cases
+# ---------------------------------------------------------------
+SUB test_class_edges()
+    CLASS Empty
+    END CLASS
+    e = Empty()
+    is_true(e != NULL, "empty class instantiates")
+
+    CLASS Config
+        host = "localhost"
+        port = 8080
+    END CLASS
+    eq(Config.host, "localhost", "class attr host")
+    eq(Config.port, 8080, "class attr port")
+
+    c = Config()
+    eq(c.host, "localhost", "instance sees class attr")
+    c.host = "remote"
+    eq(c.host, "remote", "instance overrides")
+    eq(Config.host, "localhost", "class attr unchanged")
+
+    CLASS Counter
+        SUB new()
+            self.n = 0
+        END SUB
+        SUB inc()
+            self.n = self.n + 1
+        END SUB
+        SUB inc_twice()
+            self.inc()
+            self.inc()
+        END SUB
+    END CLASS
+    c2 = Counter()
+    c2.inc_twice()
+    eq(c2.n, 2, "method calls method")
+
+    CLASS Greeter
+        SUB greet(name = "world")
+            RETURN "hi " + name
+        END SUB
+    END CLASS
+    g = Greeter()
+    eq(g.greet(), "hi world", "method default arg")
+    eq(g.greet("bob"), "hi bob", "method default override")
+END SUB
+
+# ---------------------------------------------------------------
+# 20. Inheritance edge cases
+# ---------------------------------------------------------------
+SUB test_inheritance_edges()
+    CLASS A
+        SUB who()
+            RETURN "A"
+        END SUB
+    END CLASS
+    CLASS B EXTENDS A
+    END CLASS
+    CLASS C EXTENDS B
+    END CLASS
+    c = C()
+    eq(c.who(), "A", "deep inheritance")
+
+    CLASS D EXTENDS C
+        SUB who()
+            RETURN "D->" + super.who()
+        END SUB
+    END CLASS
+    d = D()
+    eq(d.who(), "D->A", "chained super")
+
+    CLASS Base
+        SUB tag()
+            RETURN "base"
+        END SUB
+    END CLASS
+    CLASS Left EXTENDS Base
+        SUB left_only()
+            RETURN "L"
+        END SUB
+    END CLASS
+    CLASS Right EXTENDS Base
+        SUB right_only()
+            RETURN "R"
+        END SUB
+    END CLASS
+    CLASS Diamond EXTENDS Left, Right
+        SUB both()
+            RETURN self.left_only() + self.right_only()
+        END SUB
+    END CLASS
+    dia = Diamond()
+    eq(dia.left_only(), "L", "diamond left")
+    eq(dia.right_only(), "R", "diamond right")
+    eq(dia.both(), "LR", "diamond both")
+    eq(dia.tag(), "base", "diamond base")
+END SUB
+
+# ---------------------------------------------------------------
+# 21. Exception edge cases
+# ---------------------------------------------------------------
+SUB test_exception_edges()
+    SUB inner()
+        RAISE ValueError("deep")
+    END SUB
+    SUB middle()
+        inner()
+    END SUB
+    SUB outer()
+        middle()
+    END SUB
+    caught = FALSE
+    TRY
+        outer()
+    CATCH ValueError
+        caught = TRUE
+    END TRY
+    is_true(caught, "deep propagation")
+
+    log = []
+    SUB thrower()
+        TRY
+            RAISE ValueError("x")
+        FINALLY
+            log = log + ["fin"]
+        END TRY
+    END SUB
+    TRY
+        thrower()
+    CATCH ValueError
+        log = log + ["caught"]
+    END TRY
+    eq(log, ["fin", "caught"], "finally before catch")
+
+    log = []
+    TRY
+        log = log + ["body"]
+    FINALLY
+        log = log + ["fin"]
+    END TRY
+    eq(log, ["body", "fin"], "finally on normal exit")
+
+    SUB classify()
+        RAISE TypeError("t")
+    END SUB
+    caught = ""
+    TRY
+        classify()
+    CATCH ValueError
+        caught = "value"
+    CATCH TypeError
+        caught = "type"
+    CATCH PyBASICException
+        caught = "base"
+    END TRY
+    eq(caught, "type", "first matching catch")
+
+    SUB raiser()
+        RAISE ValueError("message-here")
+    END SUB
+    msg = ""
+    TRY
+        raiser()
+    CATCH ValueError AS e
+        msg = str(e)
+    END TRY
+    is_true(LEN(msg) > 0, "catch var nonempty")
+
+    outer_caught = FALSE
+    TRY
+        TRY
+            RAISE ValueError("first")
+        CATCH ValueError
+            RAISE TypeError("second")
+        END TRY
+    CATCH TypeError
+        outer_caught = TRUE
+    END TRY
+    is_true(outer_caught, "raise inside catch propagates")
+END SUB
+
+# ---------------------------------------------------------------
+# 22. Function edge cases
+# ---------------------------------------------------------------
+SUB test_function_edges()
+    SUB nothing()
+        x = 1
+    END SUB
+    eq(nothing(), NULL, "no return is null")
+
+    SUB empty()
+    END SUB
+    eq(empty(), NULL, "empty body returns null")
+
+    SUB ret_null()
+        RETURN NULL
+    END SUB
+    eq(ret_null(), NULL, "explicit null")
+
+    SUB ret_bare()
+        RETURN
+    END SUB
+    eq(ret_bare(), NULL, "bare return is null")
+
+    SUB add3(a, b, c)
+        RETURN a + b + c
+    END SUB
+    eq(add3(1, 2, 3), 6, "three params")
+    eq(add3(c = 3, a = 1, b = 2), 6, "keyword params any order")
+
+    SUB add6(a, b, c, d, e, f)
+        RETURN a + b + c + d + e + f
+    END SUB
+    eq(add6(1, 2, 3, 4, 5, 6), 21, "six params")
+
+    SUB greet(name = "anon")
+        RETURN "hi " + name
+    END SUB
+    eq(greet(), "hi anon", "default used")
+    eq(greet("bob"), "hi bob", "default overridden")
+
+    SUB count_args(*args)
+        RETURN LEN(args)
+    END SUB
+    eq(count_args(), 0, "zero varargs")
+    eq(count_args(1), 1, "one vararg")
+    eq(count_args(1, 2, 3), 3, "three varargs")
+
+    SUB count_kw(**kw)
+        RETURN LEN(kw)
+    END SUB
+    eq(count_kw(), 0, "zero kwargs")
+
+    SUB make_adder(n)
+        SUB add(x)
+            RETURN x + n
+        END SUB
+        RETURN add
+    END SUB
+    add5 = make_adder(5)
+    eq(add5(3), 8, "returned function 1")
+    eq(add5(10), 15, "returned function 2")
+END SUB
+
+# ---------------------------------------------------------------
+# 23. Lambda edge cases
+# ---------------------------------------------------------------
+SUB test_lambda_edges()
+    f0 = LAMBDA : 42
+    eq(f0(), 42, "zero-param lambda")
+
+    f1 = LAMBDA x: x * 2
+    eq(f1(5), 10, "one-param lambda")
+
+    f2 = LAMBDA x, y: x + y
+    eq(f2(3, 4), 7, "two-param lambda")
+
+    eq((LAMBDA x: x + 1)(5), 6, "inline lambda")
+    eq((LAMBDA x, y: x * y)(3, 4), 12, "inline two-param lambda")
+
+    k = 10
+    f = LAMBDA x: x + k
+    eq(f(5), 15, "lambda captures outer")
+    k = 20
+    eq(f(5), 25, "lambda sees updated outer")
+
+    make = LAMBDA x: LAMBDA y: x + y
+    add3 = make(3)
+    eq(add3(4), 7, "nested lambda")
+
+    words = ["banana", "apple", "cherry", "date"]
+    sorted_by_len = sorted(words, key = LAMBDA w: LEN(w))
+    eq(sorted_by_len[0], "date", "sorted by len 0")
+    eq(sorted_by_len[2], "banana", "sorted by len 2")
+    eq(sorted_by_len[3], "cherry", "sorted by len 3")
+
+    doubled = map(LAMBDA x: x * 2, [1, 2, 3])
+    eq(doubled, [2, 4, 6], "map with lambda")
+
+    evens = filter(LAMBDA x: x % 2 == 0, [1, 2, 3, 4, 5])
+    eq(evens, [2, 4], "filter with lambda")
+END SUB
+
+# ---------------------------------------------------------------
+# 24. Switch edge cases
+# ---------------------------------------------------------------
+SUB test_switch_edges()
+    SUB sw(n)
+        SWITCH n
+            CASE 0
+                RETURN "zero"
+            CASE 1, 2, 3
+                RETURN "small"
+            CASE 4..10
+                RETURN "medium"
+            CASE ELSE
+                RETURN "large"
+        END SWITCH
+    END SUB
+    eq(sw(0), "zero", "switch exact 0")
+    eq(sw(1), "small", "switch list 1")
+    eq(sw(3), "small", "switch list 3")
+    eq(sw(4), "medium", "switch range start")
+    eq(sw(10), "medium", "switch range end")
+    eq(sw(11), "large", "switch default")
+    eq(sw(-1), "large", "switch negative default")
+
+    SUB sws(s)
+        SWITCH s
+            CASE "a"
+                RETURN "A"
+            CASE "b"
+                RETURN "B"
+            CASE ELSE
+                RETURN "?"
+        END SWITCH
+    END SUB
+    eq(sws("a"), "A", "switch string a")
+    eq(sws("b"), "B", "switch string b")
+    eq(sws("z"), "?", "switch string default")
+
+    SUB swn(n)
+        SWITCH n
+            CASE 1
+                RETURN "one"
+        END SWITCH
+        RETURN "none"
+    END SUB
+    eq(swn(1), "one", "switch no default match")
+    eq(swn(99), "none", "switch no default nomatch")
+END SUB
+
+# ---------------------------------------------------------------
+# 25. Comments and whitespace
+# ---------------------------------------------------------------
+SUB test_comments_whitespace()
+    x = 1  # trailing
+    eq(x, 1, "hash comments")
+
+    REM rem comment
+    y = 2  REM trailing rem
+    eq(y, 2, "rem comments")
+
+    z = 3
+
+
+
+    eq(z, 3, "blank lines")
+
+    s = "REM inside string"
+    eq(s, "REM inside string", "REM in string preserved")
+
+    s2 = "value # not comment"
+    eq(s2, "value # not comment", "hash in string preserved")
+
+    a = 1
+    b = 2
+    eq(a + b, 3, "multiple lines")
+
+    REMOVE = 42
+    eq(REMOVE, 42, "REMOVE not a comment")
+
+    w = 5  REM comment to EOF
+    eq(w, 5, "rem at end")
+END SUB
+
+# ---------------------------------------------------------------
+# 26. Comparison and identity edge cases
+# ---------------------------------------------------------------
+SUB test_comparison_edges()
+    eq(1 < 2, TRUE, "single lt")
+    eq(1 < 2 AND 2 < 3, TRUE, "two comparisons with and")
+
+    raises(LAMBDA : 1 < "a", "TypeError", "int < str raises")
+
+    a = [1, 2, 3]
+    b = [1, 2, 3]
+    is_true(a == b, "equal lists are equal")
+    is_true(a IS NOT b, "equal lists not identical")
+
+    c = a
+    is_true(a IS c, "same list is identical")
+
+    is_true(NULL IS NULL, "null is null")
+    is_true(NULL IS NOT 0, "null not 0")
+    is_true(NULL != 0, "null != 0")
+
+    is_true(TRUE == 1, "true == 1")
+    is_true(FALSE == 0, "false == 0")
+    is_true(TRUE != 0, "true != 0")
+
+    is_true(0.1 + 0.2 != 0.3, "0.1+0.2 not exactly 0.3")
+    is_true(ABS(0.1 + 0.2 - 0.3) < 0.0001, "close enough")
+END SUB
+
+# ---------------------------------------------------------------
+# 27. Math / numeric edge cases
+# ---------------------------------------------------------------
+SUB test_math_edges()
+    eq(0 / 1, 0.0, "0 / 1")
+    eq(1 // 1, 1, "1 // 1")
+    eq(0 // 1, 0, "0 // 1")
+    eq(-1 // 2, -1, "negative floordiv")
+    eq(-1 % 2, 1, "negative mod")
+    eq(-3 % 2, 1, "negative mod 2")
+    eq(2 ** 0, 1, "power 0")
+    eq(0 ** 0, 1, "zero power zero")
+    eq(0 ** 1, 0, "zero power one")
+    eq((-2) ** 2, 4, "neg base even exp")
+    eq((-2) ** 3, -8, "neg base odd exp")
+    eq(10 / 3, 3.3333333333333335, "float div precision")
+    eq(10 // 3, 3, "floordiv")
+    eq(10 % 3, 1, "mod")
+    eq(10 / 5, 2.0, "exact float div")
+
+    raises(LAMBDA : 1 / 0, "ZeroDivisionError", "1 / 0")
+    raises(LAMBDA : 1 // 0, "ZeroDivisionError", "1 // 0")
+    raises(LAMBDA : 1 % 0, "ZeroDivisionError", "1 % 0")
+    raises(LAMBDA : 0 / 0, "ZeroDivisionError", "0 / 0")
+END SUB
+
+# ---------------------------------------------------------------
+# 28. Import and interop edge cases
+# ---------------------------------------------------------------
+SUB test_import_edges()
+    eq(floor(3.7), 3, "floor 3.7")
+    eq(floor(-3.7), -4, "floor -3.7")
+    eq(ceil(3.2), 4, "ceil 3.2")
+    eq(ceil(-3.2), -3, "ceil -3.2")
+
+    eq(sqrt(0), 0.0, "sqrt 0")
+    eq(sqrt(1), 1.0, "sqrt 1")
+    eq(sqrt(16), 4.0, "sqrt 16")
+
+    is_true(pi > 3.14 AND pi < 3.15, "pi range")
+
+    raises(LAMBDA : sqrt(-1), "ValueError", "sqrt -1")
+
+    eq(round(0.5), 0, "round 0.5 banker")
+    eq(round(1.5), 2, "round 1.5 banker")
+    eq(round(2.5), 2, "round 2.5 banker")
+    eq(round(3.5), 4, "round 3.5 banker")
+END SUB
+
+# ---------------------------------------------------------------
+# 29. Builtin edge cases
+# ---------------------------------------------------------------
+SUB test_builtin_edges()
+    eq(ABS(0), 0, "abs 0")
+    eq(ABS(5), 5, "abs 5")
+    eq(ABS(-5), 5, "abs -5")
+    eq(ABS(-3.5), 3.5, "abs -3.5")
+
+    eq(MIN([1]), 1, "min single-element list")
+    eq(MAX([1]), 1, "max single-element list")
+    eq(MIN(3, 1, 2), 1, "min three")
+    eq(MAX(3, 1, 2), 3, "max three")
+    eq(MIN([5, 3, 8]), 3, "min list")
+    eq(MAX([5, 3, 8]), 8, "max list")
+
+    eq(SUM([]), 0, "sum empty")
+    eq(SUM([1]), 1, "sum single")
+    eq(SUM([1, 2, 3]), 6, "sum three")
+    eq(SUM([1, 2, 3], 10), 16, "sum with start")
+
+    eq(LEN([]), 0, "len empty list")
+    eq(LEN([1]), 1, "len single")
+    eq(LEN(""), 0, "len empty string")
+    eq(LEN("abc"), 3, "len string")
+    eq(LEN({}), 0, "len empty dict")
+
+    eq(sorted([]), [], "sorted empty")
+    eq(sorted([3, 1, 2]), [1, 2, 3], "sorted asc")
+    eq(sorted([3, 1, 2], reverse = TRUE), [3, 2, 1], "sorted desc")
+
+    eq(any([]), FALSE, "any empty")
+    eq(all([]), TRUE, "all empty")
+    eq(any([FALSE, FALSE, TRUE]), TRUE, "any with true")
+    eq(any([FALSE, FALSE]), FALSE, "any all false")
+    eq(all([TRUE, TRUE]), TRUE, "all true")
+    eq(all([TRUE, FALSE]), FALSE, "all with false")
+
+    eq(list((1, 2, 3)), [1, 2, 3], "list from tuple")
+    eq(tuple([1, 2, 3]), (1, 2, 3), "tuple from list")
+    eq(list("abc"), ["a", "b", "c"], "list from string")
+END SUB
+
+# ---------------------------------------------------------------
+# 30. Stress / integration
+# ---------------------------------------------------------------
+SUB test_integration()
+    CLASS Stack
+        SUB new()
+            self.items = []
+        END SUB
+        SUB push(x)
+            self.items = self.items + [x]
+        END SUB
+        SUB pop()
+            IF LEN(self.items) == 0 THEN
+                RAISE IndexError("pop from empty stack")
+            END IF
+            last = self.items[-1]
+            self.items = self.items[0:LEN(self.items) - 1]
+            RETURN last
+        END SUB
+        SUB size()
+            RETURN LEN(self.items)
+        END SUB
+        SUB is_empty()
+            RETURN LEN(self.items) == 0
+        END SUB
+    END CLASS
+
+    s = Stack()
+    is_true(s.is_empty(), "stack initially empty")
+    eq(s.size(), 0, "stack size 0")
+    s.push(1)
+    s.push(2)
+    s.push(3)
+    eq(s.size(), 3, "stack size 3")
+    is_true(NOT s.is_empty(), "stack nonempty")
+    eq(s.pop(), 3, "stack pop 3")
+    eq(s.pop(), 2, "stack pop 2")
+    eq(s.pop(), 1, "stack pop 1")
+    is_true(s.is_empty(), "stack empty again")
+    raises(LAMBDA : s.pop(), "IndexError", "stack empty pop")
+
+    words = ["a", "b", "a", "c", "b", "a"]
+    counts = {}
+    FOR w IN words DO
+        IF w IN counts THEN
+            counts[w] = counts[w] + 1
+        ELSE
+            counts[w] = 1
+        END IF
+    END FOR
+    eq(counts["a"], 3, "count a")
+    eq(counts["b"], 2, "count b")
+    eq(counts["c"], 1, "count c")
+    eq(LEN(counts), 3, "count distinct")
+
+    nums = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    evens = filter(LAMBDA x: x % 2 == 0, nums)
+    squares = map(LAMBDA x: x * x, evens)
+    eq(squares, [4, 16, 36, 64, 100], "filter+map pipeline")
+END SUB
+
+# ---------------------------------------------------------------
+# Driver
+# ---------------------------------------------------------------
+run_test("empty_collections", test_empty_collections)
+run_test("single_element", test_single_element)
+run_test("nested", test_nested)
+run_test("for_numeric_edges", test_for_numeric_edges)
+run_test("while_edges", test_while_edges)
+run_test("recursion", test_recursion)
+run_test("precedence", test_precedence)
+run_test("string_edges", test_string_edges)
+run_test("interpolation_edges", test_interpolation_edges)
+run_test("truthiness", test_truthiness)
+run_test("short_circuit", test_short_circuit)
+run_test("scoping", test_scoping)
+run_test("multi_assign", test_multi_assign)
+run_test("compound_edges", test_compound_edges)
+run_test("index_edges", test_index_edges)
+run_test("dict_edges", test_dict_edges)
+run_test("set_edges", test_set_edges)
+run_test("comprehension_edges", test_comprehension_edges)
+run_test("class_edges", test_class_edges)
+run_test("inheritance_edges", test_inheritance_edges)
+run_test("exception_edges", test_exception_edges)
+run_test("function_edges", test_function_edges)
+run_test("lambda_edges", test_lambda_edges)
+run_test("switch_edges", test_switch_edges)
+run_test("comments_whitespace", test_comments_whitespace)
+run_test("comparison_edges", test_comparison_edges)
+run_test("math_edges", test_math_edges)
+run_test("import_edges", test_import_edges)
+run_test("builtin_edges", test_builtin_edges)
+run_test("integration", test_integration)
+
+PRINT "=========================================="
+PRINT "PyBASIC edge-case test suite"
+PRINT "  passed: " + str(passed)
+PRINT "  failed: " + str(failed)
+IF failed > 0 THEN
+    PRINT "Failures:"
+    FOR f IN failures DO
+        PRINT "  - " + f
+    END FOR
+END IF
+PRINT "=========================================="
+IF failed == 0 THEN
+    PRINT "ALL EDGE-CASE TESTS PASSED"
+ELSE
+    PRINT "EDGE-CASE TESTS FAILED"
+END IF

@@ -1,0 +1,606 @@
+# testsuite.txt
+# PyBASIC test suite. Run with: python basic.py testsuite.txt
+# Every SUB below raises AssertionError on failure. The driver at the
+# bottom runs them all and prints PASS/FAIL counts.
+
+IMPORT math AS mathmod
+FROM math IMPORT sqrt, pi
+
+# ---------------------------------------------------------------
+# Tiny test harness
+# ---------------------------------------------------------------
+passed = 0
+failed = 0
+failures = []
+
+SUB run_test(name, fn)
+    TRY
+        fn()
+        passed = passed + 1
+    CATCH AssertionError AS e
+        failed = failed + 1
+        failures = failures + [name + ": " + str(e)]
+    CATCH PyBASICException AS e
+        failed = failed + 1
+        failures = failures + [name + ": unexpected " + str(e)]
+    END TRY
+END SUB
+
+SUB eq(actual, expected, label)
+    IF actual != expected THEN
+        ASSERT FALSE, label + " expected " + str(expected) + " got " + str(actual)
+    END IF
+END SUB
+
+SUB is_true(value, label)
+    IF NOT value THEN
+        ASSERT FALSE, label
+    END IF
+END SUB
+
+# ---------------------------------------------------------------
+# 1. Literals and arithmetic
+# ---------------------------------------------------------------
+SUB test_literals()
+    eq(42, 42, "int literal")
+    eq(3.5, 3.5, "float literal")
+    eq("hello", "hello", "string literal")
+    eq(TRUE, TRUE, "true literal")
+    eq(FALSE, FALSE, "false literal")
+    eq(NULL, NULL, "null literal")
+    eq(NOTHING, NULL, "NOTHING alias")
+END SUB
+
+SUB test_arithmetic()
+    eq(1 + 2, 3, "add")
+    eq(5 - 3, 2, "sub")
+    eq(4 * 6, 24, "mul")
+    eq(7 / 2, 3.5, "truediv")
+    eq(7 // 2, 3, "floordiv")
+    eq(7 % 2, 1, "mod")
+    eq(2 ** 10, 1024, "power")
+    eq(1 | 4, 5, "bitwise or")
+END SUB
+
+SUB test_comparison()
+    is_true(1 == 1, "eq eq")
+    is_true(1 != 2, "ne")
+    is_true(1 < 2, "lt")
+    is_true(2 <= 2, "le")
+    is_true(3 > 2, "gt")
+    is_true(3 >= 3, "ge")
+    is_true(1 IN [1, 2, 3], "in")
+    is_true(4 NOT IN [1, 2, 3], "not in")
+    is_true(NULL IS NULL, "is")
+    is_true(1 IS NOT 2, "is not")
+END SUB
+
+SUB test_logic()
+    is_true(TRUE AND TRUE, "and true")
+    is_true(NOT FALSE, "not false")
+    is_true(TRUE OR FALSE, "or")
+    is_true(FALSE OR TRUE, "or 2")
+    eq(FALSE AND (1 / 0 == 0), FALSE, "and short-circuit")
+    eq(TRUE OR (1 / 0 == 0), TRUE, "or short-circuit")
+END SUB
+
+# ---------------------------------------------------------------
+# 2. Strings and interpolation
+# ---------------------------------------------------------------
+SUB test_strings()
+    eq("a" + "b", "ab", "concat")
+    eq("abc" [0], "a", "index")
+    eq("abc" [0:2], "ab", "slice")
+    x = 7
+    eq("x is ${x}", "x is 7", "interpolation")
+    eq("line1\nline2", "line1" + "\n" + "line2", "newline escape")
+    eq("tab\there", "tab" + "\t" + "here", "tab escape")
+    eq("", "", "empty string")
+END SUB
+
+# ---------------------------------------------------------------
+# 3. Collections
+# ---------------------------------------------------------------
+SUB test_lists()
+    xs = [1, 2, 3]
+    eq(LEN(xs), 3, "list len")
+    eq(xs[0], 1, "list index 0")
+    eq(xs[-1], 3, "list negative index")
+    xs[1] = 20
+    eq(xs[1], 20, "list assign")
+    xs = xs + [4]
+    eq(LEN(xs), 4, "list append via +")
+    eq(xs[1:3], [20, 3], "list slice")
+    eq(xs[::-1], [4, 3, 20, 1], "reverse slice")
+END SUB
+
+SUB test_tuples()
+    t = (1, 2, 3)
+    eq(LEN(t), 3, "tuple len")
+    eq(t[0], 1, "tuple index")
+    eq((1, 2), (1, 2), "tuple eq")
+    SUB pair()
+        RETURN 10, 20
+    END SUB
+    a, b = pair()
+    eq(a, 10, "tuple unpack a")
+    eq(b, 20, "tuple unpack b")
+END SUB
+
+SUB test_dicts()
+    d = {"a": 1, "b": 2}
+    eq(d["a"], 1, "dict get")
+    eq(LEN(d), 2, "dict len")
+    d["c"] = 3
+    eq(d["c"], 3, "dict set")
+    is_true("a" IN d, "dict in")
+    is_true("z" NOT IN d, "dict not in")
+    eq({"x": 1, "y": 2}, {"y": 2, "x": 1}, "dict equality")
+END SUB
+
+SUB test_sets()
+    s = set([1, 2, 2, 3])
+    eq(LEN(s), 3, "set dedup")
+    is_true(2 IN s, "set contains")
+END SUB
+
+# ---------------------------------------------------------------
+# 4. Comprehensions
+# ---------------------------------------------------------------
+SUB test_comprehensions()
+    xs = [x * 2 FOR x IN [1, 2, 3, 4]]
+    eq(xs, [2, 4, 6, 8], "list comp")
+
+    evens = [x FOR x IN [1, 2, 3, 4, 5, 6] IF x % 2 == 0]
+    eq(evens, [2, 4, 6], "list comp with filter")
+
+    squares = {x: x * x FOR x IN [1, 2, 3]}
+    eq(squares[2], 4, "dict comp")
+END SUB
+
+# ---------------------------------------------------------------
+# 5. Control flow
+# ---------------------------------------------------------------
+SUB test_if()
+    SUB classify(n)
+        IF n < 0 THEN
+            RETURN "neg"
+        ELSEIF n == 0 THEN
+            RETURN "zero"
+        ELSE
+            RETURN "pos"
+        END IF
+    END SUB
+    eq(classify(-1), "neg", "if neg")
+    eq(classify(0), "zero", "if zero")
+    eq(classify(1), "pos", "if pos")
+END SUB
+
+SUB test_while()
+    total = 0
+    i = 1
+    WHILE i <= 5 DO
+        total = total + i
+        i = i + 1
+    END WHILE
+    eq(total, 15, "while sum")
+END SUB
+
+SUB test_for_numeric()
+    total = 0
+    FOR i = 1, 5 DO
+        total = total + i
+    END FOR
+    eq(total, 15, "for numeric")
+    total = 0
+    FOR i = 1, 5, 2 DO
+        total = total + i
+    END FOR
+    eq(total, 9, "for numeric step 2")
+    total = 0
+    FOR i = 5, 1, -2 DO
+        total = total + i
+    END FOR
+    eq(total, 9, "for numeric negative step")
+END SUB
+
+SUB test_for_collection()
+    total = 0
+    FOR x IN [1, 2, 3, 4] DO
+        total = total + x
+    END FOR
+    eq(total, 10, "for collection")
+
+    keys = []
+    FOR k, v IN {"a": 1, "b": 2} DO
+        keys = keys + [k + "=" + str(v)]
+    END FOR
+    eq(LEN(keys), 2, "for collection pair")
+END SUB
+
+SUB test_break_continue()
+    total = 0
+    FOR i = 1, 10 DO
+        IF i > 5 THEN
+            BREAK
+        END IF
+        total = total + i
+    END FOR
+    eq(total, 15, "break")
+
+    total = 0
+    FOR i = 1, 5 DO
+        IF i % 2 == 0 THEN
+            CONTINUE
+        END IF
+        total = total + i
+    END FOR
+    eq(total, 9, "continue")
+END SUB
+
+SUB test_switch()
+    SUB handle(n)
+        SWITCH n
+            CASE 1
+                RETURN "one"
+            CASE 2, 3
+                RETURN "two-or-three"
+            CASE 10..20
+                RETURN "teens"
+            CASE ELSE
+                RETURN "other"
+        END SWITCH
+    END SUB
+    eq(handle(1), "one", "switch case 1")
+    eq(handle(2), "two-or-three", "switch case list")
+    eq(handle(3), "two-or-three", "switch case list 2")
+    eq(handle(15), "teens", "switch range")
+    eq(handle(99), "other", "switch default")
+END SUB
+
+# ---------------------------------------------------------------
+# 6. Functions, SUB/FUNCTION, lambda, defaults, varargs
+# ---------------------------------------------------------------
+SUB test_calls()
+    SUB add(a, b)
+        RETURN a + b
+    END SUB
+    FUNCTION mul(a, b)
+        RETURN a * b
+    END FUNCTION
+    eq(add(2, 3), 5, "SUB add")
+    eq(mul(2, 3), 6, "FUNCTION mul")
+
+    f = add
+    eq(f(4, 5), 9, "SUB as value")
+
+    SUB greet(name, greeting = "hello")
+        RETURN greeting + ", " + name
+    END SUB
+    eq(greet("world"), "hello, world", "default arg")
+    eq(greet("world", "hi"), "hi, world", "override default")
+
+    SUB sum_all(*nums)
+        total = 0
+        FOR n IN nums DO
+            total = total + n
+        END FOR
+        RETURN total
+    END SUB
+    eq(sum_all(1, 2, 3, 4), 10, "varargs")
+
+    SUB with_kw(**kw)
+        RETURN LEN(kw)
+    END SUB
+    eq(with_kw(a = 1, b = 2), 2, "kwargs")
+
+    SUB mixed(a, *rest, **kw)
+        RETURN [a, rest, kw]
+    END SUB
+    r = mixed(1, 2, 3, x = 4)
+    eq(r[0], 1, "mixed a")
+    eq(r[1], (2, 3), "mixed rest")
+    eq(r[2]["x"], 4, "mixed kw")
+END SUB
+
+SUB test_lambda()
+    double = LAMBDA x: x * 2
+    eq(double(5), 10, "lambda")
+    eq(sorted([3, 1, 2], key = LAMBDA x: -x), [3, 2, 1], "lambda as key")
+END SUB
+
+SUB test_closures()
+    SUB make_counter()
+        count = 0
+        SUB inc()
+            count = count + 1
+            RETURN count
+        END SUB
+        RETURN inc
+    END SUB
+    c = make_counter()
+    eq(c(), 1, "closure 1")
+    eq(c(), 2, "closure 2")
+    eq(c(), 3, "closure 3")
+END SUB
+
+# ---------------------------------------------------------------
+# 7. Classes: inheritance, methods, super, multiple inheritance
+# ---------------------------------------------------------------
+SUB test_class_basic()
+    CLASS Point
+        x = 0
+        y = 0
+        SUB new(px, py)
+            self.x = px
+            self.y = py
+        END SUB
+        SUB norm2()
+            RETURN self.x * self.x + self.y * self.y
+        END SUB
+    END CLASS
+    p = Point(3, 4)
+    eq(p.x, 3, "class attr x")
+    eq(p.y, 4, "class attr y")
+    eq(p.norm2(), 25, "class method")
+END SUB
+
+SUB test_inheritance()
+    CLASS Animal
+        SUB speak()
+            RETURN "..."
+        END SUB
+        SUB kind()
+            RETURN "animal"
+        END SUB
+    END CLASS
+    CLASS Dog EXTENDS Animal
+        SUB speak()
+            RETURN "woof"
+        END SUB
+    END CLASS
+    d = Dog()
+    eq(d.speak(), "woof", "override")
+    eq(d.kind(), "animal", "inherited")
+END SUB
+
+SUB test_super()
+    CLASS Base
+        SUB greet()
+            RETURN "base"
+        END SUB
+    END CLASS
+    CLASS Derived EXTENDS Base
+        SUB greet()
+            RETURN super.greet() + "+derived"
+        END SUB
+    END CLASS
+    d = Derived()
+    eq(d.greet(), "base+derived", "super call")
+END SUB
+
+SUB test_multiple_inheritance()
+    CLASS A
+        SUB from_a()
+            RETURN "a"
+        END SUB
+    END CLASS
+    CLASS B
+        SUB from_b()
+            RETURN "b"
+        END SUB
+    END CLASS
+    CLASS C EXTENDS A, B
+        SUB both()
+            RETURN self.from_a() + self.from_b()
+        END SUB
+    END CLASS
+    c = C()
+    eq(c.from_a(), "a", "mro a")
+    eq(c.from_b(), "b", "mro b")
+    eq(c.both(), "ab", "mro both")
+END SUB
+
+# ---------------------------------------------------------------
+# 8. Exceptions
+# ---------------------------------------------------------------
+SUB test_exceptions()
+    SUB fail()
+        RAISE ValueError("bad")
+    END SUB
+    caught = NULL
+    TRY
+        fail()
+    CATCH ValueError AS e
+        caught = str(e)
+    END TRY
+    is_true(caught != NULL, "caught ValueError")
+
+    SUB fail_type()
+        RAISE TypeError("nope")
+    END SUB
+    caught = NULL
+    TRY
+        fail_type()
+    CATCH ValueError
+        caught = "value"
+    CATCH TypeError
+        caught = "type"
+    END TRY
+    eq(caught, "type", "exception dispatch")
+
+    log = []
+    TRY
+        log = log + ["try"]
+    CATCH PyBASICException
+        log = log + ["catch"]
+    FINALLY
+        log = log + ["finally"]
+    END TRY
+    eq(log, ["try", "finally"], "finally runs")
+
+    caught = NULL
+    TRY
+        THROW ValueError("via throw")
+    CATCH ValueError
+        caught = "ok"
+    END TRY
+    eq(caught, "ok", "THROW alias")
+END SUB
+
+# ---------------------------------------------------------------
+# 9. Imports and Python interop
+# ---------------------------------------------------------------
+SUB test_imports()
+    eq(sqrt(16), 4.0, "from-import sqrt")
+    eq(mathmod.floor(3.7), 3, "import as module")
+    eq(round(pi, 2), 3.14, "pi value")
+
+    eq(LEN([1, 2, 3]), 3, "LEN")
+    eq(ABS(-5), 5, "ABS")
+    eq(MAX(1, 2, 3), 3, "MAX")
+    eq(MIN(1, 2, 3), 1, "MIN")
+    eq(SUM([1, 2, 3]), 6, "SUM")
+END SUB
+
+SUB test_python_callback()
+    ys = sorted([3, 1, 2], key = LAMBDA x: x)
+    eq(ys, [1, 2, 3], "sorted with lambda key")
+END SUB
+
+SUB test_instance_interop()
+    CLASS Box
+        SUB new(v)
+            self.v = v
+        END SUB
+        SUB get()
+            RETURN self.v
+        END SUB
+    END CLASS
+    b = Box(42)
+    eq(b.get(), 42, "instance method")
+END SUB
+
+# ---------------------------------------------------------------
+# 10. Membership, identity, slices
+# ---------------------------------------------------------------
+SUB test_slices()
+    xs = [0, 1, 2, 3, 4, 5]
+    eq(xs[1:4], [1, 2, 3], "slice basic")
+    eq(xs[::2], [0, 2, 4], "slice step")
+    eq(xs[1:], [1, 2, 3, 4, 5], "slice open end")
+    eq(xs[:3], [0, 1, 2], "slice open start")
+    eq(xs[-2:], [4, 5], "slice negative")
+
+    ys = [0, 1, 2, 3, 4]
+    ys[1:3] = [10, 20]
+    eq(ys, [0, 10, 20, 3, 4], "slice assignment")
+END SUB
+
+# ---------------------------------------------------------------
+# 11. Compound assignment
+# ---------------------------------------------------------------
+SUB test_compound_assign()
+    x = 10
+    x += 5
+    eq(x, 15, "+=")
+    x -= 3
+    eq(x, 12, "-=")
+    x *= 2
+    eq(x, 24, "*=")
+    x /= 4
+    eq(x, 6.0, "/=")
+    x //= 2
+    eq(x, 3.0, "//=")
+    x %= 2
+    eq(x, 1.0, "%=")
+END SUB
+
+# ---------------------------------------------------------------
+# 12. ASSERT / PASS / ASYNC / AWAIT keywords parse
+# ---------------------------------------------------------------
+SUB test_assert_pass()
+    PASS
+    ASSERT TRUE
+    ASSERT 1 + 1 == 2, "math works"
+    caught = FALSE
+    TRY
+        ASSERT FALSE, "should fail"
+    CATCH AssertionError
+        caught = TRUE
+    END TRY
+    is_true(caught, "assert raises AssertionError")
+END SUB
+
+SUB test_async_keyword_parses()
+    ASYNC SUB noop()
+        RETURN 1
+    END SUB
+    eq(noop(), 1, "ASYNC SUB callable")
+END SUB
+
+# ---------------------------------------------------------------
+# 13. REM and # comments
+# ---------------------------------------------------------------
+SUB test_comments()
+    # this is a # comment
+    REM this is a REM comment
+    x = 1  REM trailing REM comment
+    y = 2  # trailing # comment
+    eq(x + y, 3, "comments ignored")
+    REMOVE = 99
+    eq(REMOVE, 99, "REMOVE is not a REM comment")
+END SUB
+
+# ---------------------------------------------------------------
+# Driver
+# ---------------------------------------------------------------
+run_test("literals", test_literals)
+run_test("arithmetic", test_arithmetic)
+run_test("comparison", test_comparison)
+run_test("logic", test_logic)
+run_test("strings", test_strings)
+run_test("lists", test_lists)
+run_test("tuples", test_tuples)
+run_test("dicts", test_dicts)
+run_test("sets", test_sets)
+run_test("comprehensions", test_comprehensions)
+run_test("if", test_if)
+run_test("while", test_while)
+run_test("for_numeric", test_for_numeric)
+run_test("for_collection", test_for_collection)
+run_test("break_continue", test_break_continue)
+run_test("switch", test_switch)
+run_test("calls", test_calls)
+run_test("lambda", test_lambda)
+run_test("closures", test_closures)
+run_test("class_basic", test_class_basic)
+run_test("inheritance", test_inheritance)
+run_test("super", test_super)
+run_test("multiple_inheritance", test_multiple_inheritance)
+run_test("exceptions", test_exceptions)
+run_test("imports", test_imports)
+run_test("python_callback", test_python_callback)
+run_test("instance_interop", test_instance_interop)
+run_test("slices", test_slices)
+run_test("compound_assign", test_compound_assign)
+run_test("assert_pass", test_assert_pass)
+run_test("async_keyword_parses", test_async_keyword_parses)
+run_test("comments", test_comments)
+
+PRINT "=========================================="
+PRINT "PyBASIC test suite"
+PRINT "  passed: " + str(passed)
+PRINT "  failed: " + str(failed)
+IF failed > 0 THEN
+    PRINT "Failures:"
+    FOR f IN failures DO
+        PRINT "  - " + f
+    END FOR
+END IF
+PRINT "=========================================="
+IF failed == 0 THEN
+    PRINT "ALL TESTS PASSED"
+ELSE
+    PRINT "TESTS FAILED"
+END IF

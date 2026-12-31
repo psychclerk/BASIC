@@ -1,0 +1,2018 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PyBASIC Reference</title>
+<style>
+  :root {
+    --bg: #1e1e1e;
+    --panel: #252526;
+    --panel-hover: #2a2d2e;
+    --text: #d4d4d4;
+    --muted: #858585;
+    --accent: #569cd6;
+    --accent-dim: #3b6ea5;
+    --string: #ce9178;
+    --number: #b5cea8;
+    --comment: #6a9955;
+    --keyword: #569cd6;
+    --border: #3c3c3c;
+    --code-bg: #1a1a1a;
+    --badge-bg: #2d2d30;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: 'Segoe UI', -apple-system, system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+    background: var(--bg);
+    color: var(--text);
+  }
+  #layout { display: flex; height: 100vh; overflow: hidden; }
+
+  /* ---------- SIDEBAR ---------- */
+  #sidebar {
+    width: 300px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    flex-shrink: 0;
+    padding: 14px 12px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  #sidebar::-webkit-scrollbar { width: 8px; }
+  #sidebar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  #sidebar h1 {
+    font-size: 17px;
+    margin: 0 0 12px 0;
+    color: var(--accent);
+    letter-spacing: 0.3px;
+  }
+  #sidebar h1 small {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    font-weight: normal;
+    letter-spacing: 0;
+    margin-top: 2px;
+  }
+  #search {
+    width: 100%;
+    padding: 8px 10px;
+    background: var(--code-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 13px;
+    margin-bottom: 14px;
+    outline: none;
+    font-family: inherit;
+  }
+  #search:focus { border-color: var(--accent); }
+  #search::placeholder { color: var(--muted); }
+
+  .nav-section { margin-bottom: 10px; }
+  .nav-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--muted);
+    margin: 0;
+    padding: 5px 4px;
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid var(--border);
+  }
+  .nav-section:first-of-type .nav-title { border-top: none; }
+  .nav-title:hover { color: var(--text); }
+  .nav-title .count {
+    font-size: 10px;
+    color: var(--muted);
+    font-weight: normal;
+    background: var(--badge-bg);
+    padding: 1px 6px;
+    border-radius: 8px;
+  }
+  .nav-list { list-style: none; margin: 0; padding: 0; }
+  .nav-list a {
+    display: block;
+    padding: 3px 10px;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-family: 'Courier New', Consolas, monospace;
+    border-radius: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nav-list a:hover { background: var(--panel-hover); color: var(--accent); }
+  .nav-list a.active {
+    background: var(--accent-dim);
+    color: #fff;
+  }
+  .nav-list a.hidden { display: none; }
+
+  /* ---------- MAIN ---------- */
+  #main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 28px 48px 80px 48px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  #main::-webkit-scrollbar { width: 10px; }
+  #main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
+
+  #main section { margin-bottom: 70px; }
+  #main > section > h1 {
+    font-size: 26px;
+    color: var(--accent);
+    border-bottom: 2px solid var(--border);
+    padding-bottom: 10px;
+    margin: 0 0 8px 0;
+    font-weight: 600;
+  }
+  .lead {
+    color: var(--muted);
+    font-size: 13px;
+    margin: 0 0 26px 0;
+    line-height: 1.5;
+  }
+  .entry {
+    margin-bottom: 16px;
+    padding: 14px 18px;
+    background: var(--panel);
+    border-left: 3px solid var(--border);
+    border-radius: 4px;
+    scroll-margin-top: 30px;
+    transition: border-color 0.12s ease;
+  }
+  .entry:hover { border-left-color: var(--accent); }
+  .entry h2 {
+    font-family: 'Courier New', Consolas, monospace;
+    font-size: 15.5px;
+    margin: 0 0 8px 0;
+    color: var(--text);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .badge {
+    font-family: 'Courier New', Consolas, monospace;
+    font-size: 11px;
+    padding: 2px 7px;
+    background: var(--badge-bg);
+    color: var(--muted);
+    border-radius: 3px;
+    font-weight: normal;
+    letter-spacing: 0.3px;
+  }
+  .badge.alias { color: var(--accent); }
+  .badge.kind { color: var(--string); }
+  .desc {
+    margin: 6px 0;
+    color: var(--text);
+    line-height: 1.55;
+  }
+  .desc code {
+    font-family: 'Courier New', Consolas, monospace;
+    background: var(--code-bg);
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: var(--string);
+    font-size: 12.5px;
+  }
+  .aliases {
+    color: var(--muted);
+    font-size: 12.5px;
+    margin: 8px 0 0 0;
+  }
+  .aliases code {
+    font-family: 'Courier New', Consolas, monospace;
+    background: var(--code-bg);
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: var(--accent);
+    font-size: 12px;
+    margin-right: 3px;
+  }
+  .syntax {
+    font-family: 'Courier New', Consolas, monospace;
+    font-size: 12.5px;
+    background: var(--code-bg);
+    padding: 8px 12px;
+    border-radius: 4px;
+    color: var(--keyword);
+    margin: 8px 0 0 0;
+    overflow-x: auto;
+    border-left: 3px solid var(--accent);
+    white-space: pre;
+  }
+  pre.example {
+    background: var(--code-bg);
+    padding: 10px 14px;
+    border-radius: 4px;
+    font-family: 'Courier New', Consolas, monospace;
+    font-size: 12.5px;
+    color: var(--number);
+    overflow-x: auto;
+    margin: 8px 0 0 0;
+    border-left: 3px solid var(--comment);
+    line-height: 1.5;
+    white-space: pre;
+  }
+  pre.example .cm { color: var(--comment); }
+  .summary {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+  }
+  .summary li {
+    padding: 10px 14px;
+    background: var(--panel);
+    border-radius: 4px;
+    border-left: 3px solid var(--accent);
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .summary b { color: var(--accent); font-size: 18px; display: block; }
+
+  /* ---------- RESPONSIVE ---------- */
+  @media (max-width: 800px) {
+    #layout { flex-direction: column; }
+    #sidebar { width: 100%; max-height: 36vh; border-right: none;
+               border-bottom: 1px solid var(--border); }
+    #main { padding: 18px 20px 60px 20px; }
+    #main > section > h1 { font-size: 22px; }
+  }
+</style>
+</head>
+<body>
+<div id="layout">
+  <nav id="sidebar">
+    <h1>PyBASIC Reference<small>basic.py · click a section · / to search</small></h1>
+    <input id="search" type="text" placeholder="Search keywords, builtins, ..." autocomplete="off" spellcheck="false">
+
+    <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-kw')">Keywords <span class="count">50</span></h3>
+      <ul id="nav-kw" class="nav-list">
+        <li><a href="#kw-AND">AND</a></li>
+        <li><a href="#kw-AS">AS</a></li>
+        <li><a href="#kw-ASSERT">ASSERT</a></li>
+        <li><a href="#kw-ASYNC">ASYNC</a></li>
+        <li><a href="#kw-AWAIT">AWAIT</a></li>
+        <li><a href="#kw-BREAK">BREAK</a></li>
+        <li><a href="#kw-CASE">CASE</a></li>
+        <li><a href="#kw-CATCH">CATCH</a></li>
+        <li><a href="#kw-CLASS">CLASS</a></li>
+        <li><a href="#kw-CONTINUE">CONTINUE</a></li>
+        <li><a href="#kw-DEFAULT">DEFAULT</a></li>
+        <li><a href="#kw-DO">DO</a></li>
+        <li><a href="#kw-ELSE">ELSE</a></li>
+        <li><a href="#kw-ELSEIF">ELSEIF</a></li>
+        <li><a href="#kw-END">END</a></li>
+        <li><a href="#kw-EXTENDS">EXTENDS</a></li>
+        <li><a href="#kw-FALSE">FALSE</a></li>
+        <li><a href="#kw-FINALLY">FINALLY</a></li>
+        <li><a href="#kw-FOR">FOR</a></li>
+        <li><a href="#kw-FROM">FROM</a></li>
+        <li><a href="#kw-FUNCTION">FUNCTION</a></li>
+        <li><a href="#kw-IF">IF</a></li>
+        <li><a href="#kw-IMPORT">IMPORT</a></li>
+        <li><a href="#kw-IN">IN</a></li>
+        <li><a href="#kw-INHERITS">INHERITS</a></li>
+        <li><a href="#kw-IS">IS</a></li>
+        <li><a href="#kw-LAMBDA">LAMBDA</a></li>
+        <li><a href="#kw-MYBASE">MYBASE</a></li>
+        <li><a href="#kw-NEXT">NEXT</a></li>
+        <li><a href="#kw-NOT">NOT</a></li>
+        <li><a href="#kw-NOTHING">NOTHING</a></li>
+        <li><a href="#kw-NULL">NULL</a></li>
+        <li><a href="#kw-OR">OR</a></li>
+        <li><a href="#kw-PARENT">PARENT</a></li>
+        <li><a href="#kw-PASS">PASS</a></li>
+        <li><a href="#kw-RAISE">RAISE</a></li>
+        <li><a href="#kw-RETURN">RETURN</a></li>
+        <li><a href="#kw-SELECT">SELECT</a></li>
+        <li><a href="#kw-SUB">SUB</a></li>
+        <li><a href="#kw-SUPER">SUPER</a></li>
+        <li><a href="#kw-SWITCH">SWITCH</a></li>
+        <li><a href="#kw-THEN">THEN</a></li>
+        <li><a href="#kw-THROW">THROW</a></li>
+        <li><a href="#kw-TRUE">TRUE</a></li>
+        <li><a href="#kw-TRY">TRY</a></li>
+        <li><a href="#kw-WHILE">WHILE</a></li>
+        <li><a href="#kw-EXIT">EXIT</a></li>
+        <li><a href="#kw-ELSEIF">ELSEIF</a></li>
+      </ul>
+    </div>
+
+    <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-bi')">Builtins <span class="count">49</span></h3>
+      <ul id="nav-bi" class="nav-list">
+        <li><a href="#bi-abs">abs</a></li>
+        <li><a href="#bi-all">all</a></li>
+        <li><a href="#bi-any">any</a></li>
+        <li><a href="#bi-bin">bin</a></li>
+        <li><a href="#bi-bool">bool</a></li>
+        <li><a href="#bi-callable">callable</a></li>
+        <li><a href="#bi-chr">chr</a></li>
+        <li><a href="#bi-cls">cls</a></li>
+        <li><a href="#bi-dict">dict</a></li>
+        <li><a href="#bi-enumerate">enumerate</a></li>
+        <li><a href="#bi-filter">filter</a></li>
+        <li><a href="#bi-float">float</a></li>
+        <li><a href="#bi-format">format</a></li>
+        <li><a href="#bi-getattr">getattr</a></li>
+        <li><a href="#bi-hasattr">hasattr</a></li>
+        <li><a href="#bi-hash">hash</a></li>
+        <li><a href="#bi-hex">hex</a></li>
+        <li><a href="#bi-id">id</a></li>
+        <li><a href="#bi-input">input</a></li>
+        <li><a href="#bi-int">int</a></li>
+        <li><a href="#bi-isinstance">isinstance</a></li>
+        <li><a href="#bi-len">len</a></li>
+        <li><a href="#bi-list">list</a></li>
+        <li><a href="#bi-locate">locate</a></li>
+        <li><a href="#bi-map">map</a></li>
+        <li><a href="#bi-max">max</a></li>
+        <li><a href="#bi-min">min</a></li>
+        <li><a href="#bi-next">next</a></li>
+        <li><a href="#bi-open">open</a></li>
+        <li><a href="#bi-ord">ord</a></li>
+        <li><a href="#bi-print">print</a></li>
+        <li><a href="#bi-range">range</a></li>
+        <li><a href="#bi-repr">repr</a></li>
+        <li><a href="#bi-reversed">reversed</a></li>
+        <li><a href="#bi-round">round</a></li>
+        <li><a href="#bi-set">set</a></li>
+        <li><a href="#bi-sorted">sorted</a></li>
+        <li><a href="#bi-str">str</a></li>
+        <li><a href="#bi-sum">sum</a></li>
+        <li><a href="#bi-tuple">tuple</a></li>
+        <li><a href="#bi-type">type</a></li>
+        <li><a href="#bi-zip">zip</a></li>
+      </ul>
+    </div>
+
+    <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-exc')">Exceptions <span class="count">17</span></h3>
+      <ul id="nav-exc" class="nav-list">
+        <li><a href="#exc-ValueError">ValueError</a></li>
+        <li><a href="#exc-TypeError">TypeError</a></li>
+        <li><a href="#exc-IndexError">IndexError</a></li>
+        <li><a href="#exc-KeyError">KeyError</a></li>
+        <li><a href="#exc-NameError">NameError</a></li>
+        <li><a href="#exc-ZeroDivisionError">ZeroDivisionError</a></li>
+        <li><a href="#exc-RuntimeError">RuntimeError</a></li>
+        <li><a href="#exc-ImportError">ImportError</a></li>
+        <li><a href="#exc-AttributeError">AttributeError</a></li>
+        <li><a href="#exc-StopIteration">StopIteration</a></li>
+        <li><a href="#exc-FileNotFoundError">FileNotFoundError</a></li>
+        <li><a href="#exc-OSError">OSError</a></li>
+        <li><a href="#exc-NotImplementedError">NotImplementedError</a></li>
+        <li><a href="#exc-OverflowError">OverflowError</a></li>
+        <li><a href="#exc-AssertionError">AssertionError</a></li>
+        <li><a href="#exc-PyBASICException">PyBASICException</a></li>
+        <li><a href="#exc-Exception">Exception</a></li>
+      </ul>
+    </div>
+
+    <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-tok')">Tokens &amp; Operators <span class="count">80</span></h3>
+      <ul id="nav-tok" class="nav-list">
+        <li><a href="#tok-IDENTIFIER">IDENTIFIER</a></li>
+        <li><a href="#tok-INTEGER">INTEGER</a></li>
+        <li><a href="#tok-FLOAT">FLOAT</a></li>
+        <li><a href="#tok-STRING">STRING</a></li>
+        <li><a href="#tok-MULTILINE_STRING">MULTILINE_STRING</a></li>
+        <li><a href="#tok-NEWLINE">NEWLINE</a></li>
+        <li><a href="#tok-EOF">EOF</a></li>
+        <li><a href="#tok-PLUS">PLUS (+)</a></li>
+        <li><a href="#tok-MINUS">MINUS (-)</a></li>
+        <li><a href="#tok-STAR">STAR (*)</a></li>
+        <li><a href="#tok-SLASH">SLASH (/)</a></li>
+        <li><a href="#tok-FLOOR_DIV">FLOOR_DIV (//)</a></li>
+        <li><a href="#tok-MOD">MOD (%)</a></li>
+        <li><a href="#tok-POWER">POWER (**)</a></li>
+        <li><a href="#tok-MATMUL">MATMUL (@)</a></li>
+        <li><a href="#tok-BITWISE_OR">BITWISE_OR (|)</a></li>
+        <li><a href="#tok-EQ">EQ (=)</a></li>
+        <li><a href="#tok-EQEQ">EQEQ (==)</a></li>
+        <li><a href="#tok-NE">NE (!=)</a></li>
+        <li><a href="#tok-LT">LT (&lt;)</a></li>
+        <li><a href="#tok-LTE">LTE (&lt;=)</a></li>
+        <li><a href="#tok-GT">GT (&gt;)</a></li>
+        <li><a href="#tok-GTE">GTE (&gt;=)</a></li>
+        <li><a href="#tok-RANGE">RANGE (..)</a></li>
+        <li><a href="#tok-LPAREN">LPAREN</a></li>
+        <li><a href="#tok-RPAREN">RPAREN</a></li>
+        <li><a href="#tok-LBRACKET">LBRACKET</a></li>
+        <li><a href="#tok-RBRACKET">RBRACKET</a></li>
+        <li><a href="#tok-LBRACE">LBRACE</a></li>
+        <li><a href="#tok-RBRACE">RBRACE</a></li>
+        <li><a href="#tok-COMMA">COMMA</a></li>
+        <li><a href="#tok-DOT">DOT</a></li>
+        <li><a href="#tok-COLON">COLON</a></li>
+        <li><a href="#tok-PLUS_EQ">PLUS_EQ (+=)</a></li>
+        <li><a href="#tok-MINUS_EQ">MINUS_EQ (-=)</a></li>
+        <li><a href="#tok-STAR_EQ">STAR_EQ (*=)</a></li>
+        <li><a href="#tok-SLASH_EQ">SLASH_EQ (/=)</a></li>
+        <li><a href="#tok-FLOOR_DIV_EQ">FLOOR_DIV_EQ (//=)</a></li>
+        <li><a href="#tok-MOD_EQ">MOD_EQ (%=)</a></li>
+      </ul>
+    </div>
+
+    <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-ast')">AST Nodes <span class="count">35</span></h3>
+      <ul id="nav-ast" class="nav-list">
+        <li><a href="#ast-NullLiteral">NullLiteral</a></li>
+        <li><a href="#ast-BoolLiteral">BoolLiteral</a></li>
+        <li><a href="#ast-IntLiteral">IntLiteral</a></li>
+        <li><a href="#ast-FloatLiteral">FloatLiteral</a></li>
+        <li><a href="#ast-StringLiteral">StringLiteral</a></li>
+        <li><a href="#ast-MultilineStringLiteral">MultilineStringLiteral</a></li>
+        <li><a href="#ast-Identifier">Identifier</a></li>
+        <li><a href="#ast-UnaryOp">UnaryOp</a></li>
+        <li><a href="#ast-BinaryOp">BinaryOp</a></li>
+        <li><a href="#ast-ComparisonOp">ComparisonOp</a></li>
+        <li><a href="#ast-LogicalAnd">LogicalAnd</a></li>
+        <li><a href="#ast-LogicalOr">LogicalOr</a></li>
+        <li><a href="#ast-NotIn">NotIn</a></li>
+        <li><a href="#ast-IsNot">IsNot</a></li>
+        <li><a href="#ast-MemberAccess">MemberAccess</a></li>
+        <li><a href="#ast-IndexAccess">IndexAccess</a></li>
+        <li><a href="#ast-SliceAccess">SliceAccess</a></li>
+        <li><a href="#ast-FunctionCall">FunctionCall</a></li>
+        <li><a href="#ast-LambdaExpr">LambdaExpr</a></li>
+        <li><a href="#ast-ListLiteral">ListLiteral</a></li>
+        <li><a href="#ast-DictLiteral">DictLiteral</a></li>
+        <li><a href="#ast-TupleLiteral">TupleLiteral</a></li>
+        <li><a href="#ast-ListComprehension">ListComprehension</a></li>
+        <li><a href="#ast-DictComprehension">DictComprehension</a></li>
+        <li><a href="#ast-SuperExpr">SuperExpr</a></li>
+        <li><a href="#ast-Assignment">Assignment</a></li>
+        <li><a href="#ast-CompoundAssignment">CompoundAssignment</a></li>
+        <li><a href="#ast-ExprStatement">ExprStatement</a></li>
+        <li><a href="#ast-IfStatement">IfStatement</a></li>
+        <li><a href="#ast-WhileStatement">WhileStatement</a></li>
+        <li><a href="#ast-ForCollectionStatement">ForCollectionStatement</a></li>
+        <li><a href="#ast-ForNumericStatement">ForNumericStatement</a></li>
+        <li><a href="#ast-BreakStatement">BreakStatement</a></li>
+        <li><a href="#ast-ContinueStatement">ContinueStatement</a></li>
+        <li><a href="#ast-ReturnStatement">ReturnStatement</a></li>
+        <li><a href="#ast-FunctionDef">FunctionDef</a></li>
+        <li><a href="#ast-ClassDef">ClassDef</a></li>
+        <li><a href="#ast-SwitchStatement">SwitchStatement</a></li>
+        <li><a href="#ast-TryStatement">TryStatement</a></li>
+        <li><a href="#ast-RaiseStatement">RaiseStatement</a></li>
+        <li><a href="#ast-ImportStatement">ImportStatement</a></li>
+        <li><a href="#ast-FromImportStatement">FromImportStatement</a></li>
+        <li><a href="#ast-AssertStatement">AssertStatement</a></li>
+        <li><a href="#ast-PassStatement">PassStatement</a></li>
+        <li><a href="#ast-AwaitExpr">AwaitExpr</a></li>
+      </ul>
+    </div>
+
+    <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-flag')">CLI &amp; Modes <span class="count">4</span></h3>
+      <ul id="nav-flag" class="nav-list">
+        <li><a href="#flag-jit">--jit</a></li>
+        <li><a href="#flag-modes">Error display modes</a></li>
+        <li><a href="#flag-exit">Exit codes</a></li>
+        <li><a href="#flag-jitmode">JIT mode details</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <main id="main">
+    <section>
+      <h1 id="sec-intro">PyBASIC Reference</h1>
+      <p class="lead">
+        Complete reference for the PyBASIC dialect as implemented by <code>basic.py</code>.
+        Every keyword in PyBASIC is written in <b>ALL CAPS</b> — lowercase words are
+        ordinary identifiers. Use the sidebar or the search box (press <code>/</code>) to
+        find anything. Every entry includes a description and, where useful, runnable examples.
+      </p>
+      <div class="entry">
+        <h2>Quick facts</h2>
+        <div class="desc">
+          <ul>
+            <li><b>File extension</b> — <code>.pyb</code> (convention; the interpreter reads any path)</li>
+            <li><b>Run</b> — <code>python basic.py script.pyb</code></li>
+            <li><b>JIT</b> — <code>python basic.py --jit script.pyb</code></li>
+            <li><b>Case rules</b> — keywords ALL CAPS; identifiers may be any case; member access is case-sensitive</li>
+            <li><b>SUB vs FUNCTION</b> — behaviorally identical; both first-class callables</li>
+            <li><b>Comments</b> — <code>#</code> to end of line, or <code>REM</code> (whole-word, string-aware)</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- KEYWORDS -->
+    <!-- ================================================================ -->
+    <section>
+      <h1 id="sec-keywords">Keywords</h1>
+      <p class="lead">Every keyword must be ALL CAPS. Each maps to a lexer TokenType. Case-insensitive aliases (in caps) exist — see "Aliases" on each entry.</p>
+
+      <div class="entry" id="kw-IF">
+        <h2>IF <span class="badge">TokenType.IF</span></h2>
+        <p class="desc">Conditional execution. The first condition that is truthy runs its block; others are skipped.</p>
+        <pre class="example">IF x > 100 THEN
+    PRINT "big"
+ELSEIF x > 50 THEN
+    PRINT "medium"
+ELSE
+    PRINT "small"
+END IF</pre>
+        <p class="aliases">See also: THEN, ELSEIF, ELSE, END</p>
+      </div>
+
+      <div class="entry" id="kw-THEN">
+        <h2>THEN <span class="badge">TokenType.THEN</span></h2>
+        <p class="desc">Follows an IF or ELSEIF condition. Required — there is no single-line IF.</p>
+        <pre class="example">IF x > 0 THEN
+    PRINT "positive"
+END IF</pre>
+      </div>
+
+      <div class="entry" id="kw-ELSEIF">
+        <h2>ELSEIF <span class="badge">TokenType.ELSEIF</span></h2>
+        <p class="desc">Additional conditional branch in an IF chain. Evaluated in order; first truthy branch runs.</p>
+        <pre class="example">IF x &lt; 0 THEN
+    PRINT "neg"
+ELSEIF x == 0 THEN
+    PRINT "zero"
+ELSE
+    PRINT "pos"
+END IF</pre>
+        <p class="aliases">Aliases: <code>ELSE IF</code> (two words, coalesced to ELSEIF)</p>
+      </div>
+
+      <div class="entry" id="kw-ELSE">
+        <h2>ELSE <span class="badge">TokenType.ELSE</span></h2>
+        <p class="desc">Fallback branch when no IF/ELSEIF condition matched. Optional.</p>
+        <pre class="example">IF x > 0 THEN
+    PRINT "pos"
+ELSE
+    PRINT "not positive"
+END IF</pre>
+      </div>
+
+      <div class="entry" id="kw-END">
+        <h2>END <span class="badge">TokenType.END</span></h2>
+        <p class="desc">Block terminator. Coalesces END IF, END WHILE, END FOR, END SUB, END FUNCTION, END CLASS, END SWITCH, END TRY into one END token.</p>
+        <pre class="example">IF cond THEN
+    ...
+END IF
+
+FOR i = 1, 10 DO
+    ...
+END FOR
+
+SUB foo()
+    ...
+END SUB</pre>
+        <p class="aliases">Aliases: <code>END IF</code>, <code>END WHILE</code>, <code>END FOR</code>, <code>END SUB</code>, <code>END FUNCTION</code>, <code>END CLASS</code>, <code>END SWITCH</code>, <code>END SELECT</code>, <code>END TRY</code></p>
+      </div>
+
+      <div class="entry" id="kw-WHILE">
+        <h2>WHILE <span class="badge">TokenType.WHILE</span></h2>
+        <p class="desc">Pre-test loop. Condition is evaluated before each iteration; body runs only while it's truthy.</p>
+        <pre class="example">i = 0
+WHILE i &lt; 5 DO
+    PRINT i
+    i = i + 1
+END WHILE</pre>
+        <p class="aliases">See also: DO, END WHILE, BREAK, CONTINUE</p>
+      </div>
+
+      <div class="entry" id="kw-DO">
+        <h2>DO <span class="badge">TokenType.DO</span></h2>
+        <p class="desc">Marks the start of a WHILE or FOR body. Required after the condition/range.</p>
+        <pre class="example">WHILE cond DO
+    ...
+END WHILE
+
+FOR i = 1, 10 DO
+    ...
+END FOR</pre>
+      </div>
+
+      <div class="entry" id="kw-FOR">
+        <h2>FOR <span class="badge">TokenType.FOR</span></h2>
+        <p class="desc">Loop — numeric (FOR i = a, b [, step]) or collection (FOR x IN iterable).</p>
+        <pre class="example">' Numeric
+FOR i = 1, 10 DO
+    PRINT i
+END FOR
+
+' With step
+FOR i = 10, 1, -1 DO
+    PRINT i
+END FOR
+
+' Collection
+FOR x IN [10, 20, 30] DO
+    PRINT x
+END FOR
+
+' Dict with (key, value)
+FOR k, v IN {"a": 1, "b": 2} DO
+    PRINT k + "=" + str(v)
+END FOR</pre>
+        <p class="aliases">See also: DO, END FOR, IN, BREAK, CONTINUE</p>
+      </div>
+
+      <div class="entry" id="kw-BREAK">
+        <h2>BREAK <span class="badge">TokenType.BREAK</span></h2>
+        <p class="desc">Exit the innermost WHILE or FOR loop immediately.</p>
+        <pre class="example">FOR i = 1, 100 DO
+    IF i > 5 THEN
+        BREAK
+    END IF
+    PRINT i
+END FOR</pre>
+        <p class="aliases">Aliases: <code>EXIT FOR</code>, <code>EXIT WHILE</code>, <code>EXIT DO</code></p>
+      </div>
+
+      <div class="entry" id="kw-CONTINUE">
+        <h2>CONTINUE <span class="badge">TokenType.CONTINUE</span></h2>
+        <p class="desc">Skip the rest of the current iteration and jump to the next.</p>
+        <pre class="example">FOR i = 1, 10 DO
+    IF i % 2 == 0 THEN
+        CONTINUE
+    END IF
+    PRINT i
+END FOR</pre>
+      </div>
+
+      <div class="entry" id="kw-RETURN">
+        <h2>RETURN <span class="badge">TokenType.RETURN</span></h2>
+        <p class="desc">Exit the current SUB/FUNCTION, optionally with a value. RETURN a, b returns a tuple. Bare RETURN returns NULL.</p>
+        <pre class="example">FUNCTION add(a, b)
+    RETURN a + b
+END FUNCTION
+
+FUNCTION pair()
+    RETURN 10, 20
+END FUNCTION
+
+SUB early(x)
+    IF x &lt; 0 THEN
+        RETURN
+    END IF
+    PRINT x
+END SUB</pre>
+      </div>
+
+      <div class="entry" id="kw-SWITCH">
+        <h2>SWITCH <span class="badge">TokenType.SWITCH</span></h2>
+        <p class="desc">Multi-way branch on an expression. CASE clauses may be values, comma-separated lists, or ranges.</p>
+        <pre class="example">SWITCH n
+    CASE 1
+        PRINT "one"
+    CASE 2, 3
+        PRINT "two or three"
+    CASE 10..20
+        PRINT "teens"
+    CASE ELSE
+        PRINT "other"
+END SWITCH</pre>
+      </div>
+
+      <div class="entry" id="kw-CASE">
+        <h2>CASE <span class="badge">TokenType.CASE</span></h2>
+        <p class="desc">A branch in a SWITCH statement. Forms: equality, comma list, inclusive range (a..b), or CASE ELSE.</p>
+        <pre class="example">CASE 1
+CASE 2, 3
+CASE 10..20
+CASE ELSE</pre>
+      </div>
+
+      <div class="entry" id="kw-DEFAULT">
+        <h2>DEFAULT <span class="badge">TokenType.DEFAULT</span></h2>
+        <p class="desc">The default branch in a SWITCH statement (CASE ELSE).</p>
+        <pre class="example">SWITCH n
+    CASE 1
+        PRINT "one"
+    CASE ELSE
+        PRINT "default"
+END SWITCH</pre>
+      </div>
+
+      <div class="entry" id="kw-SELECT">
+        <h2>SELECT <span class="badge">TokenType.SWITCH</span></h2>
+        <p class="desc">BASIC-style alias for SWITCH. Both SELECT CASE and SWITCH are valid.</p>
+        <pre class="example">SELECT CASE grade
+    CASE "A"
+        PRINT "excellent"
+    CASE "B", "C"
+        PRINT "good"
+    CASE ELSE
+        PRINT "other"
+END SELECT</pre>
+      </div>
+
+      <div class="entry" id="kw-TRY">
+        <h2>TRY <span class="badge">TokenType.TRY</span></h2>
+        <p class="desc">Start a try/except block. Pairs with CATCH (one or more), optional FINALLY, and END TRY.</p>
+        <pre class="example">TRY
+    x = 1 / 0
+CATCH ZeroDivisionError
+    PRINT "cannot divide by zero"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="kw-CATCH">
+        <h2>CATCH <span class="badge">TokenType.CATCH</span></h2>
+        <p class="desc">Catch a raised exception by type. Optional AS var binds the exception to a local. Multiple CATCH clauses are tried in order.</p>
+        <pre class="example">TRY
+    RAISE ValueError("bad input")
+CATCH ValueError AS e
+    PRINT "caught: " + str(e)
+END TRY
+
+TRY
+    risky()
+CATCH ValueError
+    PRINT "value error"
+CATCH TypeError
+    PRINT "type error"
+CATCH PyBASICException
+    PRINT "other PyBASIC exception"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="kw-FINALLY">
+        <h2>FINALLY <span class="badge">TokenType.FINALLY</span></h2>
+        <p class="desc">Cleanup block that runs whether the TRY succeeded, caught, or propagated.</p>
+        <pre class="example">TRY
+    PRINT "try"
+FINALLY
+    PRINT "cleanup"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="kw-RAISE">
+        <h2>RAISE <span class="badge">TokenType.RAISE</span></h2>
+        <p class="desc">Raise an exception. Accepts a class (RAISE ValueError) or an instance (RAISE ValueError("msg")).</p>
+        <pre class="example">IF age &lt; 0 THEN
+    RAISE ValueError("age cannot be negative")
+END IF
+
+RAISE TypeError
+RAISE RuntimeError("something broke")</pre>
+        <p class="aliases">Aliases: <code>THROW</code></p>
+      </div>
+
+      <div class="entry" id="kw-THROW">
+        <h2>THROW <span class="badge">TokenType.RAISE</span></h2>
+        <p class="desc">Alias for RAISE. BASIC-style name for the same operation.</p>
+        <pre class="example">IF x &lt; 0 THEN
+    THROW ValueError("negative")
+END IF</pre>
+      </div>
+
+      <div class="entry" id="kw-SUB">
+        <h2>SUB <span class="badge">TokenType.SUB</span></h2>
+        <p class="desc">Define a callable (procedure/function). SUB and FUNCTION are behaviorally identical — both first-class callables with RETURN.</p>
+        <pre class="example">SUB greet(name)
+    PRINT "Hello, " + name
+END SUB
+
+SUB add(a, b)
+    RETURN a + b
+END SUB
+
+' Default args
+SUB greet2(name, greeting = "hi")
+    PRINT greeting + ", " + name
+END SUB
+
+' Varargs (tuple)
+SUB sum_all(*nums)
+    total = 0
+    FOR n IN nums DO
+        total = total + n
+    END FOR
+    RETURN total
+END SUB
+
+' Kwargs (dict)
+SUB kw_count(**kw)
+    RETURN LEN(kw)
+END SUB</pre>
+      </div>
+
+      <div class="entry" id="kw-FUNCTION">
+        <h2>FUNCTION <span class="badge">TokenType.SUB</span></h2>
+        <p class="desc">Define a function. Behaviorally identical to SUB — both are first-class callables. Use FUNCTION when the intent is "returns a value".</p>
+        <pre class="example">FUNCTION square(n)
+    RETURN n * n
+END FUNCTION
+
+FUNCTION factorial(n)
+    IF n &lt;= 1 THEN
+        RETURN 1
+    END IF
+    RETURN n * factorial(n - 1)
+END FUNCTION
+
+PRINT square(5)      ' → 25
+PRINT factorial(5)   ' → 120</pre>
+      </div>
+
+      <div class="entry" id="kw-CLASS">
+        <h2>CLASS <span class="badge">TokenType.CLASS</span></h2>
+        <p class="desc">Define a class. Methods use SUB/FUNCTION. Constructor is <code>new</code> (not <code>__init__</code>). <code>self</code> is auto-injected for methods.</p>
+        <pre class="example">CLASS Point
+    x = 0
+    y = 0
+
+    SUB new(px, py)
+        self.x = px
+        self.y = py
+    END SUB
+
+    SUB norm2()
+        RETURN self.x * self.x + self.y * self.y
+    END SUB
+END CLASS
+
+p = Point(3, 4)
+PRINT p.norm2()      ' → 25</pre>
+      </div>
+
+      <div class="entry" id="kw-EXTENDS">
+        <h2>EXTENDS <span class="badge">TokenType.EXTENDS</span></h2>
+        <p class="desc">Inheritance — declare parent class(es). Multiple parents use C3 linearization (like Python).</p>
+        <pre class="example">CLASS Animal
+    SUB speak()
+        RETURN "..."
+    END SUB
+END CLASS
+
+CLASS Dog EXTENDS Animal
+    SUB speak()
+        RETURN "woof"
+    END SUB
+END CLASS
+
+' Multiple inheritance
+CLASS C EXTENDS A, B
+    ...
+END CLASS</pre>
+        <p class="aliases">Aliases: <code>INHERITS</code></p>
+      </div>
+
+      <div class="entry" id="kw-INHERITS">
+        <h2>INHERITS <span class="badge">TokenType.EXTENDS</span></h2>
+        <p class="desc">Alias for EXTENDS. BASIC-style name for inheritance.</p>
+        <pre class="example">CLASS Child INHERITS Parent
+    ...
+END CLASS</pre>
+      </div>
+
+      <div class="entry" id="kw-SUPER">
+        <h2>SUPER <span class="badge">TokenType.SUPER</span></h2>
+        <p class="desc">Access the parent class's method inside a method. Lowercase <code>super</code> is also recognized inside a method body.</p>
+        <pre class="example">CLASS Derived EXTENDS Base
+    SUB greet()
+        RETURN SUPER.greet() + "+derived"
+    END SUB
+END CLASS
+
+' lowercase form also works
+CLASS Derived2 EXTENDS Base
+    SUB greet()
+        RETURN super.greet() + "+derived"
+    END SUB
+END CLASS</pre>
+        <p class="aliases">Aliases: <code>MYBASE</code>, <code>PARENT</code>, lowercase <code>super</code></p>
+      </div>
+
+      <div class="entry" id="kw-MYBASE">
+        <h2>MYBASE <span class="badge">TokenType.SUPER</span></h2>
+        <p class="desc">Alias for SUPER. BASIC-style name for the parent-class accessor.</p>
+        <pre class="example">CLASS Child EXTENDS Parent
+    SUB method()
+        RETURN MYBASE.method()
+    END SUB
+END CLASS</pre>
+      </div>
+
+      <div class="entry" id="kw-PARENT">
+        <h2>PARENT <span class="badge">TokenType.SUPER</span></h2>
+        <p class="desc">Alias for SUPER.</p>
+      </div>
+
+      <div class="entry" id="kw-LAMBDA">
+        <h2>LAMBDA <span class="badge">TokenType.LAMBDA</span></h2>
+        <p class="desc">Anonymous function. Params are comma-separated, NO parens. Body is a single expression. Zero-param form: LAMBDA : expr.</p>
+        <pre class="example">double = LAMBDA x: x * 2
+PRINT double(5)      ' → 10
+
+add = LAMBDA x, y: x + y
+PRINT add(3, 4)      ' → 7
+
+' Zero parameters
+answer = LAMBDA : 42
+PRINT answer()       ' → 42
+
+' Higher-order
+ys = sorted([3, 1, 2], key = LAMBDA x: -x)
+PRINT ys             ' → [3, 2, 1]
+
+evens = filter(LAMBDA x: x % 2 == 0, [1, 2, 3, 4, 5])
+PRINT evens          ' → [2, 4]</pre>
+        <p class="aliases">Note: <code>LAMBDA (x): x*2</code> is a PARSE ERROR — use <code>LAMBDA x: x*2</code>.</p>
+      </div>
+
+      <div class="entry" id="kw-IMPORT">
+        <h2>IMPORT <span class="badge">TokenType.IMPORT</span></h2>
+        <p class="desc">Import a Python module. Supports alias, dotted paths, and PyBASIC .pyb modules.</p>
+        <pre class="example">IMPORT math
+PRINT math.sqrt(16)          ' → 4.0
+
+IMPORT math AS m
+PRINT m.ceil(3.2)            ' → 4
+
+IMPORT numpy AS np
+arr = np.array([1, 2, 3])
+PRINT arr.sum()              ' → 6
+
+IMPORT os.path
+PRINT os.path.join("a", "b") ' → a/b</pre>
+      </div>
+
+      <div class="entry" id="kw-FROM">
+        <h2>FROM <span class="badge">TokenType.FROM</span></h2>
+        <p class="desc">Import specific names from a module. Pairs with IMPORT and optional AS.</p>
+        <pre class="example">FROM math IMPORT sqrt, pi
+PRINT sqrt(16)        ' → 4.0
+
+FROM math IMPORT sqrt AS root
+PRINT root(9)         ' → 3.0
+
+FROM scipy IMPORT stats
+PRINT stats.norm.cdf(0) ' → 0.5</pre>
+      </div>
+
+      <div class="entry" id="kw-AS">
+        <h2>AS <span class="badge">TokenType.AS</span></h2>
+        <p class="desc">Alias the imported module or name.</p>
+        <pre class="example">IMPORT numpy AS np
+FROM math IMPORT sqrt AS root</pre>
+      </div>
+
+      <div class="entry" id="kw-TRUE">
+        <h2>TRUE <span class="badge">TokenType.TRUE</span></h2>
+        <p class="desc">Boolean true literal. Cannot be reassigned.</p>
+        <pre class="example">flag = TRUE
+IF flag THEN
+    PRINT "true"
+END IF</pre>
+        <p class="aliases">Aliases: <code>TRUE</code> (all caps required)</p>
+      </div>
+
+      <div class="entry" id="kw-FALSE">
+        <h2>FALSE <span class="badge">TokenType.FALSE</span></h2>
+        <p class="desc">Boolean false literal.</p>
+        <pre class="example">flag = FALSE
+IF NOT flag THEN
+    PRINT "false"
+END IF</pre>
+      </div>
+
+      <div class="entry" id="kw-NULL">
+        <h2>NULL <span class="badge">TokenType.NULL</span></h2>
+        <p class="desc">The null/None value. Returned by functions without explicit RETURN.</p>
+        <pre class="example">x = NULL
+IF x == NULL THEN
+    PRINT "null"
+END IF
+
+PRINT NULL IS NULL    ' → True</pre>
+        <p class="aliases">Aliases: <code>NOTHING</code></p>
+      </div>
+
+      <div class="entry" id="kw-NOTHING">
+        <h2>NOTHING <span class="badge">TokenType.NULL</span></h2>
+        <p class="desc">Alias for NULL. BASIC-style name.</p>
+        <pre class="example">y = NOTHING
+PRINT y == NULL      ' → True</pre>
+      </div>
+
+      <div class="entry" id="kw-AND">
+        <h2>AND <span class="badge">TokenType.AND</span></h2>
+        <p class="desc">Logical AND with short-circuit evaluation. Returns the actual operand, not a bool (matches Python).</p>
+        <pre class="example">IF x != NULL AND x &gt; 0 THEN
+    PRINT "positive"
+END IF
+
+PRINT 1 AND 2          ' → 2
+PRINT TRUE AND FALSE   ' → False
+
+' Short-circuit prevents error
+PRINT FALSE AND (1 / 0)   ' → False (right side not evaluated)</pre>
+      </div>
+
+      <div class="entry" id="kw-OR">
+        <h2>OR <span class="badge">TokenType.OR</span></h2>
+        <p class="desc">Logical OR with short-circuit. Returns the actual operand.</p>
+        <pre class="example">IF x == 0 OR x == 1 THEN
+    PRINT "zero or one"
+END IF
+
+PRINT 0 OR 5           ' → 5
+PRINT "" OR "default"  ' → default</pre>
+      </div>
+
+      <div class="entry" id="kw-NOT">
+        <h2>NOT <span class="badge">TokenType.NOT</span></h2>
+        <p class="desc">Logical negation. Returns TRUE if operand is falsy, FALSE if truthy.</p>
+        <pre class="example">PRINT NOT FALSE        ' → True
+PRINT NOT 0            ' → True
+PRINT NOT ""           ' → True
+PRINT NOT "text"       ' → False</pre>
+      </div>
+
+      <div class="entry" id="kw-IN">
+        <h2>IN <span class="badge">TokenType.IN</span></h2>
+        <p class="desc">Membership test. Works on lists, tuples, sets, dicts (keys), strings (substring).</p>
+        <pre class="example">PRINT 2 IN [1, 2, 3]     ' → True
+PRINT "a" IN "abc"       ' → True (substring)
+PRINT "a" IN {"a": 1}    ' → True (key)
+PRINT 2 NOT IN [1, 2]    ' → False</pre>
+      </div>
+
+      <div class="entry" id="kw-IS">
+        <h2>IS <span class="badge">TokenType.IS</span></h2>
+        <p class="desc">Identity test — same object reference. For value equality use ==.</p>
+        <pre class="example">a = [1, 2, 3]
+b = [1, 2, 3]
+c = a
+PRINT a == b       ' → True (equal values)
+PRINT a IS b       ' → False (different objects)
+PRINT a IS c       ' → True (same object)
+PRINT NULL IS NULL ' → True</pre>
+      </div>
+
+      <div class="entry" id="kw-ASYNC">
+        <h2>ASYNC <span class="badge">TokenType.ASYNC</span></h2>
+        <p class="desc">Mark a SUB/FUNCTION as async. In PyBASIC, calls run synchronously (return the actual value, not a coroutine).</p>
+        <pre class="example">ASYNC SUB fetch()
+    result = AWAIT some_coroutine()
+    PRINT result
+END SUB
+
+ASYNC FUNCTION compute(x)
+    RETURN x * 2
+END FUNCTION</pre>
+      </div>
+
+      <div class="entry" id="kw-AWAIT">
+        <h2>AWAIT <span class="badge">TokenType.AWAIT</span></h2>
+        <p class="desc">Await a coroutine — resolves via asyncio.run(). Non-coroutines pass through unchanged.</p>
+        <pre class="example">ASYNC SUB main()
+    result = AWAIT asyncio.sleep(1, result = 42)
+    PRINT result
+END SUB</pre>
+      </div>
+
+      <div class="entry" id="kw-ASSERT">
+        <h2>ASSERT <span class="badge">TokenType.ASSERT</span></h2>
+        <p class="desc">Runtime assertion. Raises AssertionError if condition is falsy.</p>
+        <pre class="example">ASSERT 1 + 1 == 2
+ASSERT x > 0, "x must be positive"
+ASSERT FALSE, "this will fail"</pre>
+      </div>
+
+      <div class="entry" id="kw-PASS">
+        <h2>PASS <span class="badge">TokenType.PASS</span></h2>
+        <p class="desc">No-op statement. Use as a placeholder where a statement is required.</p>
+        <pre class="example">SUB todo()
+    PASS
+END SUB
+
+CLASS Empty
+    PASS
+END CLASS</pre>
+      </div>
+
+      <div class="entry" id="kw-EXIT">
+        <h2>EXIT <span class="badge">TokenType.BREAK / RETURN</span></h2>
+        <p class="desc">BASIC-style BREAK (EXIT FOR/WHILE/DO) or early RETURN (EXIT SUB/FUNCTION).</p>
+        <pre class="example">FOR i = 1, 100 DO
+    IF i == 5 THEN
+        EXIT FOR
+    END IF
+    PRINT i
+END FOR
+
+SUB check(x)
+    IF x &lt; 0 THEN
+        EXIT SUB
+    END IF
+    PRINT x
+END SUB</pre>
+      </div>
+
+      <div class="entry" id="kw-NEXT">
+        <h2>NEXT <span class="badge">TokenType.END</span></h2>
+        <p class="desc">BASIC-style END FOR. Coalesced to END by the lexer.</p>
+        <pre class="example">FOR i = 1, 10 DO
+    PRINT i
+NEXT</pre>
+      </div>
+
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- BUILTINS -->
+    <!-- ================================================================ -->
+    <section>
+      <h1 id="sec-builtins">Builtins</h1>
+      <p class="lead">Registered in the global environment. Each builtin has an UPPERCASE alias — so both <code>len</code> and <code>LEN</code> work, and <code>PRINT</code> is the BASIC-style form of <code>print</code>.</p>
+
+      <div class="entry" id="bi-print">
+        <h2>print / PRINT <span class="badge alias">PRINT</span></h2>
+        <p class="desc">Write text to stdout. Accepts sep=, end=, color=, bg=. Color supports "red", "bright_green", "dim_blue", "bg:black", "#FF8800", or (r, g, b) tuples.</p>
+        <pre class="example">PRINT "hello"
+PRINT "a", "b", "c"          ' sep defaults to space
+PRINT "line", end = "\n\n"
+PRINT "colored", color = "bright_cyan", bg = "bg:blue"</pre>
+      </div>
+
+      <div class="entry" id="bi-input">
+        <h2>input / INPUT <span class="badge alias">INPUT</span></h2>
+        <p class="desc">Read a line from stdin.</p>
+        <pre class="example">name = INPUT("What is your name? ")
+PRINT "Hello, " + name</pre>
+      </div>
+
+      <div class="entry" id="bi-len">
+        <h2>len / LEN <span class="badge alias">LEN</span></h2>
+        <p class="desc">Number of items in a container (list, tuple, dict, set, string).</p>
+        <pre class="example">PRINT LEN([1, 2, 3])    ' → 3
+PRINT LEN("hello")      ' → 5
+PRINT LEN({"a": 1})     ' → 1</pre>
+      </div>
+
+      <div class="entry" id="bi-type">
+        <h2>type / TYPE <span class="badge alias">TYPE</span></h2>
+        <p class="desc">Return the type NAME as a string (BASIC-style). Also supports 3-arg form to construct a class.</p>
+        <pre class="example">PRINT TYPE(42)       ' → int
+PRINT TYPE("hi")     ' → string
+PRINT TYPE([1, 2])   ' → list
+PRINT TYPE(NULL)     ' → null</pre>
+      </div>
+
+      <div class="entry" id="bi-int">
+        <h2>int / INT <span class="badge alias">INT</span></h2>
+        <p class="desc">Convert to integer, optionally with base.</p>
+        <pre class="example">PRINT INT("42")      ' → 42
+PRINT INT(3.7)       ' → 3
+PRINT INT("ff", 16)  ' → 255</pre>
+      </div>
+
+      <div class="entry" id="bi-float">
+        <h2>float / FLOAT <span class="badge alias">FLOAT</span></h2>
+        <p class="desc">Convert to float.</p>
+        <pre class="example">PRINT FLOAT("3.14")  ' → 3.14
+PRINT FLOAT(42)      ' → 42.0</pre>
+      </div>
+
+      <div class="entry" id="bi-str">
+        <h2>str / STR <span class="badge alias">STR</span></h2>
+        <p class="desc">Convert to string.</p>
+        <pre class="example">PRINT STR(42)        ' → "42"
+PRINT STR(3.14)      ' → "3.14"</pre>
+      </div>
+
+      <div class="entry" id="bi-bool">
+        <h2>bool / BOOL <span class="badge alias">BOOL</span></h2>
+        <p class="desc">Convert to boolean using truthiness.</p>
+        <pre class="example">PRINT BOOL(0)        ' → False
+PRINT BOOL(1)        ' → True
+PRINT BOOL("")       ' → False
+PRINT BOOL("hi")     ' → True</pre>
+      </div>
+
+      <div class="entry" id="bi-abs">
+        <h2>abs / ABS <span class="badge alias">ABS</span></h2>
+        <p class="desc">Absolute value.</p>
+        <pre class="example">PRINT ABS(-5)        ' → 5
+PRINT ABS(3.5)       ' → 3.5</pre>
+      </div>
+
+      <div class="entry" id="bi-min">
+        <h2>min / MIN <span class="badge alias">MIN</span></h2>
+        <p class="desc">Minimum value. Multi-arg or single iterable. Note: MIN(1) is invalid — pass a list for single-element.</p>
+        <pre class="example">PRINT MIN(1, 2, 3)       ' → 1
+PRINT MIN([5, 3, 8])     ' → 3
+PRINT MIN([1])           ' → 1</pre>
+      </div>
+
+      <div class="entry" id="bi-max">
+        <h2>max / MAX <span class="badge alias">MAX</span></h2>
+        <p class="desc">Maximum value. Multi-arg or single iterable.</p>
+        <pre class="example">PRINT MAX(1, 2, 3)       ' → 3
+PRINT MAX([5, 3, 8])     ' → 8</pre>
+      </div>
+
+      <div class="entry" id="bi-sum">
+        <h2>sum / SUM <span class="badge alias">SUM</span></h2>
+        <p class="desc">Sum of an iterable, with optional start value.</p>
+        <pre class="example">PRINT SUM([1, 2, 3])     ' → 6
+PRINT SUM([1, 2, 3], 10) ' → 16
+PRINT SUM([])            ' → 0</pre>
+      </div>
+
+      <div class="entry" id="bi-range">
+        <h2>range / RANGE <span class="badge alias">RANGE</span></h2>
+        <p class="desc">Return a list of integers (materialized, not a lazy range).</p>
+        <pre class="example">PRINT RANGE(5)       ' → [0, 1, 2, 3, 4]
+PRINT RANGE(1, 6)    ' → [1, 2, 3, 4, 5]
+PRINT RANGE(0, 10, 2)' → [0, 2, 4, 6, 8]</pre>
+      </div>
+
+      <div class="entry" id="bi-enumerate">
+        <h2>enumerate / ENUMERATE <span class="badge alias">ENUMERATE</span></h2>
+        <p class="desc">Return a list of (index, item) tuples.</p>
+        <pre class="example">FOR i, x IN ENUMERATE(["a", "b", "c"]) DO
+    PRINT str(i) + ":" + x
+END FOR</pre>
+      </div>
+
+      <div class="entry" id="bi-zip">
+        <h2>zip / ZIP <span class="badge alias">ZIP</span></h2>
+        <p class="desc">Combine parallel iterables into tuples. Returns a list.</p>
+        <pre class="example">names = ["alice", "bob"]
+ages = [30, 25]
+FOR name, age IN ZIP(names, ages) DO
+    PRINT name + " " + str(age)
+END FOR</pre>
+      </div>
+
+      <div class="entry" id="bi-map">
+        <h2>map / MAP <span class="badge alias">MAP</span></h2>
+        <p class="desc">Apply a function to each iterable. Returns a LIST (not lazy iterator).</p>
+        <pre class="example">doubled = MAP(LAMBDA x: x * 2, [1, 2, 3])
+PRINT doubled         ' → [2, 4, 6]</pre>
+      </div>
+
+      <div class="entry" id="bi-filter">
+        <h2>filter / FILTER <span class="badge alias">FILTER</span></h2>
+        <p class="desc">Filter an iterable by a predicate. Returns a LIST.</p>
+        <pre class="example">evens = FILTER(LAMBDA x: x % 2 == 0, [1, 2, 3, 4, 5])
+PRINT evens           ' → [2, 4]</pre>
+      </div>
+
+      <div class="entry" id="bi-sorted">
+        <h2>sorted / SORTED <span class="badge alias">SORTED</span></h2>
+        <p class="desc">Return a sorted list. Supports key= and reverse=.</p>
+        <pre class="example">PRINT SORTED([3, 1, 2])               ' → [1, 2, 3]
+PRINT SORTED([3, 1, 2], reverse = TRUE) ' → [3, 2, 1]
+
+words = ["banana", "apple", "cherry"]
+PRINT SORTED(words, key = LAMBDA w: LEN(w))</pre>
+      </div>
+
+      <div class="entry" id="bi-reversed">
+        <h2>reversed / REVERSED <span class="badge alias">REVERSED</span></h2>
+        <p class="desc">Return a reversed list.</p>
+        <pre class="example">PRINT REVERSED([1, 2, 3])    ' → [3, 2, 1]</pre>
+      </div>
+
+      <div class="entry" id="bi-list">
+        <h2>list / LIST <span class="badge alias">LIST</span></h2>
+        <p class="desc">Create a list from an iterable.</p>
+        <pre class="example">PRINT LIST((1, 2, 3))     ' → [1, 2, 3]
+PRINT LIST("abc")         ' → ['a', 'b', 'c']
+PRINT LIST([])            ' → []</pre>
+      </div>
+
+      <div class="entry" id="bi-tuple">
+        <h2>tuple / TUPLE <span class="badge alias">TUPLE</span></h2>
+        <p class="desc">Create a tuple from an iterable. Use TUPLE([]) for an empty tuple — <code>()</code> is a parse error.</p>
+        <pre class="example">PRINT TUPLE([1, 2, 3])    ' → (1, 2, 3)
+PRINT TUPLE([])           ' → ()</pre>
+      </div>
+
+      <div class="entry" id="bi-dict">
+        <h2>dict / DICT <span class="badge alias">DICT</span></h2>
+        <p class="desc">Create a dict.</p>
+        <pre class="example">d = DICT([("a", 1), ("b", 2)])
+PRINT d["a"]              ' → 1</pre>
+      </div>
+
+      <div class="entry" id="bi-set">
+        <h2>set / SET <span class="badge alias">SET</span></h2>
+        <p class="desc">Create a set. No {1, 2, 3} literal sugar — use SET([...]).</p>
+        <pre class="example">s = SET([1, 2, 2, 3])
+PRINT LEN(s)              ' → 3
+PRINT 2 IN s              ' → True</pre>
+      </div>
+
+      <div class="entry" id="bi-ord">
+        <h2>ord / ORD <span class="badge alias">ORD</span></h2>
+        <p class="desc">Unicode code point of a character.</p>
+        <pre class="example">PRINT ORD("A")            ' → 65</pre>
+      </div>
+
+      <div class="entry" id="bi-chr">
+        <h2>chr / CHR <span class="badge alias">CHR</span></h2>
+        <p class="desc">Character for a Unicode code point.</p>
+        <pre class="example">PRINT CHR(65)             ' → A</pre>
+      </div>
+
+      <div class="entry" id="bi-hex">
+        <h2>hex / HEX <span class="badge alias">HEX</span></h2>
+        <p class="desc">Hexadecimal string.</p>
+        <pre class="example">PRINT HEX(255)            ' → 0xff</pre>
+      </div>
+
+      <div class="entry" id="bi-bin">
+        <h2>bin / BIN <span class="badge alias">BIN</span></h2>
+        <p class="desc">Binary string.</p>
+        <pre class="example">PRINT BIN(10)             ' → 0b1010</pre>
+      </div>
+
+      <div class="entry" id="bi-round">
+        <h2>round / ROUND <span class="badge alias">ROUND</span></h2>
+        <p class="desc">Round a number (banker's rounding — ties to even).</p>
+        <pre class="example">PRINT ROUND(3.7)          ' → 4
+PRINT ROUND(0.5)          ' → 0 (banker's rounding)
+PRINT ROUND(3.14159, 2)   ' → 3.14</pre>
+      </div>
+
+      <div class="entry" id="bi-isinstance">
+        <h2>isinstance / ISINSTANCE <span class="badge alias">ISINSTANCE</span></h2>
+        <p class="desc">Check if an object is an instance of a type or tuple of types.</p>
+        <pre class="example">PRINT ISINSTANCE(42, INT)          ' → True
+PRINT ISINSTANCE("hi", STR)        ' → True
+PRINT ISINSTANCE(42, (INT, FLOAT)) ' → True</pre>
+      </div>
+
+      <div class="entry" id="bi-hasattr">
+        <h2>hasattr / HASATTR <span class="badge alias">HASATTR</span></h2>
+        <p class="desc">True if the object has the named attribute.</p>
+        <pre class="example">PRINT HASATTR("hi", "upper")   ' → True
+PRINT HASATTR("hi", "foo")     ' → False</pre>
+      </div>
+
+      <div class="entry" id="bi-getattr">
+        <h2>getattr / GETATTR <span class="badge alias">GETATTR</span></h2>
+        <p class="desc">Get an attribute by name, with optional default.</p>
+        <pre class="example">PRINT GETATTR("hi", "upper")()   ' → HI
+PRINT GETATTR("hi", "foo", NULL) ' → None</pre>
+      </div>
+
+      <div class="entry" id="bi-callable">
+        <h2>callable / CALLABLE <span class="badge alias">CALLABLE</span></h2>
+        <p class="desc">True if the object is callable.</p>
+        <pre class="example">PRINT CALLABLE(LAMBDA x: x)   ' → True
+PRINT CALLABLE(42)            ' → False</pre>
+      </div>
+
+      <div class="entry" id="bi-iter">
+        <h2>iter / ITER <span class="badge alias">ITER</span></h2>
+        <p class="desc">Get an iterator from an iterable.</p>
+      </div>
+
+      <div class="entry" id="bi-next">
+        <h2>next / NEXT <span class="badge alias">NEXT</span></h2>
+        <p class="desc">Get the next item from an iterator, with optional default.</p>
+      </div>
+
+      <div class="entry" id="bi-id">
+        <h2>id / ID <span class="badge alias">ID</span></h2>
+        <p class="desc">Unique identifier of an object.</p>
+      </div>
+
+      <div class="entry" id="bi-hash">
+        <h2>hash / HASH <span class="badge alias">HASH</span></h2>
+        <p class="desc">Hash value of a hashable object.</p>
+      </div>
+
+      <div class="entry" id="bi-repr">
+        <h2>repr / REPR <span class="badge alias">REPR</span></h2>
+        <p class="desc">String representation (developer-friendly).</p>
+        <pre class="example">PRINT REPR("hi")          ' → "'hi'"
+PRINT REPR([1, 2])        ' → '[1, 2]'</pre>
+      </div>
+
+      <div class="entry" id="bi-any">
+        <h2>any / ANY <span class="badge alias">ANY</span></h2>
+        <p class="desc">True if any element is truthy. Empty iterable → FALSE.</p>
+        <pre class="example">PRINT ANY([FALSE, TRUE])  ' → True
+PRINT ANY([])             ' → False</pre>
+      </div>
+
+      <div class="entry" id="bi-all">
+        <h2>all / ALL <span class="badge alias">ALL</span></h2>
+        <p class="desc">True if all elements are truthy. Empty iterable → TRUE.</p>
+        <pre class="example">PRINT ALL([TRUE, TRUE])   ' → True
+PRINT ALL([TRUE, FALSE])  ' → False
+PRINT ALL([])             ' → True</pre>
+      </div>
+
+      <div class="entry" id="bi-open">
+        <h2>open / OPEN <span class="badge alias">OPEN</span></h2>
+        <p class="desc">Open a file for reading or writing.</p>
+        <pre class="example">f = OPEN("data.txt", "r")
+content = f.read()
+f.close()</pre>
+      </div>
+
+      <div class="entry" id="bi-format">
+        <h2>format / FORMAT <span class="badge alias">FORMAT</span></h2>
+        <p class="desc">Format a value with a format specification.</p>
+        <pre class="example">PRINT FORMAT(3.14159, ".2f") ' → "3.14"</pre>
+      </div>
+
+      <div class="entry" id="bi-cls">
+        <h2>cls / CLS <span class="badge alias">CLS</span></h2>
+        <p class="desc">Clear the terminal screen and home the cursor (BASIC CLS).</p>
+        <pre class="example">CLS</pre>
+      </div>
+
+      <div class="entry" id="bi-locate">
+        <h2>locate / LOCATE <span class="badge alias">LOCATE</span></h2>
+        <p class="desc">Move the terminal cursor to a 1-based (row, col).</p>
+        <pre class="example">LOCATE(1, 1)
+PRINT "top of screen"</pre>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- EXCEPTIONS -->
+    <!-- ================================================================ -->
+    <section>
+      <h1 id="sec-exceptions">Exceptions</h1>
+      <p class="lead">Catchable via <code>CATCH Name</code>. Each PyBASIC exception subclasses BOTH <code>PyBASICException</code> AND the matching Python builtin — so Python libraries catching <code>ValueError</code> will catch PyBASIC's <code>ValueError_</code> instances.</p>
+
+      <div class="entry" id="exc-ValueError">
+        <h2>ValueError</h2>
+        <p class="desc">Wrong value type or range. Raised by invalid conversions, sqrt of negative, etc.</p>
+        <pre class="example">TRY
+    RAISE ValueError("bad input")
+CATCH ValueError AS e
+    PRINT str(e)
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="exc-TypeError">
+        <h2>TypeError</h2>
+        <p class="desc">Wrong type for the operation (e.g., adding a string and int).</p>
+        <pre class="example">TRY
+    1 + "a"
+CATCH TypeError
+    PRINT "type mismatch"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="exc-IndexError">
+        <h2>IndexError</h2>
+        <p class="desc">Out-of-range sequence index.</p>
+        <pre class="example">xs = [1, 2, 3]
+TRY
+    x = xs[10]
+CATCH IndexError
+    PRINT "out of range"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="exc-KeyError">
+        <h2>KeyError</h2>
+        <p class="desc">Missing dict key.</p>
+        <pre class="example">d = {"a": 1}
+TRY
+    x = d["missing"]
+CATCH KeyError
+    PRINT "no such key"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="exc-NameError">
+        <h2>NameError</h2>
+        <p class="desc">Undefined variable or function.</p>
+        <pre class="example">TRY
+    PRINT undefined_var
+CATCH NameError
+    PRINT "undefined"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="exc-ZeroDivisionError">
+        <h2>ZeroDivisionError</h2>
+        <p class="desc">Division or modulo by zero.</p>
+        <pre class="example">TRY
+    x = 1 / 0
+CATCH ZeroDivisionError
+    PRINT "div by zero"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="exc-RuntimeError">
+        <h2>RuntimeError</h2>
+        <p class="desc">Generic runtime error.</p>
+      </div>
+
+      <div class="entry" id="exc-ImportError">
+        <h2>ImportError</h2>
+        <p class="desc">Module or name could not be imported.</p>
+      </div>
+
+      <div class="entry" id="exc-AttributeError">
+        <h2>AttributeError</h2>
+        <p class="desc">Missing attribute on an object.</p>
+      </div>
+
+      <div class="entry" id="exc-StopIteration">
+        <h2>StopIteration</h2>
+        <p class="desc">Iterator has no more items.</p>
+      </div>
+
+      <div class="entry" id="exc-FileNotFoundError">
+        <h2>FileNotFoundError</h2>
+        <p class="desc">Requested file does not exist.</p>
+      </div>
+
+      <div class="entry" id="exc-OSError">
+        <h2>OSError</h2>
+        <p class="desc">Operating system error.</p>
+      </div>
+
+      <div class="entry" id="exc-NotImplementedError">
+        <h2>NotImplementedError</h2>
+        <p class="desc">Abstract or unimplemented method.</p>
+      </div>
+
+      <div class="entry" id="exc-OverflowError">
+        <h2>OverflowError</h2>
+        <p class="desc">Numeric overflow.</p>
+      </div>
+
+      <div class="entry" id="exc-AssertionError">
+        <h2>AssertionError</h2>
+        <p class="desc">An ASSERT condition was false.</p>
+        <pre class="example">TRY
+    ASSERT FALSE, "expected failure"
+CATCH AssertionError AS e
+    PRINT "assert failed: " + str(e)
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="exc-PyBASICException">
+        <h2>PyBASICException</h2>
+        <p class="desc">Base class for all PyBASIC exceptions. CATCH PyBASICException catches any PyBASIC-raised exception.</p>
+        <pre class="example">TRY
+    RAISE ValueError("v")
+CATCH PyBASICException
+    PRINT "caught any PyBASIC exception"
+END TRY</pre>
+      </div>
+
+      <div class="entry" id="exc-Exception">
+        <h2>Exception</h2>
+        <p class="desc">Catch-all for PyBASIC exceptions. Same as PyBASICException in PyBASIC's EXCEPTION_TYPES registry.</p>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TOKENS / OPERATORS -->
+    <!-- ================================================================ -->
+    <section>
+      <h1 id="sec-tokens">Tokens &amp; Operators</h1>
+      <p class="lead">Every token the lexer produces. Keyword tokens are documented in the Keywords section; here are the literals, punctuation, and operators.</p>
+
+      <div class="entry" id="tok-IDENTIFIER">
+        <h2>IDENTIFIER</h2>
+        <p class="desc">Variable or function name. Alphanumeric + underscore, not starting with a digit. Keywords are NOT identifiers — lowercase forms of keywords ARE identifiers.</p>
+      </div>
+
+      <div class="entry" id="tok-INTEGER">
+        <h2>INTEGER</h2>
+        <p class="desc">Integer literal — digits only.</p>
+        <pre class="example">42
+1000000</pre>
+      </div>
+
+      <div class="entry" id="tok-FLOAT">
+        <h2>FLOAT</h2>
+        <p class="desc">Float literal — digits with a decimal point or exponent.</p>
+        <pre class="example">3.14
+1.5e-3
+2E10</pre>
+      </div>
+
+      <div class="entry" id="tok-STRING">
+        <h2>STRING</h2>
+        <p class="desc">String literal — single or double quoted. Supports ${expr} interpolation and escapes (\n, \t, \\, \", \', \$, \{).</p>
+        <pre class="example">"hello"
+'world'
+"x is ${x}"</pre>
+      </div>
+
+      <div class="entry" id="tok-MULTILINE_STRING">
+        <h2>MULTILINE_STRING</h2>
+        <p class="desc">Triple-quoted string — spans newlines. Same interpolation and escapes as STRING.</p>
+        <pre class="example">"""
+line 1
+line 2
+"""</pre>
+      </div>
+
+      <div class="entry" id="tok-NEWLINE">
+        <h2>NEWLINE</h2>
+        <p class="desc">Significant only outside brackets (parens/brackets/braces). Inside brackets, newlines are ignored.</p>
+      </div>
+
+      <div class="entry" id="tok-EOF">
+        <h2>EOF</h2>
+        <p class="desc">End-of-file sentinel. Always the last token.</p>
+      </div>
+
+      <div class="entry" id="tok-PLUS">
+        <h2>PLUS <span class="badge">+</span></h2>
+        <p class="desc">Addition, string concat, or list concat. Also unary plus.</p>
+        <pre class="example">1 + 2          ' → 3
+"a" + "b"      ' → ab
+[1, 2] + [3]   ' → [1, 2, 3]</pre>
+      </div>
+
+      <div class="entry" id="tok-MINUS">
+        <h2>MINUS <span class="badge">-</span></h2>
+        <p class="desc">Subtraction or unary negation.</p>
+        <pre class="example">10 - 3         ' → 7
+-5             ' → -5</pre>
+      </div>
+
+      <div class="entry" id="tok-STAR">
+        <h2>STAR <span class="badge">*</span></h2>
+        <p class="desc">Multiplication, string repeat, or list repeat. Also used in *args parameter and unpacking.</p>
+        <pre class="example">4 * 6          ' → 24
+"a" * 3        ' → aaa
+[0] * 5        ' → [0, 0, 0, 0, 0]</pre>
+      </div>
+
+      <div class="entry" id="tok-SLASH">
+        <h2>SLASH <span class="badge">/</span></h2>
+        <p class="desc">Division. Always returns a float (Python 3 semantics).</p>
+        <pre class="example">7 / 2          ' → 3.5</pre>
+      </div>
+
+      <div class="entry" id="tok-FLOOR_DIV">
+        <h2>FLOOR_DIV <span class="badge">//</span></h2>
+        <p class="desc">Floor division — rounds toward negative infinity.</p>
+        <pre class="example">7 // 2         ' → 3
+-1 // 2        ' → -1</pre>
+      </div>
+
+      <div class="entry" id="tok-MOD">
+        <h2>MOD <span class="badge">%</span></h2>
+        <p class="desc">Modulo. Uses floor-division semantics for negatives.</p>
+        <pre class="example">7 % 2          ' → 1
+-1 % 2         ' → 1</pre>
+      </div>
+
+      <div class="entry" id="tok-POWER">
+        <h2>POWER <span class="badge">**</span></h2>
+        <p class="desc">Exponentiation. Right-associative. Unary minus binds LOOSER — so <code>-2 ** 2 == -4</code>.</p>
+        <pre class="example">2 ** 10        ' → 1024
+2 ** 3 ** 2    ' → 512 (right-assoc)
+-2 ** 2        ' → -4
+(-2) ** 2      ' → 4</pre>
+      </div>
+
+      <div class="entry" id="tok-MATMUL">
+        <h2>MATMUL <span class="badge">@</span></h2>
+        <p class="desc">Matrix multiplication. Works on numpy arrays and objects with __matmul__.</p>
+        <pre class="example">IMPORT numpy AS np
+A = np.array([[1, 2], [3, 4]])
+B = np.array([[5, 6], [7, 8]])
+C = A @ B</pre>
+        <p class="aliases">Note: @ at statement start is a PARSE ERROR — PyBASIC has NO decorators.</p>
+      </div>
+
+      <div class="entry" id="tok-BITWISE_OR">
+        <h2>BITWISE_OR <span class="badge">|</span></h2>
+        <p class="desc">Bitwise OR on integers. Only bitwise operator in PyBASIC — no &amp; or ^.</p>
+        <pre class="example">1 | 4          ' → 5
+5 | 2          ' → 7</pre>
+      </div>
+
+      <div class="entry" id="tok-EQ">
+        <h2>EQ <span class="badge">=</span></h2>
+        <p class="desc">Assignment. Also keyword-argument separator in function calls and default values in SUB/FUNCTION definitions.</p>
+        <pre class="example">x = 42
+greet(name = "world")
+SUB foo(a = 1, b = 2)</pre>
+      </div>
+
+      <div class="entry" id="tok-EQEQ">
+        <h2>EQEQ <span class="badge">==</span></h2>
+        <p class="desc">Equality comparison. Uses value comparison (Python's ==).</p>
+        <pre class="example">1 == 1         ' → True
+[1, 2] == [1, 2] ' → True</pre>
+      </div>
+
+      <div class="entry" id="tok-NE">
+        <h2>NE <span class="badge">!=</span></h2>
+        <p class="desc">Inequality comparison.</p>
+        <pre class="example">1 != 2         ' → True</pre>
+      </div>
+
+      <div class="entry" id="tok-LT">
+        <h2>LT <span class="badge">&lt;</span></h2>
+        <p class="desc">Less than.</p>
+        <pre class="example">1 &lt; 2          ' → True</pre>
+      </div>
+
+      <div class="entry" id="tok-LTE">
+        <h2>LTE <span class="badge">&lt;=</span></h2>
+        <p class="desc">Less than or equal.</p>
+        <pre class="example">2 &lt;= 2         ' → True</pre>
+      </div>
+
+      <div class="entry" id="tok-GT">
+        <h2>GT <span class="badge">&gt;</span></h2>
+        <p class="desc">Greater than.</p>
+        <pre class="example">3 &gt; 2          ' → True</pre>
+      </div>
+
+      <div class="entry" id="tok-GTE">
+        <h2>GTE <span class="badge">&gt;=</span></h2>
+        <p class="desc">Greater than or equal.</p>
+        <pre class="example">3 &gt;= 3         ' → True</pre>
+      </div>
+
+      <div class="entry" id="tok-RANGE">
+        <h2>RANGE <span class="badge">..</span></h2>
+        <p class="desc">Range operator — ONLY valid in CASE clauses. Inclusive on both ends.</p>
+        <pre class="example">SWITCH n
+    CASE 1..10
+        PRINT "low"
+    CASE 11..100
+        PRINT "high"
+END SWITCH</pre>
+        <p class="aliases">Use range() builtin for iteration ranges.</p>
+      </div>
+
+      <div class="entry" id="tok-LPAREN">
+        <h2>LPAREN <span class="badge">(</span></h2>
+        <p class="desc">Opening parenthesis — grouping, function call, tuple literal, or parameter list.</p>
+      </div>
+
+      <div class="entry" id="tok-RPAREN">
+        <h2>RPAREN <span class="badge">)</span></h2>
+        <p class="desc">Closing parenthesis.</p>
+      </div>
+
+      <div class="entry" id="tok-LBRACKET">
+        <h2>LBRACKET <span class="badge">[</span></h2>
+        <p class="desc">Opening bracket — list literal or index/slice.</p>
+      </div>
+
+      <div class="entry" id="tok-RBRACKET">
+        <h2>RBRACKET <span class="badge">]</span></h2>
+        <p class="desc">Closing bracket.</p>
+      </div>
+
+      <div class="entry" id="tok-LBRACE">
+        <h2>LBRACE <span class="badge">{</span></h2>
+        <p class="desc">Opening brace — dict literal or dict comprehension.</p>
+      </div>
+
+      <div class="entry" id="tok-RBRACE">
+        <h2>RBRACE <span class="badge">}</span></h2>
+        <p class="desc">Closing brace.</p>
+      </div>
+
+      <div class="entry" id="tok-COMMA">
+        <h2>COMMA <span class="badge">,</span></h2>
+        <p class="desc">Separator — between args, list elements, dict entries, params, multiple assignment targets.</p>
+      </div>
+
+      <div class="entry" id="tok-DOT">
+        <h2>DOT <span class="badge">.</span></h2>
+        <p class="desc">Attribute access. Case-sensitive on the member side — <code>obj.IF</code> is a member, not a keyword.</p>
+      </div>
+
+      <div class="entry" id="tok-COLON">
+        <h2>COLON <span class="badge">:</span></h2>
+        <p class="desc">Dict entry separator, LAMBDA parameter/body separator, or slice separator.</p>
+      </div>
+
+      <div class="entry" id="tok-PLUS_EQ">
+        <h2>PLUS_EQ <span class="badge">+=</span></h2>
+        <p class="desc">Add and assign. Works on variables, indices, and members.</p>
+        <pre class="example">x += 5
+xs[1] += 10
+obj.field += 3</pre>
+      </div>
+
+      <div class="entry" id="tok-MINUS_EQ">
+        <h2>MINUS_EQ <span class="badge">-=</span></h2>
+        <p class="desc">Subtract and assign.</p>
+      </div>
+
+      <div class="entry" id="tok-STAR_EQ">
+        <h2>STAR_EQ <span class="badge">*=</span></h2>
+        <p class="desc">Multiply and assign.</p>
+      </div>
+
+      <div class="entry" id="tok-SLASH_EQ">
+        <h2>SLASH_EQ <span class="badge">/=</span></h2>
+        <p class="desc">Divide and assign.</p>
+      </div>
+
+      <div class="entry" id="tok-FLOOR_DIV_EQ">
+        <h2>FLOOR_DIV_EQ <span class="badge">//=</span></h2>
+        <p class="desc">Floor-divide and assign.</p>
+      </div>
+
+      <div class="entry" id="tok-MOD_EQ">
+        <h2>MOD_EQ <span class="badge">%=</span></h2>
+        <p class="desc">Modulo and assign.</p>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- AST NODES -->
+    <!-- ================================================================ -->
+    <section>
+      <h1 id="sec-ast">AST Nodes</h1>
+      <p class="lead">Dataclass nodes produced by the parser. Consumed by the Evaluator (interpreter mode) and the PyBasicToPythonCompiler (JIT mode).</p>
+
+      <div class="entry" id="ast-NullLiteral"><h2>NullLiteral</h2><p class="desc">The NULL / NOTHING literal.</p></div>
+      <div class="entry" id="ast-BoolLiteral"><h2>BoolLiteral</h2><p class="desc">TRUE / FALSE literal — holds a Python bool value.</p></div>
+      <div class="entry" id="ast-IntLiteral"><h2>IntLiteral</h2><p class="desc">Integer literal.</p></div>
+      <div class="entry" id="ast-FloatLiteral"><h2>FloatLiteral</h2><p class="desc">Float literal.</p></div>
+      <div class="entry" id="ast-StringLiteral"><h2>StringLiteral</h2><p class="desc">String literal — holds a list of parts (literal and interp).</p></div>
+      <div class="entry" id="ast-MultilineStringLiteral"><h2>MultilineStringLiteral</h2><p class="desc">Triple-quoted string — same parts structure as StringLiteral.</p></div>
+      <div class="entry" id="ast-Identifier"><h2>Identifier</h2><p class="desc">Variable / function / class name reference.</p></div>
+      <div class="entry" id="ast-UnaryOp"><h2>UnaryOp</h2><p class="desc">Unary -, +, or NOT. Holds op string and operand node.</p></div>
+      <div class="entry" id="ast-BinaryOp"><h2>BinaryOp</h2><p class="desc">Binary arithmetic / membership / bitwise — + - * / // % ** @ | in.</p></div>
+      <div class="entry" id="ast-ComparisonOp"><h2>ComparisonOp</h2><p class="desc">Equality / ordering — == != &lt; &lt;= &gt; &gt;= is.</p></div>
+      <div class="entry" id="ast-LogicalAnd"><h2>LogicalAnd</h2><p class="desc">AND — short-circuiting logical conjunction.</p></div>
+      <div class="entry" id="ast-LogicalOr"><h2>LogicalOr</h2><p class="desc">OR — short-circuiting logical disjunction.</p></div>
+      <div class="entry" id="ast-NotIn"><h2>NotIn</h2><p class="desc">NOT IN membership test.</p></div>
+      <div class="entry" id="ast-IsNot"><h2>IsNot</h2><p class="desc">IS NOT identity test.</p></div>
+      <div class="entry" id="ast-MemberAccess"><h2>MemberAccess</h2><p class="desc">obj.member — attribute access. Member name is case-sensitive.</p></div>
+      <div class="entry" id="ast-IndexAccess"><h2>IndexAccess</h2><p class="desc">obj[index] — index or tuple-index access.</p></div>
+      <div class="entry" id="ast-SliceAccess"><h2>SliceAccess</h2><p class="desc">obj[start:stop:step] — slice access (and slice assignment target).</p></div>
+      <div class="entry" id="ast-FunctionCall"><h2>FunctionCall</h2><p class="desc">A call expression — func + positional/keyword/star/double-star args.</p></div>
+      <div class="entry" id="ast-LambdaExpr"><h2>LambdaExpr</h2><p class="desc">LAMBDA param: expr — anonymous function.</p></div>
+      <div class="entry" id="ast-ListLiteral"><h2>ListLiteral</h2><p class="desc">[1, 2, 3] — list literal.</p></div>
+      <div class="entry" id="ast-DictLiteral"><h2>DictLiteral</h2><p class="desc">{"a": 1} — dict literal.</p></div>
+      <div class="entry" id="ast-TupleLiteral"><h2>TupleLiteral</h2><p class="desc">(1, 2) — tuple literal. Empty tuple must use TUPLE([]).</p></div>
+      <div class="entry" id="ast-ListComprehension"><h2>ListComprehension</h2><p class="desc">[expr FOR x IN xs IF cond] — list comprehension.</p></div>
+      <div class="entry" id="ast-DictComprehension"><h2>DictComprehension</h2><p class="desc">{k: v FOR x IN xs IF cond} — dict comprehension.</p></div>
+      <div class="entry" id="ast-SuperExpr"><h2>SuperExpr</h2><p class="desc">super / SUPER inside a method — resolves to the parent class proxy.</p></div>
+      <div class="entry" id="ast-Assignment"><h2>Assignment</h2><p class="desc">x = expr  /  a, b = expr  /  x = 1, 2 — one or more targets, one or more values.</p></div>
+      <div class="entry" id="ast-CompoundAssignment"><h2>CompoundAssignment</h2><p class="desc">+= -= *= /= //= %= — op + target + value.</p></div>
+      <div class="entry" id="ast-ExprStatement"><h2>ExprStatement</h2><p class="desc">Standalone expression statement (e.g. function call for side-effect).</p></div>
+      <div class="entry" id="ast-IfStatement"><h2>IfStatement</h2><p class="desc">IF / ELSEIF / ELSE / END IF — condition + then_body + elseif_clauses + else_body.</p></div>
+      <div class="entry" id="ast-WhileStatement"><h2>WhileStatement</h2><p class="desc">WHILE ... DO ... END WHILE.</p></div>
+      <div class="entry" id="ast-ForCollectionStatement"><h2>ForCollectionStatement</h2><p class="desc">FOR x IN iterable DO ... END FOR (or FOR k, v IN iterable).</p></div>
+      <div class="entry" id="ast-ForNumericStatement"><h2>ForNumericStatement</h2><p class="desc">FOR i = start, end [, step] DO ... END FOR.</p></div>
+      <div class="entry" id="ast-BreakStatement"><h2>BreakStatement</h2><p class="desc">BREAK / EXIT FOR / EXIT WHILE / EXIT DO.</p></div>
+      <div class="entry" id="ast-ContinueStatement"><h2>ContinueStatement</h2><p class="desc">CONTINUE.</p></div>
+      <div class="entry" id="ast-ReturnStatement"><h2>ReturnStatement</h2><p class="desc">RETURN [expr] — returns value to caller, or exits at top level.</p></div>
+      <div class="entry" id="ast-FunctionDef"><h2>FunctionDef</h2><p class="desc">SUB / FUNCTION definition — params, defaults, *args, **kwargs, body, is_async.</p></div>
+      <div class="entry" id="ast-ClassDef"><h2>ClassDef</h2><p class="desc">CLASS definition — parents, methods, class_assignments.</p></div>
+      <div class="entry" id="ast-SwitchStatement"><h2>SwitchStatement</h2><p class="desc">SWITCH / SELECT CASE — expr, cases (value/list/range), default_body.</p></div>
+      <div class="entry" id="ast-TryStatement"><h2>TryStatement</h2><p class="desc">TRY / CATCH / FINALLY / END TRY — try_body, catch_clauses, finally_body.</p></div>
+      <div class="entry" id="ast-RaiseStatement"><h2>RaiseStatement</h2><p class="desc">RAISE / THROW expr.</p></div>
+      <div class="entry" id="ast-ImportStatement"><h2>ImportStatement</h2><p class="desc">IMPORT module [AS alias].</p></div>
+      <div class="entry" id="ast-FromImportStatement"><h2>FromImportStatement</h2><p class="desc">FROM module IMPORT name [AS alias], ...</p></div>
+      <div class="entry" id="ast-AssertStatement"><h2>AssertStatement</h2><p class="desc">ASSERT expr [, msg].</p></div>
+      <div class="entry" id="ast-PassStatement"><h2>PassStatement</h2><p class="desc">PASS — no-op.</p></div>
+      <div class="entry" id="ast-AwaitExpr"><h2>AwaitExpr</h2><p class="desc">AWAIT expr — coroutine resolution.</p></div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- CLI & MODES -->
+    <!-- ================================================================ -->
+    <section>
+      <h1 id="sec-flags">CLI &amp; Modes</h1>
+
+      <div class="entry" id="flag-jit">
+        <h2>--jit</h2>
+        <p class="desc">Transpile PyBASIC source to Python, compile to bytecode, exec. Faster for loops and function-heavy code. Same output as interpreter mode.</p>
+        <pre class="example">python basic.py --jit testsuite.txt
+python basic.py --jit benchmark.txt</pre>
+      </div>
+
+      <div class="entry" id="flag-modes">
+        <h2>Error display modes</h2>
+        <p class="desc">Errors go to stderr (CLI) by default. Optional wxPython dialog mode shows errors in a copy-pasteable window.</p>
+        <pre class="example">import basic
+basic.set_error_display_mode('wx')   ' wxPython dialog
+basic.set_error_display_mode('cli')  ' terminal stderr</pre>
+      </div>
+
+      <div class="entry" id="flag-exit">
+        <h2>Exit codes</h2>
+        <p class="desc">
+          <b>0</b> — success<br>
+          <b>1</b> — lex / parse / runtime error (with message on stderr)<br>
+          <b>2</b> — bad CLI usage (no script path given)
+        </p>
+      </div>
+
+      <div class="entry" id="flag-jitmode">
+        <h2>JIT mode details</h2>
+        <p class="desc">
+          --jit compiles the AST to Python via <code>PyBasicToPythonCompiler</code>,
+          unparses to source, and execs the result. Runtime shims (<code>_jit_stringify</code>,
+          <code>_jit_truthy</code>, <code>_jit_div</code>, etc.) are prepended to the generated
+          source. Semantics are identical to interpreter mode; only speed differs.
+        </p>
+        <p class="desc">
+          The IDE (ide.py) exposes <code>jit_run(source, filename)</code> — same function
+          --jit calls. Use the "JIT Run" button or Ctrl+F5.
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <h1 id="sec-summary">Summary</h1>
+      <ul class="summary">
+        <li><b>50</b>Keywords</li>
+        <li><b>49</b>Builtins</li>
+        <li><b>17</b>Exceptions</li>
+        <li><b>80+</b>Tokens</li>
+        <li><b>45+</b>AST nodes</li>
+        <li><b>2</b>CLI modes (interpreter / --jit)</li>
+      </ul>
+    </section>
+  </main>
+</div>
+
+<script>
+  function toggleSection(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.display = (el.style.display === 'none') ? '' : 'none';
+  }
+  const searchInput = document.getElementById('search');
+  const navLinks = document.querySelectorAll('.nav-list a');
+  searchInput.addEventListener('input', () => {
+    const q = searchInput.value.trim().toLowerCase();
+    navLinks.forEach(a => {
+      if (!q) { a.classList.remove('hidden'); return; }
+      const label = (a.textContent || '').toLowerCase();
+      if (label.includes(q)) a.classList.remove('hidden');
+      else a.classList.add('hidden');
+    });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement !== searchInput) {
+      e.preventDefault();
+      searchInput.focus();
+    }
+    if (e.key === 'Escape' && document.activeElement === searchInput) {
+      searchInput.value = '';
+      searchInput.dispatchEvent(new Event('input'));
+      searchInput.blur();
+    }
+  });
+  // Active-section highlighting
+  const main = document.getElementById('main');
+  const entries = document.querySelectorAll('.entry');
+  main.addEventListener('scroll', () => {
+    const y = main.scrollTop + 120;
+    let current = null;
+    entries.forEach(e => {
+      if (e.offsetTop <= y) current = e;
+    });
+    navLinks.forEach(a => a.classList.remove('active'));
+    if (current) {
+      const link = document.querySelector('.nav-list a[href="#' + current.id + '"]');
+      if (link) {
+        link.classList.add('active');
+        link.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  });
+</script>
+</body>
+</html>

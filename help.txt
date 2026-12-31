@@ -1,0 +1,2270 @@
+================================================================================
+PyBASIC KEYWORD REFERENCE
+================================================================================
+
+Every PyBASIC keyword is written in ALL CAPS. Lowercase words are identifiers
+(variable/function names), NOT keywords. If you write `if x > 0 then` in
+lowercase, PyBASIC sees the identifier `if` followed by `x`, then `>`, then
+`0`, then `then` — and reports "undefined variable: if".
+
+This file documents every keyword in the dialect. Each entry has:
+
+    SYNTAX       the canonical form
+    DESCRIPTION  what the keyword does
+    EXAMPLE      runnable snippet
+    NOTES        gotchas, dialect quirks, related keywords
+
+--------------------------------------------------------------------------------
+TABLE OF CONTENTS
+--------------------------------------------------------------------------------
+ 1. CONTROL FLOW
+    1.1  IF / THEN / ELSEIF / ELSE / END IF
+    1.2  WHILE / DO / END WHILE
+    1.3  FOR (numeric) / DO / END FOR
+    1.4  FOR (collection) / DO / END FOR
+    1.5  BREAK
+    1.6  CONTINUE
+    1.7  EXIT (EXIT FOR, EXIT WHILE, EXIT DO, EXIT SUB, EXIT FUNCTION)
+    1.8  RETURN
+    1.9  SWITCH / CASE / DEFAULT / END SWITCH
+    1.10 SELECT CASE (alias for SWITCH)
+    1.11 END (generic block terminator)
+ 2. CALLABLES
+    2.1  SUB ... END SUB
+    2.2  FUNCTION ... END FUNCTION
+    2.3  LAMBDA
+ 3. CLASSES
+    3.1  CLASS ... END CLASS
+    3.2  EXTENDS
+    3.3  INHERITS (alias for EXTENDS)
+    3.4  SUPER / MYBASE / PARENT
+ 4. EXCEPTIONS
+    4.1  TRY / CATCH / FINALLY / END TRY
+    4.2  RAISE
+    4.3  THROW (alias for RAISE)
+ 5. IMPORTS
+    5.1  IMPORT
+    5.2  FROM ... IMPORT
+    5.3  AS
+ 6. LITERALS AND CONSTANTS
+    6.1  TRUE / FALSE
+    6.2  NULL / NOTHING
+ 7. OPERATORS
+    7.1  AND / OR / NOT
+    7.2  IN / NOT IN
+    7.3  IS / IS NOT
+    7.4  Arithmetic (+ - * / // % **)
+    7.5  Bitwise (|)
+    7.6  Matrix multiply (@)
+    7.7  Comparison (== != < <= > >=)
+    7.8  Range (..)
+    7.9  String interpolation (${...})
+ 8. MISC KEYWORDS
+    8.1  ASYNC
+    8.2  AWAIT
+    8.3  ASSERT
+    8.4  PASS
+
+================================================================================
+1. CONTROL FLOW
+================================================================================
+
+--------------------------------------------------------------------------------
+1.1  IF / THEN / ELSEIF / ELSE / END IF
+--------------------------------------------------------------------------------
+
+SYNTAX
+    IF condition THEN
+        statements
+    ELSEIF condition THEN
+        statements
+    ELSEIF condition THEN
+        statements
+    ELSE
+        statements
+    END IF
+
+DESCRIPTION
+    Conditional execution. The first condition that evaluates to truthy runs
+    its block; the others are skipped. If none match, ELSE runs (if present).
+    ELSE is optional.
+
+    Conditions are evaluated with truthiness rules matching Python:
+        0, 0.0, "", [], {}, NULL are falsy.
+        Any other value (including non-empty containers) is truthy.
+
+EXAMPLE
+    x = 42
+    IF x > 100 THEN
+        PRINT "big"
+    ELSEIF x > 50 THEN
+        PRINT "medium"
+    ELSEIF x > 10 THEN
+        PRINT "small"
+    ELSE
+        PRINT "tiny"
+    END IF
+    ' Output: small
+
+    ' Nested
+    a = 5
+    b = 3
+    IF a > 0 THEN
+        IF b > 0 THEN
+            PRINT "both positive"
+        END IF
+    END IF
+
+NOTES
+    - ELSE IF (two words) is accepted as an alias for ELSEIF. The lexer
+      collapses them automatically.
+    - Empty then-body: just put a PASS or comment:
+          IF x > 0 THEN
+              ' do nothing
+          END IF
+    - There is NO single-line IF (unlike classic BASIC). Every IF must use
+      THEN on the same line as the condition, body on the next lines,
+      and end with END IF.
+    - There is NO ternary `a IF cond ELSE b` in expression position —
+      IF is a statement-only keyword. Use IF/ELSE at statement level.
+
+Related: WHILE, SWITCH
+
+--------------------------------------------------------------------------------
+1.2  WHILE / DO / END WHILE
+--------------------------------------------------------------------------------
+
+SYNTAX
+    WHILE condition DO
+        statements
+    END WHILE
+
+DESCRIPTION
+    Loop while the condition is truthy. The condition is evaluated before
+    each iteration (pre-test). If it's falsy on entry, the body never runs.
+
+EXAMPLE
+    i = 0
+    WHILE i < 5 DO
+        PRINT i
+        i = i + 1
+    END WHILE
+    ' Output: 0 1 2 3 4 (each on its own line)
+
+    ' With BREAK
+    i = 0
+    WHILE TRUE DO
+        PRINT i
+        i = i + 1
+        IF i >= 3 THEN
+            BREAK
+        END IF
+    END WHILE
+    ' Output: 0 1 2
+
+    ' With CONTINUE
+    i = 0
+    WHILE i < 10 DO
+        i = i + 1
+        IF i % 2 == 0 THEN
+            CONTINUE
+        END IF
+        PRINT i
+    END WHILE
+    ' Output: 1 3 5 7 9
+
+NOTES
+    - Do NOT write WEND — the dialect uses END WHILE.
+    - The DO is required after the condition. WHILE x > 0 END WHILE is a
+      parse error.
+    - You can omit the DO? No — the parser requires DO to know where the
+      condition ends.
+    - WEND is not recognized as a keyword.
+
+Related: FOR, BREAK, CONTINUE
+
+--------------------------------------------------------------------------------
+1.3  FOR (numeric) / DO / END FOR
+--------------------------------------------------------------------------------
+
+SYNTAX
+    FOR var = start, end DO
+        statements
+    END FOR
+
+    FOR var = start, end, step DO
+        statements
+    END FOR
+
+DESCRIPTION
+    Counted loop from `start` to `end` inclusive. `step` defaults to 1.
+    The variable is set to each value in the range.
+
+    - step > 0: runs while var <= end (ascending)
+    - step < 0: runs while var >= end (descending)
+    - step = 0: raises ValueError
+
+    The bounds (start, end, step) are evaluated ONCE at loop entry — if
+    you modify `end` or `step` inside the body, it doesn't affect iteration.
+
+EXAMPLE
+    FOR i = 1, 5 DO
+        PRINT i
+    END FOR
+    ' Output: 1 2 3 4 5
+
+    FOR i = 1, 10, 2 DO
+        PRINT i
+    END FOR
+    ' Output: 1 3 5 7 9
+
+    FOR i = 5, 1, -1 DO
+        PRINT i
+    END FOR
+    ' Output: 5 4 3 2 1 (countdown)
+
+    ' Empty range — body never runs
+    FOR i = 5, 1 DO
+        PRINT i
+    END FOR
+    ' Output: (nothing) — descending with positive step gives 0 iterations
+
+    ' Single iteration
+    FOR i = 5, 5 DO
+        PRINT i
+    END FOR
+    ' Output: 5
+
+NOTES
+    - End bound is INCLUSIVE (unlike Python's range).
+    - Descending loop with positive step gives ZERO iterations (FOR i = 5, 1 DO
+      does nothing). To count down, use a negative step: FOR i = 5, 1, -1 DO.
+    - The DO after the bounds is required.
+    - `var` is bound in the enclosing environment; after the loop it retains
+      the last value it had inside the loop (or start, if the loop never ran).
+
+Related: FOR (collection), WHILE
+
+--------------------------------------------------------------------------------
+1.4  FOR (collection) / DO / END FOR
+--------------------------------------------------------------------------------
+
+SYNTAX
+    FOR var IN iterable DO
+        statements
+    END FOR
+
+    FOR k, v IN iterable DO
+        statements
+    END FOR
+
+DESCRIPTION
+    Iterate over any iterable: list, tuple, dict, set, string, range result.
+
+    - One variable: binds each element.
+    - Two variables: binds pairs. For a dict, iterates (key, value) pairs.
+      For a list of 2-tuples, unpacks each tuple.
+
+EXAMPLE
+    FOR x IN [10, 20, 30] DO
+        PRINT x
+    END FOR
+    ' Output: 10 20 30
+
+    ' Iterate a dict (key, value)
+    d = {"a": 1, "b": 2, "c": 3}
+    FOR k, v IN d DO
+        PRINT k + " = " + str(v)
+    END FOR
+    ' Output: a = 1 / b = 2 / c = 3
+
+    ' Iterate a list of tuples
+    FOR name, age IN [("alice", 30), ("bob", 25)] DO
+        PRINT name + " is " + str(age)
+    END FOR
+
+    ' Iterate a string
+    FOR ch IN "abc" DO
+        PRINT ch
+    END FOR
+    ' Output: a / b / c
+
+    ' With enumerate
+    FOR i, item IN enumerate(["x", "y", "z"]) DO
+        PRINT str(i) + ":" + item
+    END FOR
+    ' Output: 0:x / 1:y / 2:z
+
+    ' With zip
+    names = ["alice", "bob"]
+    ages = [30, 25]
+    FOR name, age IN zip(names, ages) DO
+        PRINT name + " " + str(age)
+    END FOR
+
+NOTES
+    - The keyword IN must be uppercase. Lowercase `in` is an identifier and
+      will fail with "Expected IN, got IDENTIFIER ('in')".
+    - Two-variable form on a dict calls .items() implicitly (unlike Python).
+      This is dialect-specific: `FOR k, v IN dict` works directly.
+    - Two-variable form on a list requires each element to be a 2-tuple
+      (or 2-element sequence). Otherwise you get "not enough values to unpack".
+    - Single-variable form on a dict yields KEYS (like Python).
+
+Related: FOR (numeric), WHILE
+
+--------------------------------------------------------------------------------
+1.5  BREAK
+--------------------------------------------------------------------------------
+
+SYNTAX
+    BREAK
+
+DESCRIPTION
+    Immediately exit the innermost enclosing WHILE or FOR loop. Execution
+    continues after the loop's END WHILE / END FOR.
+
+EXAMPLE
+    FOR i = 1, 100 DO
+        IF i > 5 THEN
+            BREAK
+        END IF
+        PRINT i
+    END FOR
+    PRINT "after loop"
+    ' Output: 1 2 3 4 5 / after loop
+
+    ' Break in WHILE
+    WHILE TRUE DO
+        PRINT "once"
+        BREAK
+    END WHILE
+
+    ' Nested loops — BREAK exits only the inner loop
+    FOR i = 1, 3 DO
+        FOR j = 1, 3 DO
+            IF j == 2 THEN
+                BREAK
+            END IF
+            PRINT str(i) + "," + str(j)
+        END FOR
+    END FOR
+    ' Output: 1,1 / 2,1 / 3,1
+
+NOTES
+    - BREAK outside any loop is a runtime error (or is caught at parse time
+      depending on structure).
+    - EXIT FOR / EXIT WHILE / EXIT DO are BASIC aliases for BREAK — see §1.7.
+
+Related: CONTINUE, FOR, WHILE
+
+--------------------------------------------------------------------------------
+1.6  CONTINUE
+--------------------------------------------------------------------------------
+
+SYNTAX
+    CONTINUE
+
+DESCRIPTION
+    Skip the remainder of the current loop iteration and jump to the next.
+    The loop variable is incremented (FOR) or the condition re-evaluated
+    (WHILE) as normal.
+
+EXAMPLE
+    FOR i = 1, 10 DO
+        IF i % 2 == 0 THEN
+            CONTINUE
+        END IF
+        PRINT i
+    END FOR
+    ' Output: 1 3 5 7 9
+
+    ' CONTINUE in WHILE — remember to increment the counter first,
+    ' or you'll loop forever
+    i = 0
+    WHILE i < 5 DO
+        i = i + 1
+        IF i == 3 THEN
+            CONTINUE
+        END IF
+        PRINT i
+    END WHILE
+    ' Output: 1 2 4 5
+
+NOTES
+    - Inside a numeric FOR, CONTINUE increments the loop variable
+      automatically. You don't need to do it manually.
+    - In a WHILE, CONTINUE jumps to the condition check — if you skip the
+      increment, the loop will be infinite.
+
+Related: BREAK
+
+--------------------------------------------------------------------------------
+1.7  EXIT
+--------------------------------------------------------------------------------
+
+SYNTAX
+    EXIT FOR
+    EXIT WHILE
+    EXIT DO
+    EXIT SUB
+    EXIT FUNCTION
+
+DESCRIPTION
+    BASIC-style synonyms for BREAK (loops) and RETURN (procedures).
+
+    - EXIT FOR / EXIT WHILE / EXIT DO → BREAK (exits innermost loop)
+    - EXIT SUB / EXIT FUNCTION → RETURN (returns from the current SUB/FUNCTION)
+
+EXAMPLE
+    FOR i = 1, 100 DO
+        IF i == 5 THEN
+            EXIT FOR
+        END IF
+        PRINT i
+    END FOR
+    ' Output: 1 2 3 4
+
+    SUB check(x)
+        IF x < 0 THEN
+            PRINT "negative"
+            EXIT SUB
+        END IF
+        PRINT "positive"
+    END SUB
+    check(-1)   ' Output: negative
+    check(1)    ' Output: positive
+
+    FUNCTION find(items, target)
+        FOR i = 0, LEN(items) - 1 DO
+            IF items[i] == target THEN
+                RETURN i
+            END IF
+        END FOR
+        RETURN -1
+    END FUNCTION
+
+NOTES
+    - EXIT is a keyword by itself; the second word (FOR/WHILE/DO/SUB/FUNCTION)
+      determines the meaning.
+    - EXIT outside a loop or procedure raises an error.
+    - The parser coalesces "EXIT FOR" into a single BREAK token when they
+      appear on the same line. EXIT SUB/FUNCTION becomes RETURN.
+
+Related: BREAK, RETURN
+
+--------------------------------------------------------------------------------
+1.8  RETURN
+--------------------------------------------------------------------------------
+
+SYNTAX
+    RETURN
+    RETURN expr
+    RETURN expr1, expr2, expr3    ' returns a tuple
+
+DESCRIPTION
+    Exit the current SUB or FUNCTION immediately, optionally with a value.
+
+    - RETURN (bare): returns NULL (None).
+    - RETURN expr: returns the value of expr.
+    - RETURN a, b: returns a tuple (a, b).
+    - At top level (outside any SUB/FUNCTION): calls sys.exit(return_value).
+      This is useful for early exit from a script.
+
+EXAMPLE
+    FUNCTION add(a, b)
+        RETURN a + b
+    END FUNCTION
+
+    FUNCTION pair()
+        RETURN 10, 20
+    END FUNCTION
+
+    a, b = pair()
+    PRINT a      ' Output: 10
+    PRINT b      ' Output: 20
+
+    SUB early_check(x)
+        IF x < 0 THEN
+            RETURN        ' bare return → NULL
+        END IF
+        PRINT "ok"
+    END SUB
+
+    ' Top-level RETURN terminates the script
+    ' RETURN      ' would exit
+
+NOTES
+    - RETURN without a value is equivalent to RETURN NULL.
+    - Functions that never execute a RETURN implicitly return NULL.
+    - Comma-separated returns create a tuple, which can be unpacked via
+      `a, b = pair()`.
+    - At top level, RETURN exits the interpreter — useful for early-exit
+      patterns in scripts.
+
+Related: SUB, FUNCTION
+
+--------------------------------------------------------------------------------
+1.9  SWITCH / CASE / DEFAULT / END SWITCH
+--------------------------------------------------------------------------------
+
+SYNTAX
+    SWITCH expr
+        CASE v1
+            statements
+        CASE v2, v3
+            statements
+        CASE a..b
+            statements
+        CASE ELSE
+            statements
+    END SWITCH
+
+DESCRIPTION
+    Multi-way branch based on `expr`. The first matching CASE runs; the
+    others are skipped. CASE ELSE is the default if no case matches.
+
+    CASE forms:
+        CASE v1           — equality match
+        CASE v1, v2, v3   — matches any of these values
+        CASE a..b         — inclusive range, a <= subject <= b
+        CASE ELSE         — default (like else)
+
+EXAMPLE
+    SUB classify(n)
+        SWITCH n
+            CASE 0
+                RETURN "zero"
+            CASE 1, 2, 3
+                RETURN "small"
+            CASE 4..10
+                RETURN "medium"
+            CASE ELSE
+                RETURN "large"
+        END SWITCH
+    END SUB
+
+    PRINT classify(0)     ' → zero
+    PRINT classify(2)     ' → small
+    PRINT classify(7)     ' → medium
+    PRINT classify(99)    ' → large
+
+    ' Switch on strings
+    SWITCH command
+        CASE "start", "run", "go"
+            PRINT "starting"
+        CASE "stop", "halt"
+            PRINT "stopping"
+        CASE ELSE
+            PRINT "unknown"
+    END SWITCH
+
+NOTES
+    - CASE does NOT fall through (unlike C). Only the first match runs.
+    - Multiple values: CASE 1, 2, 3 (comma-separated).
+    - Ranges: CASE a..b (inclusive on both ends).
+    - CASE ELSE is the default (equivalent to BASIC's "CASE ELSE").
+      Alias: CASE DEFAULT? No — use CASE ELSE. DEFAULT is not a case label.
+    - SWITCH evaluates expr once and compares by ==.
+    - The expression's value can be any type (int, str, etc.), as long as
+      comparisons with the case labels work.
+    - SELECT CASE expr is an alias — see §1.10.
+
+Related: IF, SELECT CASE
+
+--------------------------------------------------------------------------------
+1.10  SELECT CASE
+--------------------------------------------------------------------------------
+
+SYNTAX
+    SELECT CASE expr
+        CASE v1
+            statements
+        CASE ELSE
+            statements
+    END SELECT
+
+DESCRIPTION
+    BASIC-style alias for SWITCH. Same semantics: multi-way branch with
+    value/list/range case matching and CASE ELSE default.
+
+EXAMPLE
+    SELECT CASE grade
+        CASE "A"
+            PRINT "excellent"
+        CASE "B", "C"
+            PRINT "good"
+        CASE "D", "F"
+            PRINT "poor"
+        CASE ELSE
+            PRINT "unknown"
+    END SELECT
+
+NOTES
+    - SELECT CASE is functionally identical to SWITCH.
+    - The lexer collapses "SELECT CASE" into the SWITCH token, so the
+      parser handles it as SWITCH.
+    - END SELECT is also accepted (collapsed to END).
+    - You can mix SELECT CASE and SWITCH in the same file — both work.
+
+Related: SWITCH
+
+--------------------------------------------------------------------------------
+1.11  END
+--------------------------------------------------------------------------------
+
+SYNTAX
+    END
+    END IF
+    END WHILE
+    END FOR
+    END SUB
+    END FUNCTION
+    END CLASS
+    END SWITCH / END SELECT
+    END TRY
+
+DESCRIPTION
+    Block terminator. The bare `END` is the generic form; the specific
+    form (END IF, END WHILE, etc.) is what the lexer coalesces to END.
+
+    In PyBASIC, all block-enders become the single END token. The
+    parser knows what kind of block it's closing based on context.
+
+EXAMPLE
+    IF TRUE THEN
+        PRINT "yes"
+    END IF                ' END IF → END (coalesced)
+
+    SUB foo()
+        PRINT "hi"
+    END SUB               ' END SUB → END
+
+    CLASS Bar
+    END CLASS             ' END CLASS → END
+
+NOTES
+    - END IF, END WHILE, END FOR, END SUB, END FUNCTION, END CLASS,
+      END SWITCH, END SELECT, END TRY are all accepted.
+    - The lexer coalesces "END <keyword>" into a single END token. So
+      after tokenization, END IF looks like just END.
+    - A bare END with no matching block is a parse error.
+    - There is NO standalone END that exits the program (unlike classic
+      BASIC's END statement). Use RETURN at top level to exit.
+
+Related: IF, WHILE, FOR, SUB, FUNCTION, CLASS, SWITCH, TRY
+
+================================================================================
+2. CALLABLES
+================================================================================
+
+--------------------------------------------------------------------------------
+2.1  SUB ... END SUB
+--------------------------------------------------------------------------------
+
+SYNTAX
+    SUB name(param1, param2, ...)
+        statements
+    END SUB
+
+    SUB name(param1, param2 = default)
+        statements
+    END SUB
+
+    SUB name(*args, **kwargs)
+        statements
+    END SUB
+
+DESCRIPTION
+    Define a procedure (function). SUB and FUNCTION are BEHAVIORALLY
+    IDENTICAL in PyBASIC — both are first-class callables, both can return
+    values via RETURN, both can be assigned to variables and passed around.
+
+    Parameters:
+    - Positional params: `a, b, c`
+    - Default values: `a = 1` (evaluated at definition time)
+    - *args: collect extra positional args into a tuple
+    - **kwargs: collect extra keyword args into a dict
+    - `self` is automatically prepended for methods inside CLASS
+
+EXAMPLE
+    SUB greet(name)
+        PRINT "Hello, " + name
+    END SUB
+    greet("world")     ' Output: Hello, world
+
+    SUB add(a, b)
+        RETURN a + b
+    END SUB
+    PRINT add(3, 4)    ' Output: 7
+
+    SUB greet_default(name, greeting = "hi")
+        PRINT greeting + ", " + name
+    END SUB
+    greet_default("bob")              ' Output: hi, bob
+    greet_default("bob", "hello")     ' Output: hello, bob
+
+    SUB sum_all(*nums)
+        total = 0
+        FOR n IN nums DO
+            total = total + n
+        END FOR
+        RETURN total
+    END SUB
+    PRINT sum_all(1, 2, 3, 4)         ' Output: 10
+
+    SUB with_kw(**kw)
+        PRINT LEN(kw)
+    END SUB
+    with_kw(a = 1, b = 2)             ' Output: 2
+
+    ' SUB as first-class value
+    f = add
+    PRINT f(10, 20)    ' Output: 30
+
+NOTES
+    - SUB is behaviorally identical to FUNCTION. Choose based on intent
+      (SUB for side-effect procedures, FUNCTION for value-returning code).
+    - Return value: use RETURN expr. Without RETURN, the SUB returns NULL.
+    - Default parameter values are evaluated at DEFINITION time, not at
+      call time. Don't use mutable defaults (e.g. `xs = []`) expecting
+      a fresh list per call.
+    - `*args` is a tuple (matching the interpreter). Not a list.
+    - `**kwargs` is a dict.
+    - Keyword arguments can be passed in any order at call time:
+          greet_default(greeting = "hey", name = "bob")
+
+Related: FUNCTION, LAMBDA, RETURN
+
+--------------------------------------------------------------------------------
+2.2  FUNCTION ... END FUNCTION
+--------------------------------------------------------------------------------
+
+SYNTAX
+    FUNCTION name(param1, param2, ...)
+        statements
+    END FUNCTION
+
+DESCRIPTION
+    Define a function. Behaviorally IDENTICAL to SUB — same parameter
+    syntax, same RETURN semantics, same first-class callable behavior.
+
+    Use FUNCTION when the intent is "returns a value"; use SUB when the
+    intent is "does something". The runtime treats them the same.
+
+EXAMPLE
+    FUNCTION square(n)
+        RETURN n * n
+    END FUNCTION
+    PRINT square(5)         ' Output: 25
+
+    FUNCTION factorial(n)
+        IF n <= 1 THEN
+            RETURN 1
+        END IF
+        RETURN n * factorial(n - 1)
+    END FUNCTION
+    PRINT factorial(5)      ' Output: 120
+
+    FUNCTION is_even(n)
+        IF n == 0 THEN
+            RETURN TRUE
+        END IF
+        RETURN is_odd(n - 1)
+    END FUNCTION
+
+    FUNCTION is_odd(n)
+        IF n == 0 THEN
+            RETURN FALSE
+        END IF
+        RETURN is_even(n - 1)
+    END FUNCTION
+    PRINT is_even(10)       ' Output: True
+
+NOTES
+    - FUNCTION is a synonym for SUB. Both are first-class callables.
+    - There is NO difference in behavior — SUB can RETURN values, FUNCTION
+      can have no RETURN. The distinction is purely stylistic.
+    - Mutual recursion (is_even/is_odd) works as long as both are defined
+      before the first call.
+    - Recursion depth is bounded by Python's sys.getrecursionlimit() (10000
+      by default in basic.py).
+
+Related: SUB, RETURN
+
+--------------------------------------------------------------------------------
+2.3  LAMBDA
+--------------------------------------------------------------------------------
+
+SYNTAX
+    LAMBDA param1, param2: expr
+    LAMBDA x: x * 2
+    LAMBDA : 42                    ' zero-param lambda
+    LAMBDA a, b: a + b
+
+DESCRIPTION
+    Create an anonymous function. The body is a single expression (no
+    statements). The result of the expression is the return value.
+
+    Parameters are comma-separated, NO parens. The colon separates the
+    parameter list from the body.
+
+EXAMPLE
+    double = LAMBDA x: x * 2
+    PRINT double(5)                 ' Output: 10
+
+    add = LAMBDA x, y: x + y
+    PRINT add(3, 4)                 ' Output: 7
+
+    ' Zero parameters
+    answer = LAMBDA : 42
+    PRINT answer()                  ' Output: 42
+
+    ' Inline invocation
+    PRINT (LAMBDA x: x + 1)(5)      ' Output: 6
+
+    ' Passed to higher-order functions
+    ys = sorted([3, 1, 2], key = LAMBDA x: -x)
+    PRINT ys                        ' Output: [3, 2, 1]
+
+    evens = filter(LAMBDA x: x % 2 == 0, [1, 2, 3, 4, 5])
+    PRINT evens                     ' Output: [2, 4]
+
+    doubled = map(LAMBDA x: x * 2, [1, 2, 3])
+    PRINT doubled                   ' Output: [2, 4, 6]
+
+    ' Nested lambda (closure)
+    make_adder = LAMBDA n: LAMBDA x: x + n
+    add5 = make_adder(5)
+    PRINT add5(3)                   ' Output: 8
+
+NOTES
+    - NO parentheses around parameters! `LAMBDA (x): x * 2` is a PARSE
+      ERROR. Use `LAMBDA x: x * 2`.
+    - Zero-param form: `LAMBDA : 42` (colon directly after LAMBDA).
+    - Lambdas capture the enclosing scope (closures).
+    - Lambdas return a single value (the expression's result).
+    - Lambdas are first-class — assign to variables, pass to functions,
+      return from functions.
+    - To create a multi-statement anonymous function, use a `SUB` inside
+      another `SUB` and return it.
+
+Related: SUB, FUNCTION
+
+================================================================================
+3. CLASSES
+================================================================================
+
+--------------------------------------------------------------------------------
+3.1  CLASS ... END CLASS
+--------------------------------------------------------------------------------
+
+SYNTAX
+    CLASS ClassName
+        attribute = value
+        SUB method1(params)
+            statements
+        END SUB
+        FUNCTION method2(params)
+            RETURN value
+        END FUNCTION
+    END CLASS
+
+DESCRIPTION
+    Define a class with attributes and methods. Instances are created by
+    calling the class as a function: `obj = ClassName(args)`.
+
+    - Class-level attributes (`x = 0` at class scope) are shared default
+      values.
+    - Methods are defined with SUB/FUNCTION.
+    - Constructor: `SUB new(params)` is called on instantiation. `self` is
+      automatically bound to the new instance.
+    - `self` inside methods refers to the instance.
+
+EXAMPLE
+    CLASS Point
+        x = 0
+        y = 0
+
+        SUB new(px, py)
+            self.x = px
+            self.y = py
+        END SUB
+
+        SUB norm2()
+            RETURN self.x * self.x + self.y * self.y
+        END SUB
+
+        SUB to_string()
+            RETURN "Point(" + str(self.x) + ", " + str(self.y) + ")"
+        END SUB
+    END CLASS
+
+    p = Point(3, 4)
+    PRINT p.x                        ' Output: 3
+    PRINT p.y                        ' Output: 4
+    PRINT p.norm2()                  ' Output: 25
+    PRINT p.to_string()              ' Output: Point(3, 4)
+
+    ' Instance attribute shadows class attribute
+    p.x = 100
+    PRINT p.x                        ' Output: 100
+    PRINT Point.x                    ' Output: 0 (class default unchanged)
+
+    ' Class with only data attributes
+    CLASS Config
+        host = "localhost"
+        port = 8080
+    END CLASS
+    c = Config()
+    PRINT c.host                     ' Output: localhost
+    PRINT Config.port                ' Output: 8080
+
+NOTES
+    - Constructor method is `new`, NOT `__init__`. Dunders are NOT part of
+      PyBASIC source syntax. Python-side interop still reaches dunders.
+    - `self` is auto-injected for methods; you don't declare it.
+    - Class-level attributes are read from the class if not set on the
+      instance. Setting `p.x = 100` creates an INSTANCE attribute that
+      shadows the class attribute.
+    - Empty class: `CLASS Empty END CLASS` — valid; you can attach attributes
+      later.
+    - Methods can call other methods via `self.other_method()`.
+
+Related: EXTENDS, SUPER
+
+--------------------------------------------------------------------------------
+3.2  EXTENDS
+--------------------------------------------------------------------------------
+
+SYNTAX
+    CLASS Child EXTENDS Parent
+        SUB method()
+            ...
+        END SUB
+    END CLASS
+
+    CLASS Multi EXTENDS Parent1, Parent2
+        ...
+    END CLASS
+
+DESCRIPTION
+    Inheritance — declare that Child inherits from Parent. Methods and
+    attributes are looked up along the MRO (method resolution order).
+
+    Multiple inheritance uses C3 linearization (like Python).
+
+EXAMPLE
+    CLASS Animal
+        SUB speak()
+            RETURN "..."
+        END SUB
+
+        SUB describe()
+            RETURN "an animal"
+        END SUB
+    END CLASS
+
+    CLASS Dog EXTENDS Animal
+        SUB speak()
+            RETURN "woof"
+        END SUB
+    END CLASS
+
+    d = Dog()
+    PRINT d.speak()                  ' Output: woof (override)
+    PRINT d.describe()               ' Output: an animal (inherited)
+
+    ' Multiple inheritance
+    CLASS A
+        SUB from_a()
+            RETURN "a"
+        END SUB
+    END CLASS
+
+    CLASS B
+        SUB from_b()
+            RETURN "b"
+        END SUB
+    END CLASS
+
+    CLASS C EXTENDS A, B
+        SUB both()
+            RETURN self.from_a() + self.from_b()
+        END SUB
+    END CLASS
+
+    c = C()
+    PRINT c.from_a()                 ' Output: a
+    PRINT c.from_b()                 ' Output: b
+    PRINT c.both()                   ' Output: ab
+
+    ' Diamond inheritance
+    CLASS Base
+        SUB tag()
+            RETURN "base"
+        END SUB
+    END CLASS
+
+    CLASS Left EXTENDS Base
+    END CLASS
+
+    CLASS Right EXTENDS Base
+    END CLASS
+
+    CLASS Diamond EXTENDS Left, Right
+    END CLASS
+
+    dia = Diamond()
+    PRINT dia.tag()                  ' Output: base (found once via MRO)
+
+NOTES
+    - EXTENDS is the keyword; INHERITS is an alias.
+    - Multiple bases are comma-separated.
+    - MRO follows C3 linearization (same algorithm as Python).
+    - Incompatible inheritance graphs raise `TypeError: Cannot create
+      consistent MRO` at class definition time.
+
+Related: CLASS, SUPER
+
+--------------------------------------------------------------------------------
+3.3  INHERITS
+--------------------------------------------------------------------------------
+
+SYNTAX
+    CLASS Child INHERITS Parent
+        ...
+    END CLASS
+
+DESCRIPTION
+    Alias for EXTENDS. Classic BASIC (VB, QBasic) uses INHERITS in some
+    dialects. Same semantics as EXTENDS.
+
+EXAMPLE
+    CLASS Shape
+        SUB area()
+            RETURN 0
+        END SUB
+    END CLASS
+
+    CLASS Circle INHERITS Shape
+        SUB new(r)
+            self.r = r
+        END SUB
+
+        SUB area()
+            RETURN 3.14159 * self.r * self.r
+        END SUB
+    END CLASS
+
+    c = Circle(5)
+    PRINT c.area()                   ' Output: 78.53975
+
+NOTES
+    - INHERITS is identical to EXTENDS. Pick whichever reads better.
+    - Multiple parents work the same way: `CLASS C INHERITS A, B`.
+
+Related: EXTENDS
+
+--------------------------------------------------------------------------------
+3.4  SUPER / MYBASE / PARENT
+--------------------------------------------------------------------------------
+
+SYNTAX
+    super.method_name(args)
+    SUPER.method_name(args)
+    MYBASE.method_name(args)
+    PARENT.method_name(args)
+
+DESCRIPTION
+    Access the parent class's method from inside an overridden method.
+    All three spellings are equivalent.
+
+    - `super` (lowercase): special identifier recognized inside methods.
+    - `SUPER` (uppercase): same, as a keyword.
+    - `MYBASE`, `PARENT`: BASIC-style aliases.
+
+EXAMPLE
+    CLASS Base
+        SUB greet()
+            RETURN "base"
+        END SUB
+    END CLASS
+
+    CLASS Derived EXTENDS Base
+        SUB greet()
+            RETURN super.greet() + "+derived"
+        END SUB
+    END CLASS
+
+    d = Derived()
+    PRINT d.greet()                  ' Output: base+derived
+
+    ' Chained inheritance
+    CLASS A
+        SUB who()
+            RETURN "A"
+        END SUB
+    END CLASS
+
+    CLASS B EXTENDS A
+    END CLASS
+
+    CLASS C EXTENDS B
+        SUB who()
+            RETURN "C->" + super.who()
+        END SUB
+    END CLASS
+
+    c = C()
+    PRINT c.who()                    ' Output: C->A
+
+    ' SUPER keyword form
+    CLASS Child EXTENDS Base
+        SUB greet()
+            RETURN SUPER.greet()
+        END SUB
+    END CLASS
+
+NOTES
+    - `super` only works inside a method (where `self` is bound). Calling
+      it at module level or in a regular function raises RuntimeError.
+    - `super.method()` starts resolution from the parent class (inclusive).
+      Unlike Python's `super()`, it doesn't skip the immediate parent —
+      `super.greet()` calls the parent's greet, not "the grandparent's".
+    - Chained `super.super...` is NOT supported — you get the immediate
+      parent's implementation, which may itself call its parent's.
+    - Both lowercase `super` and uppercase `SUPER` work; the lexer treats
+      SUPER as a keyword and `super` as a special identifier.
+
+Related: CLASS, EXTENDS
+
+================================================================================
+4. EXCEPTIONS
+================================================================================
+
+--------------------------------------------------------------------------------
+4.1  TRY / CATCH / FINALLY / END TRY
+--------------------------------------------------------------------------------
+
+SYNTAX
+    TRY
+        statements
+    CATCH ExcType1 AS var1
+        statements
+    CATCH ExcType2
+        statements
+    FINALLY
+        statements
+    END TRY
+
+DESCRIPTION
+    Exception handling. The TRY body runs; if an exception is raised, the
+    CATCH clauses are tried in order — the first whose type matches the
+    exception is executed. If no CATCH matches, the exception propagates.
+
+    FINALLY always runs: after the try body (success), after a catch
+    handler (handled), or before propagating (unhandled). Useful for
+    cleanup.
+
+EXAMPLE
+    TRY
+        x = 1 / 0
+    CATCH ZeroDivisionError
+        PRINT "cannot divide by zero"
+    END TRY
+    ' Output: cannot divide by zero
+
+    ' With catch variable
+    TRY
+        RAISE ValueError("bad input")
+    CATCH ValueError AS e
+        PRINT "caught: " + str(e)
+    END TRY
+    ' Output: caught: bad input
+
+    ' Multiple catches — first match wins
+    TRY
+        RAISE TypeError("wrong type")
+    CATCH ValueError
+        PRINT "value"
+    CATCH TypeError
+        PRINT "type"
+    CATCH PyBASICException
+        PRINT "base"
+    END TRY
+    ' Output: type
+
+    ' Finally always runs
+    TRY
+        PRINT "try"
+    FINALLY
+        PRINT "finally"
+    END TRY
+    ' Output: try / finally
+
+    ' Finally with exception (still runs before propagating)
+    TRY
+        TRY
+            RAISE ValueError("x")
+        FINALLY
+            PRINT "cleanup"
+        END TRY
+    CATCH ValueError
+        PRINT "caught"
+    END TRY
+    ' Output: cleanup / caught
+
+    ' Nested try
+    outer_caught = FALSE
+    TRY
+        TRY
+            RAISE ValueError("first")
+        CATCH ValueError
+            RAISE TypeError("second")
+        END TRY
+    CATCH TypeError
+        outer_caught = TRUE
+    END TRY
+    ' outer_caught is TRUE
+
+NOTES
+    - Exception types: ValueError, TypeError, IndexError, KeyError, NameError,
+      ZeroDivisionError, RuntimeError, ImportError, AttributeError,
+      StopIteration, FileNotFoundError, OSError, NotImplementedError,
+      OverflowError, AssertionError, Exception, PyBASICException.
+    - Each PyBASIC exception subclasses BOTH PyBASICException AND the
+      matching Python builtin — so Python libraries catching ValueError
+      will catch PyBASIC's ValueError_ instances.
+    - Exception is a catch-all for all PyBASICException subclasses.
+    - PyBASICException is the base class of all PyBASIC exceptions.
+    - CATCH Exception catches PyBASIC exceptions but NOT plain Python
+      exceptions raised from Python code (e.g. a bare TypeError from a
+      numpy operation). Those propagate as Python exceptions.
+    - The catch variable (e.g. `e` in `CATCH ValueError AS e`) is scoped
+      to the CATCH block. Its value is the exception's message string
+      (via `str(e)` / `.message`).
+    - FINALLY runs even if a RETURN is executed in TRY or CATCH.
+
+Related: RAISE, THROW
+
+--------------------------------------------------------------------------------
+4.2  RAISE
+--------------------------------------------------------------------------------
+
+SYNTAX
+    RAISE ExcType
+    RAISE ExcType(message)
+    RAISE ExcType("message", extra_arg)
+    RAISE instance
+
+DESCRIPTION
+    Raise an exception. The exception propagates up the call stack until
+    it's caught by a matching CATCH.
+
+    - Class form: `RAISE ValueError` creates an instance with no args.
+    - Call form: `RAISE ValueError("msg")` creates an instance with args.
+    - Instance form: `RAISE exc_instance` raises the given instance.
+
+EXAMPLE
+    SUB validate_age(age)
+        IF age < 0 THEN
+            RAISE ValueError("age cannot be negative")
+        END IF
+        IF age > 150 THEN
+            RAISE ValueError("age is unrealistic")
+        END IF
+        RETURN age
+    END SUB
+
+    TRY
+        validate_age(-5)
+    CATCH ValueError AS e
+        PRINT str(e)
+    END TRY
+    ' Output: age cannot be negative
+
+    ' Bare class (no message)
+    TRY
+        RAISE TypeError
+    CATCH TypeError AS e
+        PRINT "caught: " + str(e)
+    END TRY
+
+    ' Propagation through function calls
+    SUB inner()
+        RAISE ValueError("deep")
+    END SUB
+
+    SUB middle()
+        inner()
+    END SUB
+
+    TRY
+        middle()
+    CATCH ValueError
+        PRINT "caught deep"
+    END TRY
+    ' Output: caught deep
+
+NOTES
+    - RAISE and THROW are synonyms.
+    - If the argument is an exception CLASS (not instantiated), PyBASIC
+      calls `ExcType()` — for classes that require a message, a fallback
+      uses `ExcType("")`.
+    - If the argument is an INSTANCE, it's raised as-is.
+    - Non-exception values are wrapped in PyBASICException.
+    - Exceptions raised inside a CATCH propagate outward (into the outer
+      TRY, if any) — standard try/except behavior.
+
+Related: TRY, THROW
+
+--------------------------------------------------------------------------------
+4.3  THROW
+--------------------------------------------------------------------------------
+
+SYNTAX
+    THROW ExcType
+    THROW ExcType(message)
+    THROW instance
+
+DESCRIPTION
+    Alias for RAISE. Same semantics.
+
+EXAMPLE
+    SUB check(x)
+        IF x < 0 THEN
+            THROW ValueError("negative")
+        END IF
+    END SUB
+
+    TRY
+        check(-1)
+    CATCH ValueError
+        PRINT "caught"
+    END TRY
+    ' Output: caught
+
+NOTES
+    - THROW is identical to RAISE. Use either for readability.
+    - Classic BASIC uses THROW; Python-influenced code uses RAISE.
+
+Related: RAISE
+
+================================================================================
+5. IMPORTS
+================================================================================
+
+--------------------------------------------------------------------------------
+5.1  IMPORT
+--------------------------------------------------------------------------------
+
+SYNTAX
+    IMPORT module
+    IMPORT module AS alias
+    IMPORT a.b
+    IMPORT a.b AS alias
+
+DESCRIPTION
+    Import a Python module. Maps to Python's import statement.
+
+    - `IMPORT math` — binds `math` at module level.
+    - `IMPORT math AS m` — binds `m` to the math module.
+    - `IMPORT os.path` — binds `os` at top level via a proxy; `os.path`
+      resolves lazily.
+    - `IMPORT os.path AS p` — binds `p` directly to `os.path`.
+
+EXAMPLE
+    IMPORT math
+    PRINT math.sqrt(16)              ' Output: 4.0
+    PRINT math.pi                    ' Output: 3.141592653589793
+    PRINT math.floor(3.7)            ' Output: 3
+
+    IMPORT math AS m
+    PRINT m.ceil(3.2)                ' Output: 4
+
+    IMPORT numpy AS np
+    arr = np.array([1, 2, 3])
+    PRINT arr.sum()                  ' Output: 6
+
+    ' Dotted import — binds `os` at top level
+    IMPORT os.path
+    PRINT os.path.join("a", "b")     ' Output: a/b (or a\b on Windows)
+
+    ' Dotted import with alias
+    IMPORT os.path AS p
+    PRINT p.join("x", "y")
+
+NOTES
+    - Python modules are importable — numpy, pandas, scipy, etc. if installed.
+    - The module name is case-sensitive (matches Python's import).
+    - Dotted imports without AS bind the FIRST component (e.g., `os` for
+      `os.path`), via a ModuleProxy that lazily resolves subsequent
+      components on attribute access.
+    - Re-importing the same module returns the cached module.
+    - If the module isn't installed, ImportError is raised.
+    - Importing PyBASIC .pyb files (or .bas/.txt) uses a special loader
+      (_pybasic_load_module) that parses the file as PyBASIC — this is
+      dialect-specific and mostly for module-to-module imports.
+
+Related: FROM ... IMPORT, AS
+
+--------------------------------------------------------------------------------
+5.2  FROM ... IMPORT
+--------------------------------------------------------------------------------
+
+SYNTAX
+    FROM module IMPORT name1, name2
+    FROM module IMPORT name AS alias
+    FROM a.b IMPORT name
+
+DESCRIPTION
+    Import specific names from a module into the current namespace. Maps
+    to Python's `from X import Y` statement.
+
+EXAMPLE
+    FROM math IMPORT sqrt, pi
+    PRINT sqrt(16)                   ' Output: 4.0
+    PRINT pi                         ' Output: 3.141592653589793
+
+    FROM math IMPORT floor AS fl
+    PRINT fl(3.7)                    ' Output: 3
+
+    FROM scipy IMPORT stats
+    PRINT stats.norm.cdf(0)          ' Output: 0.5
+
+    FROM collections IMPORT Counter
+    c = Counter(["a", "b", "a"])
+    PRINT c["a"]                     ' Output: 2
+
+    ' Multiple names from same module
+    FROM os IMPORT path, getcwd
+    PRINT path.join("x", "y")
+    PRINT getcwd()
+
+NOTES
+    - Names imported with FROM must exist on the module, or ImportError
+      is raised.
+    - AS gives the imported name a local alias.
+    - The module path can be dotted (`FROM os.path IMPORT join`).
+    - Case-sensitive names — matches Python.
+
+Related: IMPORT, AS
+
+--------------------------------------------------------------------------------
+5.3  AS
+--------------------------------------------------------------------------------
+
+SYNTAX
+    IMPORT module AS alias
+    FROM module IMPORT name AS alias
+
+DESCRIPTION
+    Give an imported module or name a different name in the current scope.
+    Same as Python's AS clause.
+
+EXAMPLE
+    IMPORT numpy AS np
+    IMPORT pandas AS pd
+    FROM math IMPORT sqrt AS square_root
+
+    arr = np.array([1, 2, 3])
+    PRINT square_root(16)
+
+NOTES
+    - The alias is a plain identifier (no keywords).
+    - Only meaningful with IMPORT / FROM ... IMPORT.
+    - There's no `AS` in other contexts (no `FOR x AS y` etc.).
+
+Related: IMPORT, FROM ... IMPORT
+
+================================================================================
+6. LITERALS AND CONSTANTS
+================================================================================
+
+--------------------------------------------------------------------------------
+6.1  TRUE / FALSE
+--------------------------------------------------------------------------------
+
+SYNTAX
+    TRUE
+    FALSE
+
+DESCRIPTION
+    Boolean literals. TRUE evaluates to Python True; FALSE to False.
+    These are keywords, not identifiers — they can't be reassigned.
+
+EXAMPLE
+    flag = TRUE
+    PRINT flag                       ' Output: True
+
+    IF TRUE THEN
+        PRINT "always runs"
+    END IF
+
+    PRINT TRUE AND FALSE             ' Output: False
+    PRINT TRUE OR FALSE              ' Output: True
+    PRINT NOT TRUE                   ' Output: False
+
+    ' Comparison returns TRUE/FALSE
+    PRINT (1 < 2)                    ' Output: True
+    PRINT (1 > 2)                    ' Output: False
+
+    ' Truthiness in IF
+    IF 0 THEN
+        PRINT "never"
+    ELSE
+        PRINT "0 is falsy"
+    END IF
+
+NOTES
+    - Lowercase `true` / `false` are IDENTIFIERS, not keywords. Use TRUE / FALSE.
+    - TRUE and FALSE are also exposed as builtin names in the global
+      environment (for compatibility).
+    - In dict keys, TRUE and 1 collide (Python equality): {TRUE: "a", 1: "b"}
+      has length 1.
+
+Related: NULL, NOTHING
+
+--------------------------------------------------------------------------------
+6.2  NULL / NOTHING
+--------------------------------------------------------------------------------
+
+SYNTAX
+    NULL
+    NOTHING
+
+DESCRIPTION
+    The null/None value. NULL is the canonical spelling; NOTHING is the
+    BASIC-style alias. Both evaluate to Python None.
+
+EXAMPLE
+    x = NULL
+    IF x == NULL THEN
+        PRINT "x is null"
+    END IF
+
+    ' NULL IS NULL is True (identity check)
+    PRINT NULL IS NULL               ' Output: True
+
+    ' NULL in a list
+    xs = [1, NULL, 3]
+    PRINT xs[1]                      ' Output: None
+
+    ' Returning NULL from a function
+    SUB do_nothing()
+        RETURN NULL
+    END SUB
+    PRINT do_nothing()               ' Output: None
+
+    ' NOTHING is an alias
+    y = NOTHING
+    PRINT y == NULL                  ' Output: True
+
+NOTES
+    - Lowercase `null` and `nothing` are identifiers, not keywords.
+    - NULL == 0 is False; NULL == "" is False; NULL == [] is False.
+    - NULL IS NULL is True (identity).
+    - NULL is falsy in boolean contexts.
+    - Functions without an explicit RETURN return NULL.
+    - The builtin `null` (lowercase) exists in the global environment too
+      for compatibility, but use NULL in PyBASIC source.
+
+Related: TRUE, FALSE
+
+================================================================================
+7. OPERATORS
+================================================================================
+
+--------------------------------------------------------------------------------
+7.1  AND / OR / NOT
+--------------------------------------------------------------------------------
+
+SYNTAX
+    expr1 AND expr2
+    expr1 OR expr2
+    NOT expr
+
+DESCRIPTION
+    Logical operators with SHORT-CIRCUIT evaluation.
+
+    - AND: evaluates expr1 first. If falsy, returns expr1 WITHOUT evaluating
+      expr2. If truthy, evaluates and returns expr2.
+    - OR: evaluates expr1 first. If truthy, returns expr1 WITHOUT evaluating
+      expr2. If falsy, evaluates and returns expr2.
+    - NOT: returns the boolean negation (TRUE if falsy, FALSE if truthy).
+
+    IMPORTANT: AND and OR return the ACTUAL OPERAND, not a boolean. So
+    `1 AND 2` returns 2, and `0 OR 5` returns 5. This matches Python.
+
+EXAMPLE
+    PRINT TRUE AND TRUE              ' Output: True
+    PRINT TRUE AND FALSE             ' Output: False
+    PRINT FALSE OR TRUE              ' Output: True
+    PRINT NOT TRUE                   ' Output: False
+
+    ' Short-circuit returns actual operand
+    PRINT 1 AND 2                    ' Output: 2
+    PRINT 0 OR 5                     ' Output: 5
+    PRINT "" OR "default"            ' Output: default
+
+    ' Short-circuit prevents errors
+    x = NULL
+    IF x != NULL AND x > 0 THEN      ' second part not evaluated if x is NULL
+        PRINT "positive"
+    END IF
+
+    ' NOT on truthy values
+    PRINT NOT 0                      ' Output: True
+    PRINT NOT ""                     ' Output: True
+    PRINT NOT []                     ' Output: True
+    PRINT NOT "text"                 ' Output: False
+
+    ' Precedence: NOT > AND > OR
+    PRINT NOT FALSE AND FALSE        ' Output: False (NOT FALSE = True; True AND False = False)
+    PRINT TRUE OR FALSE AND FALSE    ' Output: True (AND runs first)
+
+NOTES
+    - AND / OR are short-circuiting — they don't evaluate the right side
+      if the left determines the result. This is critical for guard clauses.
+    - They return the actual operand, not a bool. To force a boolean use
+      `bool(...)` or wrap in a comparison.
+    - There is NO `&&` or `||` (C-style). Only AND, OR, NOT.
+    - Lowercase `and`, `or`, `not` are identifiers, not keywords.
+    - NOT binds tighter than AND, which binds tighter than OR.
+    - For elementwise boolean logic on numpy arrays, use np.logical_and /
+      np.logical_or — AND / OR won't work because they short-circuit
+      (Python's `and` / `or` require bool conversion on arrays).
+
+Related: IF, WHILE
+
+--------------------------------------------------------------------------------
+7.2  IN / NOT IN
+--------------------------------------------------------------------------------
+
+SYNTAX
+    expr IN container
+    expr NOT IN container
+
+DESCRIPTION
+    Membership test. Checks if `expr` is contained in `container`.
+
+    Works on lists, tuples, sets, dicts (checks keys), strings (substring
+    search), and any Python object with __contains__ or __iter__.
+
+EXAMPLE
+    PRINT 2 IN [1, 2, 3]             ' Output: True
+    PRINT 4 IN [1, 2, 3]             ' Output: False
+    PRINT 4 NOT IN [1, 2, 3]         ' Output: True
+
+    PRINT "a" IN "abc"               ' Output: True (substring)
+    PRINT "bc" IN "abc"              ' Output: True
+    PRINT "xyz" IN "abc"             ' Output: False
+
+    d = {"a": 1, "b": 2}
+    PRINT "a" IN d                   ' Output: True (checks keys)
+    PRINT "z" IN d                   ' Output: False
+
+    s = set([1, 2, 3])
+    PRINT 2 IN s                     ' Output: True
+
+NOTES
+    - IN must be uppercase. Lowercase `in` is an identifier.
+    - For dicts, IN checks keys, not values.
+    - For strings, IN is a substring check (not char-by-char).
+    - NOT IN is a single operator (lower precedence than comparison — but
+      in practice IN binds tighter than AND/OR).
+    - Precedence: IN is at the comparison level (same as ==, <, etc.).
+    - Works with custom classes that implement __contains__.
+
+Related: IS, FOR (collection)
+
+--------------------------------------------------------------------------------
+7.3  IS / IS NOT
+--------------------------------------------------------------------------------
+
+SYNTAX
+    expr1 IS expr2
+    expr1 IS NOT expr2
+
+DESCRIPTION
+    Identity test. Checks whether two references point to the SAME object.
+
+    - IS returns TRUE if `expr1` and `expr2` are the same object (in Python's
+      sense — same id).
+    - IS NOT is the negation.
+
+    For value equality, use == (not IS).
+
+EXAMPLE
+    a = [1, 2, 3]
+    b = [1, 2, 3]
+    c = a
+
+    PRINT a == b                     ' Output: True (equal values)
+    PRINT a IS b                     ' Output: False (different objects)
+    PRINT a IS c                     ' Output: True (same object)
+    PRINT a IS NOT b                 ' Output: True
+
+    ' NULL identity
+    PRINT NULL IS NULL               ' Output: True
+    PRINT NULL IS NOT 0              ' Output: True
+    PRINT NULL == 0                  ' Output: False
+
+    ' Small int interning (Python quirk)
+    PRINT 1 IS 1                     ' Output: True (CPython caches -5..256)
+    ' Don't rely on this — use == for numeric equality
+
+NOTES
+    - IS is identity; == is equality. Don't confuse them.
+    - Python warns about `1 is 1` in source code — PyBASIC routes IS
+      through a helper (_jit_is / _pylua_is) so the generated code never
+      has the literal `is` next to an int, avoiding the warning.
+    - For NULL checks, prefer `x == NULL` or `x IS NULL`; both work for
+      None, but IS is the canonical identity check.
+    - IS binds at the comparison level (same as ==).
+
+Related: IN, Comparison
+
+--------------------------------------------------------------------------------
+7.4  ARITHMETIC
+--------------------------------------------------------------------------------
+
+SYNTAX
+    expr1 + expr2        addition / string concat / list concat
+    expr1 - expr2        subtraction
+    expr1 * expr2        multiplication / string repeat / list repeat
+    expr1 / expr2        division (always float in Python 3)
+    expr1 // expr2       floor division
+    expr1 % expr2        modulo
+    expr1 ** expr2       exponentiation (right-associative)
+
+DESCRIPTION
+    Standard arithmetic operators with Python semantics.
+
+EXAMPLE
+    PRINT 1 + 2                      ' Output: 3
+    PRINT 5 - 3                      ' Output: 2
+    PRINT 4 * 6                      ' Output: 24
+    PRINT 7 / 2                      ' Output: 3.5 (truediv — always float)
+    PRINT 7 // 2                     ' Output: 3 (floor division)
+    PRINT 7 % 2                      ' Output: 1 (modulo)
+    PRINT 2 ** 10                    ' Output: 1024
+    PRINT 2 ** 3 ** 2                ' Output: 512 (right-assoc: 2**(3**2))
+
+    ' Unary minus with power — Python semantics
+    PRINT -2 ** 2                    ' Output: -4 (-(2**2))
+    PRINT (-2) ** 2                  ' Output: 4
+
+    ' String concat / repeat
+    PRINT "a" + "b"                  ' Output: ab
+    PRINT "a" * 3                    ' Output: aaa
+
+    ' List concat / repeat
+    PRINT [1, 2] + [3, 4]            ' Output: [1, 2, 3, 4]
+    PRINT [0] * 5                    ' Output: [0, 0, 0, 0, 0]
+
+    ' Negative numbers
+    PRINT -1 // 2                    ' Output: -1 (floor toward -inf)
+    PRINT -1 % 2                     ' Output: 1
+
+    ' Division by zero raises
+    ' PRINT 1 / 0                    ' raises ZeroDivisionError
+
+NOTES
+    - Precedence: ** > unary - > * / // % > + -
+    - ** is right-associative: `2 ** 3 ** 2` = `2 ** (3 ** 2)` = 512
+    - Unary minus binds LOOSER than ** — so `-2 ** 2` is `-(2**2)` = -4.
+      Use `(-2) ** 2` for 4.
+    - `/` always returns a float (even when operands are ints).
+    - `//` and `%` use Python's floor semantics — for negatives, results
+      follow floor division: -1 // 2 == -1, -1 % 2 == 1.
+    - `**` can produce complex numbers for negative bases with fractional
+      exponents.
+    - Compound assignment: +=, -=, *=, /=, //=, %= (also work).
+
+Related: Bitwise, Comparison
+
+--------------------------------------------------------------------------------
+7.5  BITWISE (|)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    expr1 | expr2
+
+DESCRIPTION
+    Bitwise OR. Combines the bits of two integers: the result has a 1 bit
+    where EITHER operand has a 1 bit.
+
+EXAMPLE
+    PRINT 1 | 2                      ' Output: 3
+    PRINT 5 | 2                      ' Output: 7
+    PRINT 8 | 1                      ' Output: 9
+
+    ' Use for combining flags
+    FLAG_A = 1
+    FLAG_B = 2
+    FLAG_C = 4
+    flags = FLAG_A | FLAG_C
+    PRINT flags                      ' Output: 5
+
+NOTES
+    - Only | (bitwise OR) is available. There is NO & (bitwise AND) and
+      NO ^ (bitwise XOR).
+    - For boolean logic, use AND/OR/NOT (which short-circuit) — not |.
+    - Precedence: | is at the bitwise level, tighter than comparison but
+      looser than + - * /.
+
+Related: AND, OR
+
+--------------------------------------------------------------------------------
+7.6  MATRIX MULTIPLY (@)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    expr1 @ expr2
+
+DESCRIPTION
+    Matrix multiplication. Compiles to Python's @ operator (PEP 465).
+    Works with numpy arrays and any object implementing __matmul__.
+
+EXAMPLE
+    IMPORT numpy AS np
+
+    A = np.array([[1, 2], [3, 4]])
+    B = np.array([[5, 6], [7, 8]])
+    C = A @ B
+    PRINT C
+    ' Output:
+    ' [[19 22]
+    '  [43 50]]
+
+    ' Vector dot product
+    v1 = np.array([1, 2, 3])
+    v2 = np.array([4, 5, 6])
+    PRINT v1 @ v2                    ' Output: 32
+
+NOTES
+    - @ is the ONLY way to do matrix multiply in PyBASIC (no np.matmul needed).
+    - @ is ALSO a decorator syntax in Python — but PyBASIC has NO decorators,
+      so @ at statement start is a parse error. @ only works between
+      expressions.
+    - Works only on objects that support @ (numpy arrays, scipy sparse
+      matrices, custom classes with __matmul__).
+
+Related: Arithmetic
+
+--------------------------------------------------------------------------------
+7.7  COMPARISON
+--------------------------------------------------------------------------------
+
+SYNTAX
+    expr1 == expr2      equality
+    expr1 != expr2      inequality
+    expr1 < expr2       less than
+    expr1 <= expr2      less than or equal
+    expr1 > expr2       greater than
+    expr1 >= expr2      greater than or equal
+
+DESCRIPTION
+    Standard comparison operators. Return TRUE/FALSE.
+
+EXAMPLE
+    PRINT 1 == 1                     ' Output: True
+    PRINT 1 != 2                     ' Output: True
+    PRINT 1 < 2                      ' Output: True
+    PRINT 2 <= 2                     ' Output: True
+    PRINT 3 > 2                      ' Output: True
+    PRINT 3 >= 3                     ' Output: True
+
+    ' String comparison (lexicographic)
+    PRINT "abc" < "abd"              ' Output: True
+    PRINT "abc" == "abc"             ' Output: True
+
+    ' List comparison (lexicographic)
+    PRINT [1, 2] < [1, 3]            ' Output: True
+
+    ' Chained comparisons ARE NOT SUPPORTED — use AND
+    ' PRINT 1 < 2 < 3                ' parse error / wrong semantics
+    PRINT 1 < 2 AND 2 < 3            ' Output: True
+
+NOTES
+    - Comparisons are Python semantics: mixed types (int vs str) raise
+      TypeError.
+    - No chained comparisons — write `a < b AND b < c`.
+    - == compares by value; IS compares by identity.
+    - Comparison precedence: lower than arithmetic, higher than AND/OR.
+    - == on floats: 0.1 + 0.2 != 0.3 due to float precision. Use
+      abs(a - b) < epsilon for approximate equality.
+
+Related: IS, IN
+
+--------------------------------------------------------------------------------
+7.8  RANGE (..)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    a..b
+
+DESCRIPTION
+    Range operator. Only valid inside CASE clauses in SWITCH, where it
+    means "inclusive range from a to b". Not a general-purpose range
+    operator.
+
+EXAMPLE
+    SWITCH n
+        CASE 1..10
+            PRINT "low"
+        CASE 11..100
+            PRINT "high"
+        CASE ELSE
+            PRINT "other"
+    END SWITCH
+
+NOTES
+    - `..` is ONLY valid in CASE expressions. Using it elsewhere is a
+      parse error.
+    - Range is INCLUSIVE on both ends: `CASE 1..10` matches 1 through 10.
+    - Bounds must be numeric (comparisons must work).
+    - For general range iteration, use the `range()` builtin:
+          FOR i IN range(1, 11) DO ...
+
+Related: SWITCH, CASE
+
+--------------------------------------------------------------------------------
+7.9  STRING INTERPOLATION (${...})
+--------------------------------------------------------------------------------
+
+SYNTAX
+    "text ${expr} more text"
+    "prefix ${a + b} suffix"
+    "just ${var}"
+
+DESCRIPTION
+    Evaluate an expression inside a string literal. The expression's value
+    is converted to text (str()) and substituted in place.
+
+    - Syntax: `${expr}` inside "..." or '...' strings (or multiline """..."""
+      strings).
+    - The expression can be any valid PyBASIC expression.
+    - The result is converted via str() (with NULL → "None").
+
+EXAMPLE
+    name = "world"
+    PRINT "Hello, ${name}!"          ' Output: Hello, world!
+
+    a = 3
+    b = 4
+    PRINT "${a} + ${b} = ${a + b}"   ' Output: 3 + 4 = 7
+
+    xs = [1, 2, 3]
+    PRINT "list is ${xs}"            ' Output: list is [1, 2, 3]
+
+    n = NULL
+    PRINT "value: ${n}"              ' Output: value: None
+
+    ' Multiple interpolations
+    first = "John"
+    last = "Doe"
+    PRINT "${first} ${last}"         ' Output: John Doe
+
+    ' With method calls
+    s = "hello"
+    PRINT "upper: ${s.upper()}"      ' Output: upper: HELLO
+
+    ' Stray ${ without matching } is literal
+    PRINT "unclosed ${ text"         ' Output: unclosed ${ text
+
+    ' Escapes: \n, \t, \\, \", \', \$, \{
+    PRINT "line1\nline2"             ' Output: line1 [newline] line2
+    PRINT "tab\there"                ' Output: tab    here
+
+NOTES
+    - Interpolation is NOT recursive — the expression inside ${...} is
+      parsed as PyBASIC code (not a string), so nested strings need
+      quotes: "${'abc'}" is the string "abc".
+    - If the expression inside ${...} has a } in a string (e.g., "${'a}b'}"),
+      the scanner handles it correctly.
+    - Unclosed ${ (no matching }) before the closing quote is treated as
+      LITERAL text — no crash.
+    - Multi-line strings ("""...""") also support ${...}, and the
+      expression can span multiple lines.
+    - The expression is evaluated in the current scope — can reference
+      local variables, function calls, etc.
+
+Related: String literals
+
+================================================================================
+8. MISC KEYWORDS
+================================================================================
+
+--------------------------------------------------------------------------------
+8.1  ASYNC
+--------------------------------------------------------------------------------
+
+SYNTAX
+    ASYNC SUB name(params)
+        ...
+    END SUB
+
+    ASYNC FUNCTION name(params)
+        ...
+    END FUNCTION
+
+DESCRIPTION
+    Mark a SUB or FUNCTION as async. In PyBASIC, this is mostly cosmetic:
+    the interpreter runs the body SYNCHRONOUSLY on call, and returns the
+    return value (not a coroutine).
+
+    In --jit mode, ASYNC SUB compiles to a plain Python `def` (matching
+    the interpreter's behavior). It does NOT produce a Python coroutine.
+
+    Use AWAIT inside an ASYNC function to await Python coroutines.
+
+EXAMPLE
+    ASYNC SUB fetch_data()
+        result = AWAIT some_python_coroutine()
+        PRINT result
+    END SUB
+
+    ASYNC FUNCTION compute(x)
+        RETURN x * 2
+    END FUNCTION
+    PRINT compute(5)                 ' Output: 10
+
+NOTES
+    - The ASYNC flag does NOT change the function's call semantics in
+      PyBASIC. Calling an ASYNC SUB returns the value synchronously, not
+      a coroutine.
+    - To work with real Python coroutines, use AWAIT inside the ASYNC body.
+    - There is no `async for` or `async with` in PyBASIC — the dialect
+      doesn't have generators or context managers.
+    - `async` lowercase is an identifier, not a keyword.
+
+Related: AWAIT
+
+--------------------------------------------------------------------------------
+8.2  AWAIT
+--------------------------------------------------------------------------------
+
+SYNTAX
+    AWAIT expr
+
+DESCRIPTION
+    Await a coroutine (or any awaitable) — in PyBASIC, AWAIT resolves
+    the coroutine by running it to completion (via asyncio.run()).
+
+    If expr is not a coroutine (e.g., a plain value), AWAIT passes it
+    through unchanged.
+
+EXAMPLE
+    IMPORT asyncio
+
+    ASYNC SUB main()
+        result = AWAIT asyncio.sleep(1, result = 42)
+        PRINT result
+    END SUB
+
+    ' If a Python function returns a coroutine:
+    ' value = AWAIT some_async_function()
+
+NOTES
+    - AWAIT on a non-coroutine value returns the value itself (no-op).
+    - AWAIT on a coroutine runs it with asyncio.run() and returns the
+      result. This blocks until the coroutine completes.
+    - AWAIT inside an active asyncio event loop raises RuntimeError
+      (can't nest asyncio.run()).
+    - AWAIT is primarily for interop with async Python libraries
+      (aiohttp, httpx, asyncio primitives).
+    - There's no `async for` in the dialect — use regular FOR over a
+      list, or wrap in a Python-side iterator.
+
+Related: ASYNC
+
+--------------------------------------------------------------------------------
+8.3  ASSERT
+--------------------------------------------------------------------------------
+
+SYNTAX
+    ASSERT condition
+    ASSERT condition, message
+
+DESCRIPTION
+    Runtime assertion. If `condition` is falsy, raises AssertionError with
+    the optional message. If `condition` is truthy, no-op.
+
+EXAMPLE
+    ASSERT 1 + 1 == 2
+    ASSERT 1 + 1 == 2, "math works"
+
+    ' Failing assert raises
+    TRY
+        ASSERT FALSE, "expected failure"
+    CATCH AssertionError AS e
+        PRINT "assertion failed: " + str(e)
+    END TRY
+    ' Output: assertion failed: expected failure
+
+    ' With computed message
+    x = 5
+    ASSERT x > 0, "x must be positive, got " + str(x)
+
+NOTES
+    - ASSERT is not stripped by -O (PyBASIC doesn't honor Python's
+      optimization flag).
+    - The message is optional. Default message is "assertion failed".
+    - ASSERT FALSE always raises; use for "not implemented" stubs.
+    - ASSERT can be caught with CATCH AssertionError.
+
+Related: TRY, CATCH
+
+--------------------------------------------------------------------------------
+8.4  PASS
+--------------------------------------------------------------------------------
+
+SYNTAX
+    PASS
+
+DESCRIPTION
+    A no-op statement. Does nothing. Useful as a placeholder where a
+    statement is syntactically required but you have nothing to do.
+
+EXAMPLE
+    ' Empty function body
+    SUB todo()
+        PASS
+    END SUB
+
+    ' Empty class
+    CLASS Empty
+        PASS
+    END CLASS
+
+    ' Empty branch
+    IF x > 0 THEN
+        PASS
+    ELSE
+        PRINT "non-positive"
+    END IF
+
+    ' Empty loop body (unusual but valid)
+    FOR i = 1, 10 DO
+        PASS
+    END FOR
+
+NOTES
+    - PASS is a statement, not an expression. Cannot be assigned or
+      used in a value position.
+    - The interpreter has an empty-body fallback that inserts an implicit
+      pass for empty blocks anyway, so PASS is often optional — but
+      including it makes intent explicit.
+    - In IF/ELSE, you sometimes need PASS to satisfy the parser when
+      you want the "true" branch to do nothing.
+
+Related: (none)
+
+================================================================================
+QUICK REFERENCE — KEYWORD INDEX
+================================================================================
+
+Statement keywords:
+    IF THEN ELSEIF ELSE END
+    WHILE DO FOR
+    BREAK CONTINUE RETURN
+    SWITCH CASE DEFAULT SELECT
+    TRY CATCH FINALLY RAISE THROW
+    SUB FUNCTION CLASS LAMBDA
+    EXTENDS INHERITS SUPER MYBASE PARENT
+    IMPORT FROM AS
+    ASYNC AWAIT ASSERT PASS
+    EXIT NEXT
+
+Value keywords:
+    TRUE FALSE NULL NOTHING
+
+Operator keywords:
+    AND OR NOT IN IS
+
+Punctuation operators:
+    + - * / // % ** @ |
+    == != < <= > >=
+    = += -= *= /= //= %=
+    .. (range in CASE)
+    ${...} (interpolation in strings)
+
+Not in the dialect (common BASIC / Python features that are absent):
+    DEF               — use SUB or FUNCTION
+    WEND              — use END WHILE
+    @ decorators      — none
+    YIELD / YIELD FROM — no generators
+    WITH ... AS ...   — no context managers
+    a IF c ELSE b     — no ternary (IF is statement-only)
+    & (bitwise AND)   — use | for OR only; use numpy for AND
+    dunders           — not in source; Python interop only
+    ()                — empty tuple (use tuple([]))
+    {1,2}             — set literal (use set([1,2]))
+
+================================================================================
+DIALECT AUTHORS' NOTES
+================================================================================
+
+A few patterns that come up frequently:
+
+1. Guard clauses with AND:
+       IF x != NULL AND x > 0 THEN
+           ...
+       END IF
+   The AND short-circuits, so x > 0 isn't evaluated when x is NULL.
+
+2. Type checks:
+       IF TYPE(x) == "int" THEN ...
+   TYPE(x) returns the type NAME as a string ("int", "str", "list", ...).
+   For real isinstance, use ISINSTANCE(x, INT) — INT is a Python class.
+
+3. Default arguments:
+       SUB greet(name, greeting = "hello")
+           ...
+       END SUB
+   Defaults are evaluated at DEFINITION time. Don't use mutable defaults.
+
+4. Closures:
+       SUB make_counter()
+           count = 0
+           SUB inc()
+               count = count + 1
+               RETURN count
+           END SUB
+           RETURN inc
+       END SUB
+   The read-then-write on count promotes the write to the enclosing
+   frame. A write-only assignment (x = 99 without reading) stays local.
+
+5. String building:
+       parts = []
+       FOR w IN words DO
+           parts = parts + [w]
+       END FOR
+       result = ", ".join(parts)
+   Or use ${} interpolation for simpler cases.
+
+6. Importing in a loop — avoid:
+       FOR i = 1, 10 DO
+           IMPORT math      ' works, but redundant
+       END FOR
+   Move IMPORT to top of file.
+
+7. Exception types — Python vs PyBASIC:
+       PyBASIC exception names match Python ones.
+       - CATCH ValueError matches PyBASIC ValueError_ AND Python ValueError
+       - CATCH PyBASICException matches any PyBASIC exception
+       - CATCH Exception matches PyBASIC exceptions (NOT plain Python ones)
+
+8. Type name display:
+       PRINT TYPE(42)         ' → int
+       PRINT TYPE("hello")    ' → string (not "str"!)
+       PRINT TYPE([1,2])      ' → list
+       PRINT TYPE(NULL)       ' → null (not "NoneType")
+
+================================================================================
+END OF REFERENCE
+================================================================================
