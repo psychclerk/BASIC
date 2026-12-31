@@ -177,6 +177,7 @@ _env = None              # module env of the calling script
 _radio_groups = {}       # group name -> {"value":..., "buttons":[...}
 _radio_group_parents = set()  # id(parent wx.Window) that already started a radio group
 _LAYOUT_TOP_SIZERS = {}  # id(parent wx.Window) -> top sizer (avoid double-install)
+_EVLOOP_LOOPS = []       # stack of active RUN loops (nested-loop window ownership)
 
 # Container / leaf kind registries (kept identical to the original API).
 _CONTAINER_KINDS = {"VBOX", "HBOX", "GRID", "FORM", "FRAME", "GROUPBOX",
@@ -1014,6 +1015,8 @@ class _WidgetHandle:
                     return _safe(wx_w.GetCount) or 0
                 if kind == "TABLE":
                     return _safe(wx_w.GetItemCount) or 0
+            if name_up == "DROPPED_FILES":
+                return props.get("_DROPPED_FILES", [])
             if name_up == "ROWS":
                 if kind == "DATAGRID":
                     return _safe(wx_w.GetNumberRows) or 0
@@ -1103,6 +1106,8 @@ class _WindowHandle:
             return _safe(wx_w.GetSize).width
         if name_up == "HEIGHT":
             return _safe(wx_w.GetSize).height
+        if name_up == "DROPPED_FILES":
+            return props.get("_DROPPED_FILES", [])
         return props.get(name_up)
 
     def __setattr__(self, name, value):
@@ -2411,6 +2416,15 @@ def _ON(wid, event, callback):
         if ev == "ACTIVATE" and kind in ("WINDOW", "DIALOG"):
             _bind_safe(w, wx.EVT_ACTIVATE, callback, lambda e: e.GetActive())
             return
+        if ev == "DROP" and kind in ("WINDOW", "DIALOG"):
+            try:
+                target = _PyBASICFileDropTarget(h, callback)
+                if target is not None:
+                    w.DragAcceptFiles(True)
+                    w.SetDropTarget(target)
+            except Exception as e:
+                _log.error("_ON %s.DROP: %s", wid, e)
+            return
     except Exception as e:
         _log.error("_ON %s.%s: %s", wid, event, e)
 
@@ -2615,13 +2629,61 @@ def _SHOW(wid):
 
 
 def _RUN():
-    """Enter the wx main loop."""
+    """Enter the wx main loop.
+
+    Nestable: a nested loop (a program run from inside another program's
+    event handler) records which windows existed when it started and
+    destroys the ones created during it when it ends, so it never tears
+    down the outer program's windows.
+    """
     app = _ensure_app()
     app.SetExitOnFrameDelete(True)
+    loop = {"windows_before": set(_windows.keys())}
+    _EVLOOP_LOOPS.append(loop)
     try:
         app.MainLoop()
     except KeyboardInterrupt:
         pass
+    finally:
+        if _EVLOOP_LOOPS:
+            _EVLOOP_LOOPS.pop()
+        if _EVLOOP_LOOPS:
+            # Nested loop: every window created after the parent loop began
+            # belongs to the nested program — tear those down, keep the
+            # parent's windows.
+            parent_snapshot = _EVLOOP_LOOPS[-1]["windows_before"]
+            for wid in [w for w in _windows if w not in parent_snapshot]:
+                _CLOSE(wid)
+                _windows.pop(wid, None)
+
+
+class _PyBASICFileDropTarget:
+    """wx.FileDropTarget that records dropped files on the widget handle
+    and fires the ON DROP callback."""
+
+    def __new__(cls, handle, callback):
+        try:
+            base = wx.FileDropTarget
+        except Exception:
+            return None
+        if not isinstance(base, type):
+            return None
+
+        class _Target(base):
+            def __init__(self, h, cb):
+                super().__init__()
+                self._handle = h
+                self._cb = cb
+
+            def OnDropFiles(self, x, y, filenames):
+                try:
+                    self._handle._props["_DROPPED_FILES"] = list(filenames)
+                except Exception:
+                    pass
+                _safe_callback(self._cb)
+                return True
+
+        return _Target(handle, callback)
 
 
 def _CLOSE(wid):
@@ -2658,6 +2720,83 @@ def _FOCUS(wid):
 
 
 # ==================== DIALOGS / MESSAGE BOXES ====================
+def COLOR_DIALOG(title="Choose a colour", default="#ffffff"):
+    """Open a colour picker; returns '#rrggbb' or NULL on cancel."""
+    parent = _safe_parent()
+    col = _to_wx_color(default) or wx.Colour(255, 255, 255)
+    try:
+        data = wx.ColourData()
+        _safe(data.SetColour, col)
+        dlg = wx.ColourDialog(parent, data)
+        _safe(dlg.SetTitle, str(title))
+        if _safe(dlg.ShowModal) == wx.ID_OK:
+            c = dlg.GetColourData().GetColour()
+            return "#{:02x}{:02x}{:02x}".format(c.Red(), c.Green(), c.Blue())
+    except Exception as e:
+        _log.warning("color_dialog: %s", e)
+    return None
+
+
+def DROPPED_FILES(wid):
+    """Files dropped on a window since its last ON DROP firing."""
+    h = _widgets.get(wid) or _windows.get(wid)
+    if h is None:
+        return []
+    return h._props.get("_DROPPED_FILES", [])
+
+
+def MARKDOWN_HTML(text):
+    """Convert a Markdown subset (headings, bold/italic, code, links,
+    lists, fenced code) to HTML — for the WEBVIEW widget."""
+    import re as _re
+
+    def inline(s):
+        s = _re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+        s = _re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<i>\1</i>", s)
+        s = _re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+        s = _re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+        return s
+
+    out = []
+    in_list = False
+    in_code = False
+    for line in str(text).replace("\r\n", "\n").split("\n"):
+        if line.strip().startswith("```"):
+            if in_code:
+                out.append("</pre>")
+                in_code = False
+            else:
+                out.append("<pre>")
+                in_code = True
+            continue
+        if in_code:
+            out.append(line)
+            continue
+        m = _re.match(r"^(#{1,6})\s+(.*)$", line)
+        if m:
+            level = len(m.group(1))
+            out.append(f"<h{level}>{inline(m.group(2))}</h{level}>")
+            continue
+        m = _re.match(r"^\s*[-*]\s+(.*)$", line)
+        if m:
+            if not in_list:
+                out.append("<ul>")
+                in_list = True
+            out.append(f"<li>{inline(m.group(1))}</li>")
+            continue
+        if in_list:
+            out.append("</ul>")
+            in_list = False
+        if not line.strip():
+            continue
+        out.append(f"<p>{inline(line.strip())}</p>")
+    if in_list:
+        out.append("</ul>")
+    if in_code:
+        out.append("</pre>")
+    return "\n".join(out)
+
+
 def _msgbox(text, title, style):
     # wx.MessageBox runs a GTK-native modal loop in which wx timers never
     # fire, so it cannot be auto-dismissed by headless harnesses.  Under the

@@ -766,6 +766,25 @@ def _format_caret(col, line_text):
     prefix = ''.join(expanded)
     return prefix + '^'
 
+_ERROR_CODES = {
+    'SyntaxError': 'E1000',
+    'RuntimeError': 'E2100', 'TypeError': 'E2101', 'ValueError': 'E2102',
+    'NameError': 'E2103', 'IndexError': 'E2104', 'KeyError': 'E2105',
+    'ZeroDivisionError': 'E2106', 'ImportError': 'E2107',
+    'AttributeError': 'E2108', 'OSError': 'E2109',
+    'FileNotFoundError': 'E2110', 'StopIteration': 'E2111',
+    'OverflowError': 'E2112', 'NotImplementedError': 'E2113',
+    'AssertionError': 'E2114', 'Exception': 'E2100',
+}
+
+
+def _error_code(err_type, exception=None):
+    code = getattr(exception, 'error_code', None)
+    if code:
+        return code
+    return _ERROR_CODES.get(err_type, 'E2100')
+
+
 def _format_error_context(err_type, message, line=None, col=None,
                           source=None, filename=None, call_stack=None,
                           exception=None):
@@ -783,7 +802,7 @@ def _format_error_context(err_type, message, line=None, col=None,
                 caret = _format_caret(col, line_text)
                 if caret:
                     parts.append('    ' + caret)
-    parts.append(f"{err_type}: {message}")
+    parts.append(f"[{_error_code(err_type, exception)}] {err_type}: {message}")
     if call_stack:
         parts.append("")
         parts.append("Traceback (most recent call last):")
@@ -2083,6 +2102,7 @@ class Evaluator:
             'OverflowError': OverflowError_, 'OSError': OSError_, 'FileNotFoundError': FileNotFoundError_,
             'StopIteration': StopIteration_, 'Exception': PyLuaException,
         })
+        env.variables.update(EXTENDED_BUILTINS)
         env.variables['__name__'] = '__main__'
 
     # ---- Core eval ----
@@ -2629,12 +2649,18 @@ class Evaluator:
     def _eval_raise(self, node, env):
         exc = self.evaluate(node.exception_expr, env)
         if isinstance(exc, BaseException):
+            try:
+                exc.error_code = "E5000"
+            except Exception:
+                pass
             raise exc
         if isinstance(exc, type) and issubclass(exc, BaseException):
             try:
                 raise exc()
             except TypeError:
-                raise exc('')
+                exc_inst = exc('')
+                exc_inst.error_code = "E5000"
+                raise exc_inst
         raise PyLuaException(str(exc))
     def _eval_import(self, node, env):
         import importlib
@@ -2679,6 +2705,327 @@ class Evaluator:
                 raise RuntimeError_("AWAIT inside an active asyncio event loop is not supported")
             return asyncio.run(value)
         return value
+
+# ==================== EXTENDED BUILTINS (SEPL-adapted) ====================
+import sqlite3 as _sqlite3
+import shutil as _shutil
+import datetime as _datetime
+import re as _re_mod
+
+_db_connections = {}
+_db_current = {"conn": None, "path": None}
+
+
+def _assert_sql_ident(name):
+    s = str(name)
+    if not _re_mod.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s):
+        raise ValueError_(f"invalid SQL identifier: {name!r}")
+    return s
+
+
+def _db_get(path):
+    key = os.path.abspath(str(path))
+    conn = _db_connections.get(key)
+    if conn is None:
+        conn = _sqlite3.connect(str(path))
+        conn.row_factory = _sqlite3.Row
+        _db_connections[key] = conn
+    _db_current["conn"] = conn
+    _db_current["path"] = key
+    return conn
+
+
+def _db_conn():
+    if _db_current["conn"] is None:
+        raise RuntimeError_("no database open (use OPEN_DATABASE first)")
+    return _db_current["conn"]
+
+
+def _bi_open_database(path):
+    try:
+        _db_get(path)
+        return True
+    except _sqlite3.Error as e:
+        raise RuntimeError_(f"cannot open database {path}: {e}")
+
+
+def _bi_db_close(path=None):
+    key = os.path.abspath(str(path)) if path is not None else _db_current["path"]
+    if key is None:
+        return False
+    conn = _db_connections.pop(key, None)
+    if conn is None:
+        return False
+    try:
+        conn.close()
+    except Exception:
+        pass
+    if _db_current["path"] == key:
+        _db_current["conn"] = None
+        _db_current["path"] = None
+    return True
+
+
+def _bi_db_execute(sql, *params):
+    conn = _db_conn()
+    cur = conn.execute(str(sql), list(params))
+    conn.commit()
+    return cur.rowcount if cur.rowcount is not None and cur.rowcount > 0 else 0
+
+
+def _bi_db_query(sql, *params):
+    conn = _db_conn()
+    cur = conn.execute(str(sql), list(params))
+    return [dict(row) for row in cur.fetchall()]
+
+
+def _bi_db_insert(table, values):
+    if not isinstance(values, dict) or not values:
+        raise ValueError_("DB_INSERT needs a non-empty dict of column values")
+    cols = [_assert_sql_ident(c) for c in values.keys()]
+    _assert_sql_ident(table)
+    sql = f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})"
+    cur = _db_conn().execute(sql, list(values.values()))
+    _db_conn().commit()
+    return cur.lastrowid
+
+
+def _bi_db_add_column(table, name, coltype="TEXT"):
+    _assert_sql_ident(table)
+    _assert_sql_ident(name)
+    t = str(coltype).upper()
+    if t not in ("TEXT", "INTEGER", "REAL", "NUMERIC", "BLOB"):
+        raise ValueError_(f"unsupported column type: {coltype!r}")
+    conn = _db_conn()
+    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {t}")
+    conn.commit()
+    return True
+
+
+def _bi_db_find(table, where=None, single=False):
+    _assert_sql_ident(table)
+    sql = f"SELECT * FROM {table}"
+    params = []
+    if where:
+        if not isinstance(where, dict):
+            raise ValueError_("DB_FIND where must be a dict of column values")
+        if where:
+            conds = []
+            for k in where:
+                conds.append(f"{_assert_sql_ident(k)} = ?")
+            sql += " WHERE " + " AND ".join(conds)
+            params = list(where.values())
+    rows = [dict(r) for r in _db_conn().execute(sql, params).fetchall()]
+    if single:
+        return rows[0] if rows else None
+    return rows
+
+
+def _bi_db_update(table, values, where=None):
+    if not isinstance(values, dict) or not values:
+        raise ValueError_("DB_UPDATE needs a non-empty dict of new values")
+    _assert_sql_ident(table)
+    if where is not None and not isinstance(where, dict):
+        raise ValueError_("DB_UPDATE where must be a dict of column values")
+    set_sql = ", ".join(f"{_assert_sql_ident(k)} = ?" for k in values)
+    where_sql = "1=1"
+    params = list(values.values())
+    if where and len(where) > 0:
+        where_sql = " AND ".join(f"{_assert_sql_ident(k)} = ?" for k in where)
+        params = params + list(where.values())
+    cur = _db_conn().execute(f"UPDATE {table} SET {set_sql} WHERE {where_sql}", params)
+    _db_conn().commit()
+    return cur.rowcount
+
+
+def _bi_db_delete(table, where=None):
+    _assert_sql_ident(table)
+    where_sql = "1=1"
+    params = []
+    if where:
+        if not isinstance(where, dict):
+            raise ValueError_("DB_DELETE where must be a dict of column values")
+        where_sql = " AND ".join(f"{_assert_sql_ident(k)} = ?" for k in where)
+        params = list(where.values())
+    cur = _db_conn().execute(f"DELETE FROM {table} WHERE {where_sql}", params)
+    _db_conn().commit()
+    return cur.rowcount
+
+
+def _bi_current_directory():
+    return os.getcwd()
+
+
+def _bi_change_directory(path):
+    try:
+        os.chdir(str(path))
+        return True
+    except OSError:
+        return False
+
+
+def _bi_file_exists(path):
+    return os.path.exists(str(path))
+
+
+def _bi_is_file(path):
+    return os.path.isfile(str(path))
+
+
+def _bi_is_directory(path):
+    return os.path.isdir(str(path))
+
+
+def _bi_file_size(path):
+    try:
+        return os.path.getsize(str(path))
+    except OSError:
+        return -1
+
+
+def _bi_list_directory(path="."):
+    try:
+        return sorted(os.listdir(str(path)))
+    except OSError:
+        return []
+
+
+def _bi_make_directory(path):
+    try:
+        os.makedirs(str(path), exist_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _bi_remove_directory(path):
+    try:
+        os.rmdir(str(path))
+        return True
+    except OSError:
+        return False
+
+
+def _bi_copy_file(src, dst):
+    try:
+        _shutil.copy2(str(src), str(dst))
+        return True
+    except OSError:
+        return False
+
+
+def _bi_move_file(src, dst):
+    try:
+        _shutil.move(str(src), str(dst))
+        return True
+    except OSError:
+        return False
+
+
+def _bi_delete_file(path):
+    try:
+        os.remove(str(path))
+        return True
+    except OSError:
+        return False
+
+
+def _bi_split(value, sep):
+    return str(value).split(str(sep))
+
+
+def _bi_join(items, sep):
+    return str(sep).join(str(x) for x in items)
+
+
+def _bi_replace(value, old, new):
+    return str(value).replace(str(old), str(new))
+
+
+def _bi_trim(value):
+    return str(value).strip()
+
+
+def _bi_average(values):
+    xs = [float(v) for v in values]
+    if not xs:
+        raise ValueError_("AVERAGE of an empty list")
+    return sum(xs) / len(xs)
+
+
+def _bi_is_numeric(value):
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    try:
+        float(str(value))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _days_in_month(y, m):
+    nxt = _datetime.date(y + (1 if m == 12 else 0), 1 if m == 12 else m + 1, 1)
+    return (nxt - _datetime.timedelta(days=1)).day
+
+
+def _bi_now():
+    return _datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _bi_today():
+    return _datetime.date.today().isoformat()
+
+
+def _parse_iso_date(value):
+    s = str(value)
+    try:
+        return _datetime.date.fromisoformat(s)
+    except ValueError:
+        raise ValueError_(f"expected a YYYY-MM-DD date, got {value!r}")
+
+
+def _bi_date_add(date_str, days=0, months=0):
+    d = _parse_iso_date(date_str)
+    months = int(months)
+    if months:
+        total = d.month - 1 + months
+        y = d.year + total // 12
+        m = total % 12 + 1
+        d = d.replace(year=y, month=m, day=min(d.day, _days_in_month(y, m)))
+    days = int(days)
+    if days:
+        d = d + _datetime.timedelta(days=days)
+    return d.isoformat()
+
+
+def _bi_date_diff(d1, d2):
+    return (_parse_iso_date(d1) - _parse_iso_date(d2)).days
+
+
+def _bi_date_format(date_str, fmt):
+    return _parse_iso_date(date_str).strftime(str(fmt))
+
+
+EXTENDED_BUILTINS = {
+    'open_database': _bi_open_database, 'db_close': _bi_db_close,
+    'db_execute': _bi_db_execute, 'db_query': _bi_db_query,
+    'db_insert': _bi_db_insert, 'db_add_column': _bi_db_add_column,
+    'db_find': _bi_db_find, 'db_update': _bi_db_update,
+    'db_delete': _bi_db_delete,
+    'copy_file': _bi_copy_file, 'move_file': _bi_move_file,
+    'delete_file': _bi_delete_file, 'make_directory': _bi_make_directory,
+    'remove_directory': _bi_remove_directory, 'list_directory': _bi_list_directory,
+    'file_size': _bi_file_size, 'file_exists': _bi_file_exists,
+    'is_file': _bi_is_file, 'is_directory': _bi_is_directory,
+    'current_directory': _bi_current_directory, 'change_directory': _bi_change_directory,
+    'split': _bi_split, 'join': _bi_join, 'replace': _bi_replace,
+    'trim': _bi_trim, 'average': _bi_average, 'is_numeric': _bi_is_numeric,
+    'now': _bi_now, 'today': _bi_today, 'date_add': _bi_date_add,
+    'date_diff': _bi_date_diff, 'date_format': _bi_date_format,
+}
+
 
 # ==================== PROGRAM RUNNER ====================
 def _chdir_to_script(filename):
@@ -3842,6 +4189,8 @@ def jit_run(source, filename):
         'AssertionError_': AssertionError_,
         'EXCEPTION_TYPES': EXCEPTION_TYPES,
     }
+    ns.update(EXTENDED_BUILTINS)
+    ns.update({name.upper(): fn for name, fn in EXTENDED_BUILTINS.items()})
 
     code = compile(full_src, filename, 'exec')
     exec(code, ns)
