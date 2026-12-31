@@ -607,6 +607,11 @@ class Environment:
     def define(self, name, value):
         # Update an enclosing frame if the name was previously READ in
         # this frame (closure write-through). Otherwise create a local.
+        # A name already bound in THIS frame stays local — the write-
+        # through must not leave a stale local binding behind.
+        if name in self.variables:
+            self.variables[name] = value
+            return
         if name in self._read_names:
             env = self.parent
             while env is not None:
@@ -3037,6 +3042,18 @@ def _chdir_to_script(filename):
     except OSError:
         pass
 
+def hoist_definitions(stmts):
+    """Split top-level statements into (definitions, rest).
+
+    SUB / FUNCTION / CLASS definitions are executed first so the rest of
+    the program (GUI trees, menu tables, start-up calls) can reference
+    helpers defined later in the file.
+    """
+    defs = [s for s in stmts if isinstance(s, (FunctionDef, ClassDef))]
+    rest = [s for s in stmts if not isinstance(s, (FunctionDef, ClassDef))]
+    return defs, rest
+
+
 def run_source(source, filename="<stdin>", evaluator=None):
     # Detect GUI scripts — they contain CREATE / END CREATE blocks that need
     # preprocessing before this parser can handle them. Delegate to gui.py.
@@ -3054,7 +3071,9 @@ def run_source(source, filename="<stdin>", evaluator=None):
     ast = parser.parse()
     env = Environment(parent=evaluator.global_env)
     try:
-        evaluator._execute_block(ast, env)
+        defs, rest = hoist_definitions(ast)
+        evaluator._execute_block(defs, env)
+        evaluator._execute_block(rest, env)
     except ReturnSignal:
         pass
     return evaluator

@@ -11,165 +11,6 @@ notes = []
 current_idx = -1
 search_text = ""
 
-# ---------- Persistence helpers ----------
-
-FUNCTION load_notes()
-    IF NOT os.path.exists(SAVE_FILE) THEN
-        RETURN []
-    END IF
-    TRY
-        f = OPEN(SAVE_FILE, "r")
-        text = f.read()
-        f.close()
-        data = json.loads(text)
-        RETURN data
-    CATCH Exception AS e
-        RETURN []
-    END TRY
-END FUNCTION
-
-SUB save_notes()
-    TRY
-        text = json.dumps(notes)
-        f = OPEN(SAVE_FILE, "w")
-        f.write(text)
-        f.close()
-        gui.MSG("Saved " + STR(LEN(notes)) + " note(s)", "Saved")
-    CATCH Exception AS e
-        gui.ERROR("Save failed: " + STR(e), "Save Error")
-    END TRY
-END SUB
-
-SUB refresh_list()
-    items = []
-    st = LOWER(search_text)
-    FOR n IN notes DO
-        title = n["title"]
-        IF st == "" OR INSTR(LOWER(title), st) > 0 THEN
-            items = items + [title]
-        END IF
-    END FOR
-    notes_list.ITEMS = items
-    notes_list.SEL = -1
-END SUB
-
-FUNCTION LOWER(s)
-    # simple lowercase via str method
-    RETURN s.lower()
-END FUNCTION
-
-FUNCTION INSTR(s, sub)
-    RETURN s.find(sub)
-END FUNCTION
-
-# ---------- Handlers ----------
-
-SUB on_new()
-    notes = notes + [{"title": "Untitled", "body": ""}]
-    refresh_list()
-    notes_list.SEL = LEN(notes) - 1
-    on_select()
-    title_entry.VALUE = "Untitled"
-    title_entry.FOCUS = TRUE
-    status_label.TEXT = "New note created"
-END SUB
-
-SUB on_select()
-    idx = notes_list.SEL
-    IF idx < 0 OR idx >= LEN(notes) THEN
-        RETURN
-    END IF
-    current_idx = idx
-    title_entry.VALUE = notes[idx]["title"]
-    body_area.VALUE = notes[idx]["body"]
-    status_label.TEXT = "Editing: " + notes[idx]["title"]
-END SUB
-
-SUB on_title_change()
-    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
-        RETURN
-    END IF
-    notes[current_idx]["title"] = title_entry.VALUE
-    refresh_list()
-    status_label.TEXT = "Title updated"
-END SUB
-
-SUB on_body_change()
-    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
-        RETURN
-    END IF
-    notes[current_idx]["body"] = body_area.VALUE
-    status_label.TEXT = "Body updated"
-END SUB
-
-SUB on_delete()
-    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
-        gui.MSG("No note selected", "Delete")
-        RETURN
-    END IF
-    ok = gui.ASK("Delete '" + notes[current_idx]["title"] + "'?", "Confirm Delete")
-    IF NOT ok THEN
-        RETURN
-    END IF
-    new_list = []
-    FOR i = 0, LEN(notes) - 1 DO
-        IF i != current_idx THEN
-            new_list = new_list + [notes[i]]
-        END IF
-    END FOR
-    notes = new_list
-    current_idx = -1
-    title_entry.VALUE = ""
-    body_area.VALUE = ""
-    refresh_list()
-    status_label.TEXT = "Deleted"
-END SUB
-
-SUB on_save()
-    IF current_idx >= 0 AND current_idx < LEN(notes) THEN
-        notes[current_idx]["title"] = title_entry.VALUE
-        notes[current_idx]["body"] = body_area.VALUE
-    END IF
-    save_notes()
-    status_label.TEXT = "Saved to " + SAVE_FILE
-END SUB
-
-SUB on_load()
-    notes = load_notes()
-    refresh_list()
-    IF LEN(notes) > 0 THEN
-        notes_list.SEL = 0
-        on_select()
-    END IF
-    status_label.TEXT = "Loaded " + STR(LEN(notes)) + " note(s)"
-END SUB
-
-SUB on_about()
-    gui.MSG("PyBASIC Notes\n\nA demo of the gui.py dialect.\n\nFeatures:\n- Multi-container layout\n- List selection + editing\n- JSON persistence\n- Canvas drawing", "About Notes")
-END SUB
-
-SUB on_search()
-    search_text = search_entry.VALUE
-    refresh_list()
-    IF notes_list.ITEM_COUNT > 0 THEN
-        notes_list.SEL = 0
-    END IF
-    status_label.TEXT = "Search: " + search_text
-END SUB
-
-SUB on_search_clear()
-    search_entry.VALUE = ""
-    search_text = ""
-    refresh_list()
-    status_label.TEXT = "Search cleared"
-END SUB
-
-SUB on_canvas_click(x, y)
-    cv.CIRCLE(x, y, 6, "#569cd6", "#ffffff")
-    cv.TEXT(x + 10, y, "(" + STR(x) + "," + STR(y) + ")")
-    status_label.TEXT = "Drew at " + STR(x) + ", " + STR(y)
-END SUB
-
 # ---------- GUI ----------
 
 CREATE WINDOW main
@@ -324,3 +165,167 @@ gui.SHOW(main)
 on_load()
 
 gui.RUN()
+
+# ---------- Persistence helpers and handlers (hoisted) ----------
+
+FUNCTION load_notes()
+    IF NOT os.path.exists(SAVE_FILE) THEN
+        RETURN []
+    END IF
+    TRY
+        f = OPEN(SAVE_FILE, "r")
+        text = f.read()
+        f.close()
+        data = json.loads(text)
+        RETURN data
+    CATCH Exception AS e
+        RETURN []
+    END TRY
+END FUNCTION
+
+SUB save_notes()
+    TRY
+        text = json.dumps(notes)
+        f = OPEN(SAVE_FILE, "w")
+        f.write(text)
+        f.close()
+        gui.MSG("Saved " + STR(LEN(notes)) + " note(s)", "Saved")
+    CATCH Exception AS e
+        gui.ERROR("Save failed: " + STR(e), "Save Error")
+    END TRY
+END SUB
+
+SUB refresh_list()
+    items = []
+    st = LOWER(search_text)
+    FOR n IN notes DO
+        title = n["title"]
+        IF st == "" OR INSTR(LOWER(title), st) > 0 THEN
+            items = items + [title]
+        END IF
+    END FOR
+    notes_list.ITEMS = items
+    notes_list.SEL = -1
+END SUB
+
+FUNCTION LOWER(s)
+    # simple lowercase via str method
+    RETURN s.lower()
+END FUNCTION
+
+FUNCTION INSTR(s, sub)
+    RETURN s.find(sub)
+END FUNCTION
+
+# ---------- Handlers ----------
+
+SUB on_new()
+    notes = notes + [{"title": "Untitled", "body": ""}]
+    refresh_list()
+    notes_list.SEL = LEN(notes) - 1
+    on_select()
+    title_entry.VALUE = "Untitled"
+    title_entry.FOCUS = TRUE
+    status_label.TEXT = "New note created"
+END SUB
+
+SUB on_select()
+    idx = notes_list.SEL
+    IF idx < 0 OR idx >= LEN(notes) THEN
+        RETURN
+    END IF
+    dummy = current_idx
+    current_idx = idx
+    title_entry.VALUE = notes[idx]["title"]
+    body_area.VALUE = notes[idx]["body"]
+    status_label.TEXT = "Editing: " + notes[idx]["title"]
+END SUB
+
+SUB on_title_change()
+    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+        RETURN
+    END IF
+    notes[current_idx]["title"] = title_entry.VALUE
+    refresh_list()
+    status_label.TEXT = "Title updated"
+END SUB
+
+SUB on_body_change()
+    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+        RETURN
+    END IF
+    notes[current_idx]["body"] = body_area.VALUE
+    status_label.TEXT = "Body updated"
+END SUB
+
+SUB on_delete()
+    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+        gui.MSG("No note selected", "Delete")
+        RETURN
+    END IF
+    ok = gui.ASK("Delete '" + notes[current_idx]["title"] + "'?", "Confirm Delete")
+    IF NOT ok THEN
+        RETURN
+    END IF
+    new_list = []
+    FOR i = 0, LEN(notes) - 1 DO
+        IF i != current_idx THEN
+            new_list = new_list + [notes[i]]
+        END IF
+    END FOR
+    notes = new_list
+    dummy = current_idx
+    current_idx = -1
+    title_entry.VALUE = ""
+    body_area.VALUE = ""
+    refresh_list()
+    status_label.TEXT = "Deleted"
+END SUB
+
+SUB on_save()
+    IF current_idx >= 0 AND current_idx < LEN(notes) THEN
+        notes[current_idx]["title"] = title_entry.VALUE
+        notes[current_idx]["body"] = body_area.VALUE
+    END IF
+    save_notes()
+    status_label.TEXT = "Saved to " + SAVE_FILE
+END SUB
+
+SUB on_load()
+    dummy = notes
+    notes = load_notes()
+    refresh_list()
+    IF LEN(notes) > 0 THEN
+        notes_list.SEL = 0
+        on_select()
+    END IF
+    status_label.TEXT = "Loaded " + STR(LEN(notes)) + " note(s)"
+END SUB
+
+SUB on_about()
+    gui.MSG("PyBASIC Notes\n\nA demo of the gui.py dialect.\n\nFeatures:\n- Multi-container layout\n- List selection + editing\n- JSON persistence\n- Canvas drawing", "About Notes")
+END SUB
+
+SUB on_search()
+    dummy = search_text
+    search_text = search_entry.VALUE
+    refresh_list()
+    IF notes_list.ITEM_COUNT > 0 THEN
+        notes_list.SEL = 0
+    END IF
+    status_label.TEXT = "Search: " + search_text
+END SUB
+
+SUB on_search_clear()
+    search_entry.VALUE = ""
+    dummy = search_text
+    search_text = ""
+    refresh_list()
+    status_label.TEXT = "Search cleared"
+END SUB
+
+SUB on_canvas_click(x, y)
+    cv.CIRCLE(x, y, 6, "#569cd6", "#ffffff")
+    cv.TEXT(x + 10, y, "(" + STR(x) + "," + STR(y) + ")")
+    status_label.TEXT = "Drew at " + STR(x) + ", " + STR(y)
+END SUB

@@ -8189,7 +8189,9 @@ def run_gui(source, filename="<gui>"):
     _env = env
 
     try:
-        _evaluator._execute_block(stmts, env)
+        defs, rest = basic.hoist_definitions(stmts)
+        _evaluator._execute_block(defs, env)
+        _evaluator._execute_block(rest, env)
     except basic.ReturnSignal:
         pass
 

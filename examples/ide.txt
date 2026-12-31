@@ -1,0 +1,795 @@
+# ide.txt — the PyBASIC IDE, written in PyBASIC.
+# Run:  python gui.py examples/ide.txt
+#
+# A self-hosted code editor + help system for the PyBASIC dialect:
+#   - menus, toolbar buttons, Scintilla code editor (Python lexer)
+#   - Code Navigation panel: SUB / FUNCTION / CLASS / CREATE entries,
+#     click an entry to jump to its line
+#   - Find (case-insensitive, wrap-around) and Go to line
+#   - Run (F5): saves the file and launches it with basic.py or gui.py
+#   - dirty tracking in the window title, status bar with file + line count
+#   - Help window: contents list, live search box, viewer; parses the real
+#     help.txt reference found next to the repository root, plus embedded
+#     quick-reference pages for the language, GUI dialect and builtins.
+#
+# Module state lives in the S dict (mutated in place) so every SUB sees
+# the same values regardless of the dialect's local-shadowing rules.
+
+IMPORT gui
+IMPORT subprocess
+
+S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
+     "outline": [], "help_titles": [], "help_bodies": [],
+     "help_all_titles": [], "help_all_bodies": [], "help_from": ""}
+
+# ---------------------------------------------------------------- help pages
+welcome_page = """
+PyBASIC IDE
+
+This IDE is itself a PyBASIC program (examples/ide.txt) built with the
+declarative GUI dialect (gui.py).
+
+Getting started:
+  - File > New            start an untitled program
+  - File > Open           open a .txt / .bas program
+  - File > Save           save; Save As for a new file
+  - Run > Run (F5)        save + launch with basic.py or gui.py
+  - Help > Contents (F1)  this help window
+
+Code Navigation (left panel) lists every SUB, FUNCTION, CLASS and
+CREATE block in the current file. Click an entry to jump to its line.
+
+Find searches the whole text (case-insensitive, wrap-around).
+Go to line jumps to a numbered line.
+
+The help topics on the right are parsed from the repository's help.txt
+keyword reference, plus embedded quick-reference pages.
+"""
+
+lang_page = """
+LANGUAGE QUICK REFERENCE
+
+Control flow (keywords are ALL-CAPS; lowercase words are identifiers):
+  IF cond THEN ... ELSEIF cond THEN ... ELSE ... END IF
+  WHILE cond DO ... END WHILE
+  FOR i = 1, 10, 2 DO ... END FOR        (inclusive bounds, optional step)
+  FOR x IN iterable DO ... END FOR
+  FOR k, v IN dict DO ... END FOR        (pairs)
+  BREAK / CONTINUE
+  SWITCH x / CASE v / CASE a..b / CASE ELSE / END SWITCH
+
+Callables:
+  SUB name(a, b = default) ... END SUB
+  FUNCTION name(x) ... RETURN value ... END FUNCTION
+  f = LAMBDA x: x * 2
+  *args / **kwargs supported; subs are first-class values.
+
+Classes:
+  CLASS Name
+      attr = value
+      SUB new(...) ... END SUB       (constructor)
+      SUB method() ... super.method() ... END SUB
+  END CLASS
+  CLASS Dog EXTENDS Animal           (also INHERITS; super / MYBASE / PARENT)
+
+Exceptions:
+  TRY ... CATCH ValueError AS e ... FINALLY ... END TRY
+  RAISE ValueError("message")        (THROW is an alias)
+
+Data:
+  [1, 2, 3]  (1, 2)  {"k": v}
+  comprehensions: [x*2 FOR x IN xs IF x % 2 == 0]
+  strings: interpolation "\${expr}", "a" + "b", slices s[1:4], methods s.upper()
+
+Comments:  # comment   REM comment   ' comment
+Imports:   IMPORT math AS m   FROM math IMPORT sqrt, pi
+"""
+
+gui_page = """
+GUI DIALECT QUICK REFERENCE
+
+A GUI script starts with IMPORT gui. Widgets are declared with CREATE
+blocks; parentage is by nesting; properties are set with PROP = value;
+events with ON EVENT DO ... END ON. The lifecycle is SHOW win + RUN.
+
+  > IMPORT gui
+  > CREATE WINDOW main
+  >     TITLE = "Hello"
+  >     CREATE VBOX root
+  >         CREATE LABEL lbl
+  >             TEXT = "Hello, world!"
+  >         CREATE BUTTON btn
+  >             TEXT = "Click me"
+  >             ON CLICK DO
+  >                 lbl.TEXT = "clicked"
+  >             END ON
+  >     END CREATE
+  > END CREATE
+  > SHOW main
+  > RUN
+
+Widget kinds: WINDOW, DIALOG, VBOX, HBOX, GRID, FORM, GROUPBOX, NOTEBOOK,
+TAB, SCROLLFRAME, SPLITTER, PANEL, LABEL, BUTTON, ENTRY, TEXTAREA,
+CHECKBOX, RADIO, COMBOBOX, CHOICE, LISTBOX, SPINBOX, SLIDER, PROGRESS,
+CANVAS, IMAGE, TREEVIEW, FILETREE, TABLE, DATAGRID, RICHTEXT, EDITOR,
+STATUS_BAR, SEPARATOR, DATEPICKER, SPACER, WEBVIEW.
+
+Events: ON CLICK, ON CHANGE, ON SELECT, ON DOUBLE_CLICK, ON KEYDOWN,
+ON CLOSE, ON RESIZE, ON DROP (files), ON CLICK_AT (canvas, gives x, y).
+
+Widgets are read and written through their handles:
+  entry.VALUE, area.TEXT, box.CHECKED, list.ITEMS, list.SEL,
+  list.ITEM_COUNT, canvas drawing: cv.CIRCLE(x, y, r), cv.RECT(...),
+  cv.LINE(...), cv.TEXT(...), cv.CLEAR()
+
+Dialogs: MSG(text, title), ASK(text, title), INPUT(prompt),
+ERROR(text, title), gui.openfile(...), gui.savefile(...),
+gui.COLOR_DIALOG(title, default).
+
+Try it: open demogui.txt or notes.txt from the examples folder and press F5.
+"""
+
+builtin_page = """
+EXTENDED BUILTINS
+
+Database (SQLite, parameterised - safe from SQL injection):
+  OPEN_DATABASE("app.db")        open (and make current)
+  DB_EXECUTE(sql)                DDL/DML, returns affected rows
+  DB_QUERY(sql, params...)       SELECT -> list of row dicts
+  DB_INSERT("t", {"a": 1})       dict of column values -> rowid
+  DB_FIND("t", {"a": 1})         where-dict lookup -> list of row dicts
+  DB_FIND("t", {"a": 1}, TRUE)   -> single row or NULL
+  DB_UPDATE("t", {"a": 2}, {"id": 1})
+  DB_DELETE("t", {"id": 1})
+  DB_ADD_COLUMN("t", "note", "TEXT")
+  DB_CLOSE()
+
+Files and directories:
+  COPY_FILE src, dst / MOVE_FILE src, dst / DELETE_FILE path
+  MAKE_DIRECTORY path / REMOVE_DIRECTORY path
+  LIST_DIRECTORY(path) -> list    FILE_SIZE(path) -> bytes
+  FILE_EXISTS / IS_FILE / IS_DIRECTORY
+  CURRENT_DIRECTORY() -> path     CHANGE_DIRECTORY(path) -> TRUE/FALSE
+
+Strings and collections:
+  SPLIT(s, sep) -> list     JOIN(list, sep) -> string
+  REPLACE(s, old, new)      TRIM(s)
+  AVERAGE(list) -> number   IS_NUMERIC(value) -> TRUE/FALSE
+
+Dates and times:
+  NOW() -> "YYYY-MM-DD HH:MM:SS"     TODAY() -> "YYYY-MM-DD"
+  DATE_ADD("2024-01-31", months = 1) -> "2024-02-29"  (month-end clamped)
+  DATE_ADD(date, days = n)           DATE_DIFF(a, b) -> days
+  DATE_FORMAT(date, "%d/%m/%Y")
+
+Classic builtins: PRINT, INPUT, LEN, TYPE, INT, FLOAT, STR, BOOL, ABS,
+MIN, MAX, SUM, RANGE, ENUMERATE, ZIP, MAP, FILTER, SORTED, REVERSED,
+ORD, CHR, HEX, BIN, ROUND, ISINSTANCE, ISSUBCLASS, CALLABLE, HASATTR,
+GETATTR, ID, HASH, REPR, ANY, ALL, OPEN, FORMAT, CLS, LOCATE.
+"""
+
+# ---------------------------------------------------------------- window tree
+CREATE WINDOW ui
+    TITLE = "PyBASIC IDE - untitled.txt"
+    WIDTH = 1180
+    HEIGHT = 680
+    ON KEYDOWN DO
+        on_key(key)
+    END ON
+
+    CREATE MENUBAR menus
+        CREATE MENU mfile
+            TITLE = "File"
+            ITEMS = [["New", m_new], ["Open...", m_open], ["Save", m_save], ["Save As...", m_saveas], ["Quit", m_exit]]
+        END CREATE
+        CREATE MENU medit
+            TITLE = "Edit"
+            ITEMS = [["Undo", edit_undo], ["Select All", edit_select_all], ["Find...", m_find], ["Find Next", on_find_next], ["Go to line...", do_goto]]
+        END CREATE
+        CREATE MENU mrun
+            TITLE = "Run"
+            ITEMS = [["Run (F5)", m_run]]
+        END CREATE
+        CREATE MENU mhelp
+            TITLE = "Help"
+            ITEMS = [["Contents (F1)", on_help_contents], ["Search Help...", on_help_search], ["About", on_about]]
+        END CREATE
+    END CREATE
+
+    CREATE VBOX root
+        PADDING = 6
+        SPACING = 6
+
+        CREATE HBOX toolbar
+            SPACING = 6
+            CREATE BUTTON b_new
+                TEXT = "New"
+                ON CLICK DO
+                    do_new()
+                END ON
+            END CREATE
+            CREATE BUTTON b_open
+                TEXT = "Open"
+                ON CLICK DO
+                    do_open()
+                END ON
+            END CREATE
+            CREATE BUTTON b_save
+                TEXT = "Save"
+                ON CLICK DO
+                    do_save()
+                END ON
+            END CREATE
+            CREATE BUTTON b_find
+                TEXT = "Find"
+                ON CLICK DO
+                    on_find()
+                END ON
+            END CREATE
+            CREATE BUTTON b_goto
+                TEXT = "Go to"
+                ON CLICK DO
+                    do_goto()
+                END ON
+            END CREATE
+            CREATE BUTTON b_scan
+                TEXT = "Rescan"
+                ON CLICK DO
+                    scan_outline()
+                END ON
+            END CREATE
+            CREATE BUTTON b_run
+                TEXT = "Run (F5)"
+                ON CLICK DO
+                    do_run()
+                END ON
+            END CREATE
+        END CREATE
+
+        CREATE HBOX main
+            SPACING = 8
+            CREATE VBOX navcol
+                SPACING = 4
+                CREATE LABEL l_nav
+                    TEXT = "Code Navigation"
+                    FONT = "Segoe UI 10 bold"
+                END CREATE
+                CREATE LISTBOX nav
+                    ITEMS = []
+                    ON SELECT DO
+                        nav_jump()
+                    END ON
+                END CREATE
+            END CREATE
+
+            CREATE VBOX edcol
+                SPACING = 4
+                CREATE EDITOR ed
+                    ROWS = 30
+                    ON CHANGE DO
+                        on_edit()
+                    END ON
+                END CREATE
+            END CREATE
+        END CREATE
+    END CREATE
+
+    CREATE STATUS_BAR sb
+        TEXT = "Ready"
+    END CREATE
+
+END CREATE
+
+# ---------------------------------------------------------------- help window
+CREATE WINDOW helpwin
+    TITLE = "PyBASIC Help"
+    WIDTH = 940
+    HEIGHT = 560
+
+    CREATE VBOX hv
+        PADDING = 8
+        SPACING = 6
+        CREATE HBOX hsearch
+            SPACING = 6
+            CREATE LABEL l_search
+                TEXT = "Search:"
+            END CREATE
+            CREATE ENTRY help_search_box
+                PLACEHOLDER = "type to filter topics..."
+                ON CHANGE DO
+                    help_do_search()
+                END ON
+            END CREATE
+            CREATE BUTTON b_hsearch
+                TEXT = "Search"
+                ON CLICK DO
+                    help_do_search()
+                END ON
+            END CREATE
+            CREATE BUTTON b_hclear
+                TEXT = "All topics"
+                ON CLICK DO
+                    help_clear_search()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE HBOX hmain
+            SPACING = 8
+            CREATE LISTBOX nav_help
+                ITEMS = []
+                ON SELECT DO
+                    help_select_topic()
+                END ON
+            END CREATE
+            CREATE TEXTAREA help_view
+                ROWS = 24
+                READONLY = TRUE
+            END CREATE
+        END CREATE
+    END CREATE
+END CREATE
+
+# ---------------------------------------------------------------- start
+SHOW ui
+do_new()
+set_status("Ready - F5 runs the program, F1 opens help, Help menu for the full reference")
+RUN
+
+# ---------------------------------------------------------------- helpers
+SUB base_name_of(path)
+    idx = path.rfind("/")
+    idx2 = path.rfind("\\")
+    IF idx2 > idx THEN
+        idx = idx2
+    END IF
+    RETURN path[idx + 1:LEN(path)]
+END SUB
+
+SUB set_title()
+    name = base_name_of(S["cur_path"])
+    IF name == "" THEN
+        name = "untitled.txt"
+    END IF
+    cap = "PyBASIC IDE - " + name
+    IF S["dirty"] THEN
+        cap = cap + " *"
+    END IF
+    ui.TITLE = cap
+END SUB
+
+SUB set_status(text)
+    sb.TEXT = text
+END SUB
+
+SUB refresh_status()
+    lines = LEN(SPLIT(ed.VALUE, "\n"))
+    loc = S["cur_path"]
+    IF loc == "" THEN
+        loc = "untitled.txt"
+    END IF
+    set_status(loc + "   |   " + str(lines) + " lines   |   F5 run, F1 help")
+END SUB
+
+SUB mark_dirty()
+    IF NOT S["dirty"] THEN
+        S["dirty"] = TRUE
+        set_title()
+    END IF
+END SUB
+
+SUB mark_clean()
+    S["dirty"] = FALSE
+    set_title()
+    refresh_status()
+END SUB
+
+SUB read_text_file(path)
+    IF NOT FILE_EXISTS(path) THEN
+        RETURN ""
+    END IF
+    f = OPEN(path, "r")
+    text = f.read()
+    f.close()
+    RETURN text
+END SUB
+
+SUB write_text_file(path, text)
+    f = OPEN(path, "w")
+    f.write(text)
+    f.close()
+END SUB
+
+# ---------------------------------------------------------------- navigation
+SUB scan_outline()
+    entries = []
+    rows = SPLIT(ed.VALUE, "\n")
+    total = LEN(rows)
+    S["outline"].clear()
+    FOR i = 0, total - 1 DO
+        t = rows[i].strip()
+        up = t.upper()
+        entry = ""
+        IF up[:4] == "SUB " THEN
+            name = t[4:].strip()
+            p = name.find("(")
+            IF p > -1 THEN
+                name = name[:p].strip()
+            END IF
+            IF name != "" THEN
+                entry = "SUB      " + name
+            END IF
+        ELSEIF up[:9] == "FUNCTION " THEN
+            name = t[9:].strip()
+            p = name.find("(")
+            IF p > -1 THEN
+                name = name[:p].strip()
+            END IF
+            IF name != "" THEN
+                entry = "FUNCTION " + name
+            END IF
+        ELSEIF up[:6] == "CLASS " THEN
+            entry = "CLASS    " + t[6:].strip()
+        ELSEIF up[:7] == "CREATE " THEN
+            parts = SPLIT(t, " ")
+            IF LEN(parts) >= 3 THEN
+                entry = "CREATE   " + parts[1] + " " + parts[2]
+            END IF
+        END IF
+        IF entry != "" THEN
+            entries = entries + [entry]
+            S["outline"].append(i + 1)
+        END IF
+    END FOR
+    nav.ITEMS = entries
+    nav.SEL = -1
+END SUB
+
+SUB nav_jump()
+    idx = nav.SEL
+    IF idx < 0 OR idx >= LEN(S["outline"]) THEN
+        RETURN
+    END IF
+    gui.editor_goto_line(ed, S["outline"][idx])
+END SUB
+
+SUB jump_to_line(n)
+    gui.editor_goto_line(ed, n)
+END SUB
+
+# ---------------------------------------------------------------- find
+SUB find_from(start_pos)
+    needle = S["find_last"]
+    text = ed.VALUE
+    low_text = text.lower()
+    low_needle = needle.lower()
+    pos = low_text.find(low_needle, start_pos)
+    IF pos == -1 THEN
+        pos = low_text.find(low_needle, 0)
+        IF pos == -1 THEN
+            MSG("Not found: " + needle, "Find")
+            RETURN
+        END IF
+        IF start_pos > 0 THEN
+            MSG("Search wrapped", "Find")
+        END IF
+    END IF
+    ln = LEN(SPLIT(text[:pos], "\n"))
+    gui.editor_goto_line(ed, ln)
+    S["find_pos"] = pos + LEN(needle)
+END SUB
+
+SUB on_find()
+    needle = gui.ask_input("Find", "Search for:")
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_pos"] = 0
+    find_from(0)
+END SUB
+
+SUB on_find_next()
+    IF S["find_last"] == "" THEN
+        on_find()
+    ELSE
+        find_from(S["find_pos"])
+    END IF
+END SUB
+
+SUB do_goto()
+    answer = gui.ask_input("Go to line", "Line number:")
+    IF answer == "" THEN
+        RETURN
+    END IF
+    IF IS_NUMERIC(answer) THEN
+        jump_to_line(INT(answer))
+    ELSE
+        MSG("Not a number: " + answer, "Go to line")
+    END IF
+END SUB
+
+# ---------------------------------------------------------------- files
+SUB load_file(path)
+    text = read_text_file(path)
+    ed.TEXT = text
+    S["cur_path"] = path
+    mark_clean()
+    scan_outline()
+    jump_to_line(1)
+END SUB
+
+SUB do_new()
+    ed.TEXT = "# untitled.txt\n# A fresh PyBASIC program.\n\nPRINT \"Hello from PyBASIC\"\n"
+    S["cur_path"] = ""
+    mark_clean()
+    scan_outline()
+    jump_to_line(1)
+END SUB
+
+SUB do_open()
+    path = gui.openfile("Open PyBASIC program", "PyBASIC (*.txt;*.bas)|*.txt;*.bas|All files|*.*")
+    IF path == "" THEN
+        RETURN
+    END IF
+    load_file(path)
+END SUB
+
+SUB do_save()
+    IF S["cur_path"] == "" THEN
+        do_save_as()
+        RETURN
+    END IF
+    write_text_file(S["cur_path"], ed.VALUE)
+    mark_clean()
+    set_status("Saved " + S["cur_path"])
+END SUB
+
+SUB do_save_as()
+    path = gui.savefile("Save PyBASIC program", "PyBASIC (*.txt;*.bas)|*.txt;*.bas|All files|*.*")
+    IF path == "" THEN
+        RETURN
+    END IF
+    S["cur_path"] = path
+    write_text_file(path, ed.VALUE)
+    mark_clean()
+END SUB
+
+# ---------------------------------------------------------------- run
+SUB find_runner(name)
+    here = CURRENT_DIRECTORY()
+    IF IS_FILE(here + "/" + name) THEN
+        RETURN here + "/" + name
+    END IF
+    IF IS_FILE(here + "/../" + name) THEN
+        RETURN here + "/../" + name
+    END IF
+    RETURN ""
+END SUB
+
+SUB do_run()
+    IF S["cur_path"] == "" THEN
+        MSG("Save the file before running it.", "Run")
+        RETURN
+    END IF
+    IF S["dirty"] THEN
+        write_text_file(S["cur_path"], ed.VALUE)
+        mark_clean()
+    END IF
+    text = ed.VALUE
+    IF text.find("IMPORT gui") > -1 OR text.find("IMPORT GUI") > -1 THEN
+        runner = find_runner("gui.py")
+    ELSE
+        runner = find_runner("basic.py")
+    END IF
+    IF runner == "" THEN
+        MSG("Could not locate basic.py / gui.py next to this IDE.", "Run")
+        RETURN
+    END IF
+    TRY
+        subprocess.Popen(["python3", runner, S["cur_path"]])
+        set_status("Launched: " + S["cur_path"])
+    CATCH Exception AS e
+        ERROR("Run failed", str(e))
+    END TRY
+END SUB
+
+# ---------------------------------------------------------------- help system
+SUB help_add_page(title, body)
+    S["help_all_titles"].append(title)
+    S["help_all_bodies"].append(body)
+END SUB
+
+SUB is_entry_header(t)
+    # entry headers look like "1.1  IF / THEN / ELSEIF / ELSE / END IF"
+    # (a leading section number N.M); section headers like "1. CONTROL
+    # FLOW" have a space right after the dot and are not entries.
+    dot = t.find(".")
+    IF dot < 1 OR dot > 3 THEN
+        RETURN FALSE
+    END IF
+    rest = t[dot + 1:]
+    IF rest == "" THEN
+        RETURN FALSE
+    END IF
+    RETURN IS_NUMERIC(rest[0:1])
+END SUB
+
+SUB load_help_file()
+    # Parse the repository's help.txt into per-entry topics. Entries are
+    # separated by "----" bars; sections by "====" bars.
+    here = CURRENT_DIRECTORY()
+    path = ""
+    IF IS_FILE(here + "/help.txt") THEN
+        path = here + "/help.txt"
+    ELSEIF IS_FILE(here + "/../help.txt") THEN
+        path = here + "/../help.txt"
+    END IF
+    IF path == "" THEN
+        RETURN
+    END IF
+    text = read_text_file(path)
+    IF text == "" THEN
+        RETURN
+    END IF
+    rows = SPLIT(text, "\n")
+    total = LEN(rows)
+    cur_title = ""
+    cur_body = ""
+    expect_header = FALSE
+    title_done = FALSE
+    FOR i = 0, total - 1 DO
+        t = rows[i].strip()
+        eq_bar = LEN(t) > 20 AND REPLACE(t, "=", "") == ""
+        dash_bar = LEN(t) > 10 AND REPLACE(t, "-", "") == ""
+        IF eq_bar THEN
+            IF cur_title != "" THEN
+                help_add_page(cur_title, cur_body)
+                cur_title = ""
+                cur_body = ""
+            END IF
+            expect_header = FALSE
+            title_done = FALSE
+        ELSEIF dash_bar THEN
+            IF cur_title != "" AND NOT title_done THEN
+                title_done = TRUE
+            ELSE
+                IF cur_title != "" THEN
+                    help_add_page(cur_title, cur_body)
+                    cur_title = ""
+                    cur_body = ""
+                END IF
+                expect_header = TRUE
+                title_done = FALSE
+            END IF
+        ELSEIF t != "" THEN
+            IF expect_header AND is_entry_header(t) THEN
+                cur_title = t
+                cur_body = ""
+                expect_header = FALSE
+            ELSEIF cur_title != "" AND title_done THEN
+                cur_body = cur_body + rows[i].rstrip() + "\n"
+            ELSE
+                expect_header = FALSE
+            END IF
+        END IF
+    END FOR
+    IF cur_title != "" THEN
+        help_add_page(cur_title, cur_body)
+    END IF
+    S["help_from"] = path
+END SUB
+
+SUB help_show_list()
+    nav_help.ITEMS = S["help_titles"]
+    nav_help.SEL = -1
+END SUB
+
+SUB help_select_topic()
+    idx = nav_help.SEL
+    IF idx < 0 OR idx >= LEN(S["help_titles"]) THEN
+        RETURN
+    END IF
+    help_view.VALUE = S["help_bodies"][idx]
+END SUB
+
+SUB help_do_search()
+    q = help_search_box.VALUE.strip().lower()
+    S["help_titles"].clear()
+    S["help_bodies"].clear()
+    FOR k = 0, LEN(S["help_all_titles"]) - 1 DO
+        title = S["help_all_titles"][k]
+        body = S["help_all_bodies"][k]
+        IF q == "" OR title.lower().find(q) > -1 OR body.lower().find(q) > -1 THEN
+            S["help_titles"].append(title)
+            S["help_bodies"].append(body)
+        END IF
+    END FOR
+    help_show_list()
+    set_status("Help: " + str(LEN(S["help_titles"])) + " topic(s) matching '" + q + "'")
+END SUB
+
+SUB help_clear_search()
+    help_search_box.VALUE = ""
+    S["help_titles"].clear()
+    S["help_bodies"].clear()
+    S["help_titles"].extend(S["help_all_titles"])
+    S["help_bodies"].extend(S["help_all_bodies"])
+    help_show_list()
+END SUB
+
+SUB open_help()
+    IF LEN(S["help_all_titles"]) == 0 THEN
+        help_add_page("Welcome", welcome_page)
+        help_add_page("Language quick reference", lang_page)
+        help_add_page("GUI dialect quick reference", gui_page)
+        help_add_page("Extended builtins", builtin_page)
+        load_help_file()
+        S["help_titles"].extend(S["help_all_titles"])
+        S["help_bodies"].extend(S["help_all_bodies"])
+    END IF
+    help_show_list()
+    SHOW helpwin
+END SUB
+
+SUB on_help_contents()
+    open_help()
+    help_clear_search()
+END SUB
+
+SUB on_help_search()
+    open_help()
+    help_do_search()
+END SUB
+
+SUB on_about()
+    MSG("PyBASIC IDE - written in PyBASIC.\n\nA self-hosted editor and help system for the\nPyBASIC dialect (basic.py + gui.py).\n\nF5 run, F1 help, Code Navigation panel,\nFind / Go to line, and a searchable help viewer.", "About")
+END SUB
+
+# ---------------------------------------------------------------- menu callbacks
+SUB m_new()
+    do_new()
+END SUB
+
+SUB m_open()
+    do_open()
+END SUB
+
+SUB m_save()
+    do_save()
+END SUB
+
+SUB m_saveas()
+    do_save_as()
+END SUB
+
+SUB m_find()
+    on_find()
+END SUB
+
+SUB m_run()
+    do_run()
+END SUB
+
+SUB m_exit()
+    CLOSE(ui)
+END SUB
+
+SUB on_key(key)
+    IF key == "F5" THEN
+        do_run()
+    ELSEIF key == "F1" THEN
+        on_help_contents()
+    END IF
+END SUB
+
+SUB on_edit()
+    mark_dirty()
+END SUB
+
+SUB edit_undo()
+    gui.editor_undo(ed)
+END SUB
+
+SUB edit_select_all()
+    gui.editor_select_all(ed)
+END SUB

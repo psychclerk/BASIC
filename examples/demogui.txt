@@ -16,100 +16,6 @@
 
 IMPORT gui
 
-# ---- callback subroutines (defined first so menu / button refs resolve) ----
-
-SUB on_quit()
-    IF ASK("Really close the demo?", "Confirm") THEN
-        CLOSE(main)
-    END IF
-END SUB
-
-SUB on_about()
-    info = "gui.py demo" + chr(10) + chr(10)
-    info = info + "DPI-aware wxPython backend for the PyBASIC" + chr(10)
-    info = info + "declarative GUI dialect (CREATE / SET / ADD / ON)."
-    MSG(info, "About")
-END SUB
-
-SUB on_show_inputs()
-    info = "Name:   " + name_box.VALUE + chr(10)
-    info = info + "Age:    " + str(age_box.VALUE) + chr(10)
-    info = info + "Volume: " + str(vol.VALUE) + chr(10)
-    info = info + "Bold:   " + str(bold.CHECKED) + chr(10)
-    info = info + "Color:  " + pick.VALUE + chr(10)
-    info = info + "Shape:  " + shape_sel.VALUE
-    MSG(info, "Current input values")
-    sb.TEXT = "Showed input values"
-END SUB
-
-SUB on_clear()
-    name_box.VALUE = ""
-    bio.VALUE = ""
-    age_box.VALUE = 0
-    vol.VALUE = 50
-    bold.CHECKED = FALSE
-    prog.VALUE = 50
-    sb.TEXT = "Inputs cleared"
-END SUB
-
-SUB on_vol_change()
-    v = vol.VALUE
-    sval.TEXT = "Vol: " + str(v)
-    prog.VALUE = v
-END SUB
-
-SUB on_pick_select()
-    sb.TEXT = "Color: " + pick.VALUE
-END SUB
-
-SUB on_fruit_select()
-    sb.TEXT = "Fruit: " + fruits.SELECTION
-END SUB
-
-SUB on_canvas_click(x, y)
-    # CLICK_AT handlers receive (x, y).  Forward them from the ON block:
-    #     ON CLICK_AT DO
-    #         on_canvas_click(x, y)
-    #     END ON
-    cv.CIRCLE(x, y, 8, fill="#e67e22", outline="#a04000")
-END SUB
-
-SUB on_draw_scene()
-    cv.CLEAR()
-    # sky
-    cv.RECT(0, 0, 400, 120, fill="#aed6f1", outline="#aed6f1")
-    # ground
-    cv.RECT(0, 120, 400, 200, fill="#27ae60", outline="#27ae60")
-    # sun
-    cv.CIRCLE(340, 40, 22, fill="#f1c40f", outline="#b7950b")
-    # house body
-    cv.RECT(120, 90, 230, 180, fill="#e74c3c", outline="#922b21")
-    # roof (triangle made of lines)
-    cv.LINE(110, 90, 175, 40, color="#7b241c")
-    cv.LINE(175, 40, 240, 90, color="#7b241c")
-    cv.LINE(110, 90, 240, 90, color="#7b241c")
-    # door
-    cv.RECT(160, 140, 190, 180, fill="#6e2c00", outline="#4a1e00")
-    # label
-    cv.TEXT(130, 70, "My House", color="#ffffff")
-    sb.TEXT = "Drew a scene"
-END SUB
-
-SUB on_clear_canvas()
-    cv.CLEAR()
-    sb.TEXT = "Canvas cleared"
-END SUB
-
-SUB on_add_row()
-    people.APPEND(["New " + str(people.ITEM_COUNT), "?"])
-    sb.TEXT = "Added table row"
-END SUB
-
-SUB on_bold_note()
-    note.BOLD()
-    sb.TEXT = "Toggled bold"
-END SUB
-
 # =============================================================================
 #  Window tree  (parentage is by nesting; data is set as properties)
 # =============================================================================
@@ -403,3 +309,97 @@ END CREATE
 # ---- show and run (declarative lifecycle keywords) ----
 SHOW main
 RUN
+
+# ---- callback subroutines (hoisted: defined after the GUI tree) ----
+
+SUB on_quit()
+    IF ASK("Really close the demo?", "Confirm") THEN
+        CLOSE(main)
+    END IF
+END SUB
+
+SUB on_about()
+    info = "gui.py demo" + chr(10) + chr(10)
+    info = info + "DPI-aware wxPython backend for the PyBASIC" + chr(10)
+    info = info + "declarative GUI dialect (CREATE / SET / ADD / ON)."
+    MSG(info, "About")
+END SUB
+
+SUB on_show_inputs()
+    info = "Name:   " + name_box.VALUE + chr(10)
+    info = info + "Age:    " + str(age_box.VALUE) + chr(10)
+    info = info + "Volume: " + str(vol.VALUE) + chr(10)
+    info = info + "Bold:   " + str(bold.CHECKED) + chr(10)
+    info = info + "Color:  " + pick.VALUE + chr(10)
+    info = info + "Shape:  " + shape_sel.VALUE
+    MSG(info, "Current input values")
+    sb.TEXT = "Showed input values"
+END SUB
+
+SUB on_clear()
+    name_box.VALUE = ""
+    bio.VALUE = ""
+    age_box.VALUE = 0
+    vol.VALUE = 50
+    bold.CHECKED = FALSE
+    prog.VALUE = 50
+    sb.TEXT = "Inputs cleared"
+END SUB
+
+SUB on_vol_change()
+    v = vol.VALUE
+    sval.TEXT = "Vol: " + str(v)
+    prog.VALUE = v
+END SUB
+
+SUB on_pick_select()
+    sb.TEXT = "Color: " + pick.VALUE
+END SUB
+
+SUB on_fruit_select()
+    sb.TEXT = "Fruit: " + fruits.SELECTION
+END SUB
+
+SUB on_canvas_click(x, y)
+    # CLICK_AT handlers receive (x, y).  Forward them from the ON block:
+    #     ON CLICK_AT DO
+    #         on_canvas_click(x, y)
+    #     END ON
+    cv.CIRCLE(x, y, 8, fill="#e67e22", outline="#a04000")
+END SUB
+
+SUB on_draw_scene()
+    cv.CLEAR()
+    # sky
+    cv.RECT(0, 0, 400, 120, fill="#aed6f1", outline="#aed6f1")
+    # ground
+    cv.RECT(0, 120, 400, 200, fill="#27ae60", outline="#27ae60")
+    # sun
+    cv.CIRCLE(340, 40, 22, fill="#f1c40f", outline="#b7950b")
+    # house body
+    cv.RECT(120, 90, 230, 180, fill="#e74c3c", outline="#922b21")
+    # roof (triangle made of lines)
+    cv.LINE(110, 90, 175, 40, color="#7b241c")
+    cv.LINE(175, 40, 240, 90, color="#7b241c")
+    cv.LINE(110, 90, 240, 90, color="#7b241c")
+    # door
+    cv.RECT(160, 140, 190, 180, fill="#6e2c00", outline="#4a1e00")
+    # label
+    cv.TEXT(130, 70, "My House", color="#ffffff")
+    sb.TEXT = "Drew a scene"
+END SUB
+
+SUB on_clear_canvas()
+    cv.CLEAR()
+    sb.TEXT = "Canvas cleared"
+END SUB
+
+SUB on_add_row()
+    people.APPEND(["New " + str(people.ITEM_COUNT), "?"])
+    sb.TEXT = "Added table row"
+END SUB
+
+SUB on_bold_note()
+    note.BOLD()
+    sb.TEXT = "Toggled bold"
+END SUB

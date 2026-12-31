@@ -1,7 +1,11 @@
 # PyBASIC Examples
 
 Run each example from the repository root (relative paths — e.g. `notes.json`
-in the Notes example — are resolved next to the script's own directory):
+in the Notes example — are resolved next to the script's own directory).
+
+The GUI examples are written GUI-first: the CREATE window tree and the
+SHOW/RUN lifecycle come before the helper SUB/FUNCTION definitions, which
+the interpreter hoists to the top automatically.
 
 | Example | Command | Needs |
 |---|---|---|
