@@ -14,6 +14,11 @@ This file documents every keyword in the dialect. Each entry has:
     EXAMPLE      runnable snippet
     NOTES        gotchas, dialect quirks, related keywords
 
+Top-level SUB / FUNCTION / CLASS definitions are HOISTED: they execute
+before all other top-level statements, so a program can put its GUI (or
+any start-up code) first and define its helper routines afterwards.
+See §9.1.
+
 --------------------------------------------------------------------------------
 TABLE OF CONTENTS
 --------------------------------------------------------------------------------
@@ -64,6 +69,15 @@ TABLE OF CONTENTS
     8.2  AWAIT
     8.3  ASSERT
     8.4  PASS
+ 9. PROGRAM STRUCTURE
+    9.1  Hoisting (SUB / FUNCTION / CLASS)
+    9.2  Comments (# / REM / ')
+10. EXTENDED BUILTINS
+    10.1 Database (SQLite)
+    10.2 Files and directories
+    10.3 Strings and collections
+    10.4 Dates and times
+    10.5 GUI dialect additions (gui.py)
 
 ================================================================================
 1. CONTROL FLOW
@@ -2162,6 +2176,339 @@ NOTES
       you want the "true" branch to do nothing.
 
 Related: (none)
+
+================================================================================
+9. PROGRAM STRUCTURE
+================================================================================
+
+--------------------------------------------------------------------------------
+9.1  Hoisting (SUB / FUNCTION / CLASS)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    (no new syntax — a definition-order rule)
+
+DESCRIPTION
+    Top-level SUB, FUNCTION and CLASS definitions are collected and
+    executed BEFORE all other top-level statements, whatever their
+    position in the file. The rest of the program can therefore call
+    routines that are defined later.
+
+    This is what makes GUI-first programs possible: the CREATE window
+    tree, menu tables and start-up calls come first, the helper
+    routines live at the bottom of the file.
+
+EXAMPLE
+    IMPORT gui
+
+    CREATE WINDOW main
+        TITLE = "Hello"
+        CREATE VBOX root
+            CREATE BUTTON b
+                TEXT = "Ping"
+                ON CLICK DO
+                    ping()
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+    SHOW main
+    RUN
+
+    SUB ping()
+        MSG("pong", "Hoisted!")
+    END SUB
+
+NOTES
+    - Only TOP-LEVEL definitions are hoisted. A SUB defined inside an
+      IF block or another SUB is not, and still follows normal flow.
+    - Definitions with default parameter values have those defaults
+      evaluated at hoist time — a default that calls a later-defined
+      function will not work.
+    - The JIT compiles to Python, which resolves names at call time;
+      top-level calls that run before a later definition executes still
+      fail there, exactly as in Python. GUI scripts always run in the
+      interpreter, where hoisting applies.
+    - Module-level VARIABLES are NOT hoisted. A top-level assignment
+      runs in file order; handlers that run later (via the event loop)
+      see the final values.
+
+Related: SUB, FUNCTION, CLASS
+
+--------------------------------------------------------------------------------
+9.2  Comments (# / REM / ')
+--------------------------------------------------------------------------------
+
+SYNTAX
+    # comment to end of line
+    REM comment to end of line
+    ' comment to end of line
+
+DESCRIPTION
+    Three comment forms. # and REM are classic PyBASIC comments and are
+    tokenised anywhere outside strings. The apostrophe form is accepted
+    whenever a single quote does NOT open a terminated string: an
+    unterminated ' ... to the end of the line is treated as a comment.
+
+EXAMPLE
+    x = 5  # trailing hash comment
+    y = 2  REM trailing REM comment
+    PRINT x + y   ' → 7
+
+    ' A standalone apostrophe comment.
+    PRINT "done"  ' and a trailing one
+
+NOTES
+    - Single-quoted STRINGS still work when properly terminated:
+          PRINT 'hello'     ' → hello
+    - An apostrophe that runs to end-of-line without a closing quote is
+      a comment, not an unterminated-string error. This is why the
+      convention ' Output: ... works in the examples throughout this
+      reference.
+    - REM must be a whole word: REMOVE = 1 assigns a variable named
+      REMOVE rather than starting a comment.
+    - # and REM (but not ') are also stripped inside CREATE blocks by
+      the GUI preprocessor.
+
+Related: (none)
+
+================================================================================
+10. EXTENDED BUILTINS
+================================================================================
+
+Every name below is callable in both lowercase and UPPERCASE form
+(OPEN_DATABASE or open_database). The database, file and directory
+operations resolve relative paths against the SCRIPT'S directory, not
+the interpreter launch directory.
+
+--------------------------------------------------------------------------------
+10.1  Database (SQLite)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    OPEN_DATABASE(path)
+    DB_EXECUTE(sql [, params...])
+    DB_QUERY(sql [, params...])
+    DB_INSERT(table, valuesDict)
+    DB_FIND(table [, whereDict] [, single])
+    DB_UPDATE(table, valuesDict [, whereDict])
+    DB_DELETE(table [, whereDict])
+    DB_ADD_COLUMN(table, name, colType)
+    DB_CLOSE([path])
+
+DESCRIPTION
+    A thin, safe SQLite API. Every value is passed as a parameterised
+    argument (?) — never interpolated into the SQL text — so user data
+    cannot inject SQL. Identifiers (table and column names) are
+    validated against [A-Za-z_][A-Za-z0-9_]*.
+
+    - OPEN_DATABASE opens (creating if needed) a database file and makes
+      it the current connection. One file per path is cached.
+    - DB_EXECUTE runs DDL/DML and returns the affected row count (0 for
+      CREATE TABLE and friends). DB_QUERY runs a SELECT and returns a
+      LIST of row DICTs (column name → value).
+    - DB_INSERT takes a dict of column values and returns the new rowid.
+    - DB_FIND(table, {"col": value}) builds SELECT * FROM table WHERE
+      col = ? AND ...; with a third TRUE argument it returns the first
+      matching row, or NULL when there is none.
+    - DB_UPDATE takes the new values dict and an optional where dict and
+      returns the number of rows changed. DB_DELETE mirrors it.
+    - DB_ADD_COLUMN issues ALTER TABLE ... ADD COLUMN; colType is one of
+      TEXT, INTEGER, REAL, NUMERIC, BLOB (default TEXT).
+    - DB_CLOSE closes the current (or named) database and returns TRUE
+      if a connection was closed.
+
+EXAMPLE
+    OPEN_DATABASE("app.db")
+    DB_EXECUTE("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)")
+    id = DB_INSERT("people", {"name": "Ada", "age": 36})
+    rows = DB_FIND("people", {"name": "Ada"})
+    PRINT rows[0]["age"]                       ' → 36
+    grown = DB_QUERY("SELECT * FROM people WHERE age > ?", 18)
+    DB_UPDATE("people", {"age": 37}, {"id": id})
+    DB_DELETE("people", {"id": id})
+    DB_CLOSE()
+
+NOTES
+    - Calling any DB_* builtin without OPEN_DATABASE raises RuntimeError.
+    - INJECTION SAFE: DB_FIND("t", {"name": "x'; DROP TABLE t; --"})
+      simply finds no rows — the value stays a parameter.
+    - Table/column names come from the program, not the user; they are
+      validated but never parameterised (a limitation of SQL itself).
+
+Related: FILES (below), OPEN
+
+--------------------------------------------------------------------------------
+10.2  Files and directories
+--------------------------------------------------------------------------------
+
+SYNTAX
+    COPY_FILE(src, dst)
+    MOVE_FILE(src, dst)
+    DELETE_FILE(path)
+    MAKE_DIRECTORY(path)
+    REMOVE_DIRECTORY(path)
+    LIST_DIRECTORY([path])
+    FILE_SIZE(path)
+    FILE_EXISTS(path)
+    IS_FILE(path)
+    IS_DIRECTORY(path)
+    CURRENT_DIRECTORY()
+    CHANGE_DIRECTORY(path)
+
+DESCRIPTION
+    Filesystem verbs over os / shutil. COPY_FILE/MOVE_FILE/DELETE_FILE/
+    MAKE_DIRECTORY/REMOVE_DIRECTORY/CHANGE_DIRECTORY return TRUE on
+    success and FALSE on failure (instead of raising). LIST_DIRECTORY
+    returns a sorted LIST of entries (files and subdirectories) and []
+    when the path cannot be read. FILE_SIZE returns -1 for a missing
+    file. CURRENT_DIRECTORY returns the current working directory as a
+    STRING.
+
+EXAMPLE
+    MAKE_DIRECTORY("out")
+    COPY_FILE("a.txt", "out/a.txt")
+    PRINT LIST_DIRECTORY("out")        ' → ["a.txt"]
+    PRINT FILE_SIZE("out/a.txt")
+    PRINT IS_DIRECTORY("out")          ' → True
+    DELETE_FILE("out/a.txt")
+    REMOVE_DIRECTORY("out")
+
+NOTES
+    - REMOVE_DIRECTORY only removes EMPTY directories (like os.rmdir).
+      DELETE_FILE files first, then remove their directories.
+    - Whole-file text I/O remains via OPEN + f.read()/f.write().
+    - Relative paths resolve next to the running script (the interpreter
+      switches to the script's directory at start-up).
+
+Related: OPEN, Database
+
+--------------------------------------------------------------------------------
+10.3  Strings and collections
+--------------------------------------------------------------------------------
+
+SYNTAX
+    SPLIT(text, sep)
+    JOIN(list, sep)
+    REPLACE(text, old, new)
+    TRIM(text)
+    AVERAGE(list)
+    IS_NUMERIC(value)
+
+DESCRIPTION
+    Convenience builtins adapted from SEPL.
+
+    - SPLIT("a,b,c", ",") → ["a", "b", "c"] (Python str.split semantics)
+    - JOIN(["x", "y"], "-") → "x-y" (values are converted with str)
+    - REPLACE replaces every occurrence of old with new.
+    - TRIM strips surrounding whitespace.
+    - AVERAGE([2, 4, 6]) → 4.0; raises ValueError on an empty list.
+    - IS_NUMERIC returns TRUE for ints and floats (except booleans) and
+      for strings that parse as a number; FALSE otherwise.
+
+EXAMPLE
+    parts = SPLIT("1,2,3", ",")
+    PRINT JOIN(parts, "+")             ' → 1+2+3
+    PRINT REPLACE("a.b.c", ".", "-")   ' → a-b-c
+    PRINT AVERAGE([2, 4, 6])           ' → 4.0
+    PRINT IS_NUMERIC("3.14")           ' → True
+    PRINT IS_NUMERIC(TRUE)             ' → False
+
+NOTES
+    - TRIM(s) is equivalent to s.strip() via Python interop.
+    - Related string work can also use Python methods directly
+      (s.upper(), s.startswith(...), ...).
+
+Related: Operators (string + and *)
+
+--------------------------------------------------------------------------------
+10.4  Dates and times
+--------------------------------------------------------------------------------
+
+SYNTAX
+    NOW()
+    TODAY()
+    DATE_ADD(date, days = 0, months = 0)
+    DATE_DIFF(date1, date2)
+    DATE_FORMAT(date, fmt)
+
+DESCRIPTION
+    Dates are YYYY-MM-DD strings. NOW() returns "YYYY-MM-DD HH:MM:SS";
+    TODAY() returns "YYYY-MM-DD". DATE_ADD adds whole days and/or
+    months, clamping the day when the target month is shorter
+    (DATE_ADD("2024-01-31", months = 1) → "2024-02-29"). DATE_DIFF
+    returns date1 - date2 in whole days. DATE_FORMAT renders with a
+    strftime-style format string.
+
+EXAMPLE
+    PRINT TODAY()                          ' → 2025-06-15
+    PRINT NOW()                            ' → 2025-06-15 14:03:59
+    PRINT DATE_ADD("2024-01-31", months = 1)   ' → 2024-02-29
+    PRINT DATE_DIFF("2024-03-01", "2024-02-01") ' → 29
+    PRINT DATE_FORMAT("2024-02-29", "%d/%m/%Y") ' → 29/02/2024
+
+NOTES
+    - Invalid date strings raise ValueError with an "expected a
+      YYYY-MM-DD date" message.
+    - For richer needs, IMPORT datetime gives full Python interop.
+
+Related: IMPORT
+
+--------------------------------------------------------------------------------
+10.5  GUI dialect additions (gui.py)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    FOCUS = TRUE                       (widget property)
+    ON DROP DO ... END ON              (window event)
+    win.DROPPED_FILES / gui.DROPPED_FILES(win)
+    gui.COLOR_DIALOG([title] [, default])
+    gui.MARKDOWN_HTML(text)
+
+DESCRIPTION
+    Newer gui.py surface, usable from the declarative dialect:
+
+    - FOCUS property: setting FOCUS = TRUE on any widget gives it the
+      keyboard focus (calls SetFocus).
+    - ON DROP: window-level file drag & drop. When files are dropped on
+      a WINDOW (or DIALOG), the handler runs and the dropped paths are
+      readable as a LIST via win.DROPPED_FILES or gui.DROPPED_FILES(win).
+    - COLOR_DIALOG opens a native colour picker and returns "#rrggbb",
+      or NULL when cancelled. An optional default colour ("#rrggbb" or
+      a named colour) seeds the dialog.
+    - MARKDOWN_HTML converts a Markdown subset (headings, bold/italic,
+      inline code, fenced code blocks, links, bullet lists) to HTML —
+      intended for SET HTML on a WEBVIEW widget.
+
+EXAMPLE
+    CREATE WINDOW main
+        TITLE = "Drop target"
+        ON DROP DO
+            files = main.DROPPED_FILES
+            lbl.TEXT = str(LEN(files)) + " file(s) dropped"
+        END ON
+        CREATE LABEL lbl
+            TEXT = "Drop files here"
+        END CREATE
+        CREATE BUTTON pick
+            TEXT = "Pick a colour"
+            ON CLICK DO
+                c = gui.COLOR_DIALOG("Pick", "#ff0000")
+                IF c != NULL THEN
+                    lbl.TEXT = "You picked " + c
+                END IF
+            END ON
+        END CREATE
+    END CREATE
+
+NOTES
+    - DROP handlers receive no arguments; read the paths afterwards via
+      DROPPED_FILES. The list resets on each drop.
+    - Nested RUN loops are supported: a program started from inside
+      another program's event handler owns only the windows it creates
+      after the parent loop began.
+
+Related: WINDOW, WEBVIEW
 
 ================================================================================
 QUICK REFERENCE — KEYWORD INDEX

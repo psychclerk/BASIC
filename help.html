@@ -320,7 +320,7 @@
     </div>
 
     <div class="nav-section">
-      <h3 class="nav-title" onclick="toggleSection('nav-bi')">Builtins <span class="count">49</span></h3>
+      <h3 class="nav-title" onclick="toggleSection('nav-bi')">Builtins <span class="count">44</span></h3>
       <ul id="nav-bi" class="nav-list">
         <li><a href="#bi-abs">abs</a></li>
         <li><a href="#bi-all">all</a></li>
@@ -343,6 +343,7 @@
         <li><a href="#bi-input">input</a></li>
         <li><a href="#bi-int">int</a></li>
         <li><a href="#bi-isinstance">isinstance</a></li>
+        <li><a href="#bi-issubclass">issubclass</a></li>
         <li><a href="#bi-len">len</a></li>
         <li><a href="#bi-list">list</a></li>
         <li><a href="#bi-locate">locate</a></li>
@@ -364,6 +365,44 @@
         <li><a href="#bi-tuple">tuple</a></li>
         <li><a href="#bi-type">type</a></li>
         <li><a href="#bi-zip">zip</a></li>
+      </ul>
+    </div>
+
+    <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-xbi')">Extended Builtins <span class="count">32</span></h3>
+      <ul id="nav-xbi" class="nav-list">
+        <li><a href="#xb-open-database">open_database</a></li>
+        <li><a href="#xb-db-execute">db_execute</a></li>
+        <li><a href="#xb-db-query">db_query</a></li>
+        <li><a href="#xb-db-insert">db_insert</a></li>
+        <li><a href="#xb-db-find">db_find</a></li>
+        <li><a href="#xb-db-update">db_update</a></li>
+        <li><a href="#xb-db-delete">db_delete</a></li>
+        <li><a href="#xb-db-add-column">db_add_column</a></li>
+        <li><a href="#xb-db-close">db_close</a></li>
+        <li><a href="#xb-copy-file">copy_file</a></li>
+        <li><a href="#xb-move-file">move_file</a></li>
+        <li><a href="#xb-delete-file">delete_file</a></li>
+        <li><a href="#xb-make-directory">make_directory</a></li>
+        <li><a href="#xb-remove-directory">remove_directory</a></li>
+        <li><a href="#xb-list-directory">list_directory</a></li>
+        <li><a href="#xb-file-size">file_size</a></li>
+        <li><a href="#xb-file-exists">file_exists</a></li>
+        <li><a href="#xb-is-file">is_file</a></li>
+        <li><a href="#xb-is-directory">is_directory</a></li>
+        <li><a href="#xb-current-directory">current_directory</a></li>
+        <li><a href="#xb-change-directory">change_directory</a></li>
+        <li><a href="#xb-split">split</a></li>
+        <li><a href="#xb-join">join</a></li>
+        <li><a href="#xb-replace">replace</a></li>
+        <li><a href="#xb-trim">trim</a></li>
+        <li><a href="#xb-average">average</a></li>
+        <li><a href="#xb-is-numeric">is_numeric</a></li>
+        <li><a href="#xb-now">now</a></li>
+        <li><a href="#xb-today">today</a></li>
+        <li><a href="#xb-date-add">date_add</a></li>
+        <li><a href="#xb-date-diff">date_diff</a></li>
+        <li><a href="#xb-date-format">date_format</a></li>
       </ul>
     </div>
 
@@ -505,6 +544,11 @@
         Every keyword in PyBASIC is written in <b>ALL CAPS</b> — lowercase words are
         ordinary identifiers. Use the sidebar or the search box (press <code>/</code>) to
         find anything. Every entry includes a description and, where useful, runnable examples.
+        Top-level <code>SUB</code> / <code>FUNCTION</code> / <code>CLASS</code> definitions
+        are <b>hoisted</b>: they run before all other top-level statements, so GUI code can
+        be written first with helpers defined afterwards. Comments may be written as
+        <code># ...</code>, <code>REM ...</code>, or an unterminated <code>' ...</code> to
+        end-of-line.
       </p>
       <div class="entry">
         <h2>Quick facts</h2>
@@ -816,6 +860,7 @@ END SUB
 SUB kw_count(**kw)
     RETURN LEN(kw)
 END SUB</pre>
+        <p class="aliases">Note: top-level <code>SUB</code>/<code>FUNCTION</code>/<code>CLASS</code> definitions are <b>hoisted</b> — they run before all other top-level statements, so GUI code can call helpers defined later in the file.</p>
       </div>
 
       <div class="entry" id="kw-FUNCTION">
@@ -1363,10 +1408,33 @@ PRINT ROUND(3.14159, 2)   ' → 3.14</pre>
 
       <div class="entry" id="bi-isinstance">
         <h2>isinstance / ISINSTANCE <span class="badge alias">ISINSTANCE</span></h2>
-        <p class="desc">Check if an object is an instance of a type or tuple of types.</p>
+        <p class="desc">Check if an object is an instance of a type, a tuple of types, or a PyBASIC class. Works with the uppercase casts (<code>INT</code>, <code>STR</code>, <code>FLOAT</code>, <code>BOOL</code>) and with user-defined classes (checked via the class's MRO).</p>
         <pre class="example">PRINT ISINSTANCE(42, INT)          ' → True
 PRINT ISINSTANCE("hi", STR)        ' → True
-PRINT ISINSTANCE(42, (INT, FLOAT)) ' → True</pre>
+PRINT ISINSTANCE(42, (INT, FLOAT)) ' → True
+
+CLASS Animal
+END CLASS
+CLASS Dog EXTENDS Animal
+END CLASS
+d = Dog()
+PRINT ISINSTANCE(d, Animal)        ' → True
+PRINT ISINSTANCE(d, Dog)           ' → True</pre>
+      </div>
+
+      <div class="entry" id="bi-issubclass">
+        <h2>issubclass / ISSUBCLASS <span class="badge alias">ISSUBCLASS</span></h2>
+        <p class="desc">Check class relationships: TRUE if <code>a</code> is <code>b</code> or inherits from it (directly or further up the MRO, including Python bases such as <code>ValueError</code>). Also accepts a tuple of classes.</p>
+        <pre class="example">CLASS Animal
+END CLASS
+CLASS Dog EXTENDS Animal
+END CLASS
+CLASS MyErr EXTENDS ValueError
+END CLASS
+
+PRINT ISSUBCLASS(Dog, Animal)      ' → True
+PRINT ISSUBCLASS(Animal, Dog)      ' → False
+PRINT ISSUBCLASS(MyErr, ValueError) ' → True (Python base in the MRO)</pre>
       </div>
 
       <div class="entry" id="bi-hasattr">
@@ -1458,6 +1526,227 @@ f.close()</pre>
         <pre class="example">LOCATE(1, 1)
 PRINT "top of screen"</pre>
       </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- EXTENDED BUILTINS -->
+    <!-- ================================================================ -->
+    <section>
+      <h1 id="sec-xbuiltins">Extended Builtins</h1>
+      <p class="lead">
+        SEPL-adapted helper builtins: a safe SQLite database API, filesystem verbs,
+        string/collection conveniences and date/time helpers. Each name is callable in
+        lowercase or UPPERCASE form. Database, file and directory operations resolve
+        relative paths against the <b>script's</b> directory (the interpreter switches
+        there at start-up). All builtins also exist in <code>--jit</code> mode.
+      </p>
+      <div class="entry" id="xb-open-database">
+        <h2>open_database / OPEN_DATABASE <span class="badge alias">OPEN_DATABASE</span></h2>
+        <p class="desc">Open (or create) a SQLite database file and make it the current connection. One connection per path is cached. Raises RuntimeError when the file cannot be opened.</p>
+        <pre class="example">OPEN_DATABASE(&quot;app.db&quot;)</pre>
+      </div>
+
+      <div class="entry" id="xb-db-execute">
+        <h2>db_execute / DB_EXECUTE <span class="badge alias">DB_EXECUTE</span></h2>
+        <p class="desc">Run a DDL/DML statement on the current database; extra arguments are bound as parameters. Returns the affected row count (0 for CREATE TABLE and friends).</p>
+        <pre class="example">DB_EXECUTE("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+DB_EXECUTE("UPDATE t SET name = ? WHERE id = ?", "Ada", 1)</pre>
+      </div>
+
+      <div class="entry" id="xb-db-query">
+        <h2>db_query / DB_QUERY <span class="badge alias">DB_QUERY</span></h2>
+        <p class="desc">Run a SELECT (with optional ? parameters) and return a LIST of row DICTs (column name → value).</p>
+        <pre class="example">rows = DB_QUERY("SELECT * FROM t WHERE age &gt; ?", 18)
+PRINT rows[0]["name"]</pre>
+      </div>
+
+      <div class="entry" id="xb-db-insert">
+        <h2>db_insert / DB_INSERT <span class="badge alias">DB_INSERT</span></h2>
+        <p class="desc">Insert a row from a DICT of column values; parameterised. Returns the new rowid.</p>
+        <pre class="example">id = DB_INSERT("people", {"name": "Ada", "age": 36})</pre>
+      </div>
+
+      <div class="entry" id="xb-db-find">
+        <h2>db_find / DB_FIND <span class="badge alias">DB_FIND</span></h2>
+        <p class="desc">SELECT * FROM table, optionally filtered by a where-DICT (parameterised, ANDed). Returns a LIST of row DICTs; with a third TRUE argument, returns the first matching row or NULL.</p>
+        <pre class="example">rows = DB_FIND("people", {"name": "Ada"})
+one = DB_FIND("people", {"id": 1}, TRUE)
+IF one != NULL THEN
+    PRINT one["age"]
+END IF</pre>
+      </div>
+
+      <div class="entry" id="xb-db-update">
+        <h2>db_update / DB_UPDATE <span class="badge alias">DB_UPDATE</span></h2>
+        <p class="desc">UPDATE table SET ... (values DICT) WHERE ... (optional where DICT); parameterised. Returns the number of rows changed.</p>
+        <pre class="example">DB_UPDATE("people", {"age": 37}, {"name": "Ada"})</pre>
+      </div>
+
+      <div class="entry" id="xb-db-delete">
+        <h2>db_delete / DB_DELETE <span class="badge alias">DB_DELETE</span></h2>
+        <p class="desc">DELETE FROM table WHERE ... (optional where DICT); parameterised. Returns the number of rows deleted. Without a where-DICT, deletes every row.</p>
+        <pre class="example">DB_DELETE("people", {"id": 7})</pre>
+      </div>
+
+      <div class="entry" id="xb-db-add-column">
+        <h2>db_add_column / DB_ADD_COLUMN <span class="badge alias">DB_ADD_COLUMN</span></h2>
+        <p class="desc">ALTER TABLE ... ADD COLUMN. Column type is one of TEXT, INTEGER, REAL, NUMERIC, BLOB (default TEXT).</p>
+        <pre class="example">DB_ADD_COLUMN("people", "note", "TEXT")</pre>
+      </div>
+
+      <div class="entry" id="xb-db-close">
+        <h2>db_close / DB_CLOSE <span class="badge alias">DB_CLOSE</span></h2>
+        <p class="desc">Close the current (or named) database connection. Returns TRUE if one was closed.</p>
+        <pre class="example">DB_CLOSE()</pre>
+      </div>
+
+      <div class="entry" id="xb-copy-file">
+        <h2>copy_file / COPY_FILE <span class="badge alias">COPY_FILE</span></h2>
+        <p class="desc">Copy a file (shutil.copy2). Returns TRUE on success, FALSE on failure.</p>
+        <pre class="example">COPY_FILE("a.txt", "backup/a.txt")</pre>
+      </div>
+
+      <div class="entry" id="xb-move-file">
+        <h2>move_file / MOVE_FILE <span class="badge alias">MOVE_FILE</span></h2>
+        <p class="desc">Move or rename a file. Returns TRUE on success.</p>
+        <pre class="example">MOVE_FILE("draft.txt", "final.txt")</pre>
+      </div>
+
+      <div class="entry" id="xb-delete-file">
+        <h2>delete_file / DELETE_FILE <span class="badge alias">DELETE_FILE</span></h2>
+        <p class="desc">Delete a file. Returns TRUE on success, FALSE when it does not exist or cannot be removed.</p>
+        <pre class="example">IF FILE_EXISTS("old.log") THEN
+    DELETE_FILE("old.log")
+END IF</pre>
+      </div>
+
+      <div class="entry" id="xb-make-directory">
+        <h2>make_directory / MAKE_DIRECTORY <span class="badge alias">MAKE_DIRECTORY</span></h2>
+        <p class="desc">Create a directory (and parents). Returns TRUE on success.</p>
+        <pre class="example">MAKE_DIRECTORY("out/reports")</pre>
+      </div>
+
+      <div class="entry" id="xb-remove-directory">
+        <h2>remove_directory / REMOVE_DIRECTORY <span class="badge alias">REMOVE_DIRECTORY</span></h2>
+        <p class="desc">Remove an EMPTY directory. Returns TRUE on success.</p>
+        <pre class="example">REMOVE_DIRECTORY("out/reports")</pre>
+      </div>
+
+      <div class="entry" id="xb-list-directory">
+        <h2>list_directory / LIST_DIRECTORY <span class="badge alias">LIST_DIRECTORY</span></h2>
+        <p class="desc">Sorted LIST of entries (files and subdirectories) in a path (default: current directory); [] when unreadable.</p>
+        <pre class="example">FOR name IN LIST_DIRECTORY("out") DO
+    PRINT name
+END FOR</pre>
+      </div>
+
+      <div class="entry" id="xb-file-size">
+        <h2>file_size / FILE_SIZE <span class="badge alias">FILE_SIZE</span></h2>
+        <p class="desc">Size of a file in bytes, or -1 when it does not exist.</p>
+        <pre class="example">PRINT FILE_SIZE("app.db")</pre>
+      </div>
+
+      <div class="entry" id="xb-file-exists">
+        <h2>file_exists / FILE_EXISTS <span class="badge alias">FILE_EXISTS</span></h2>
+        <p class="desc">TRUE when the path exists (file or directory).</p>
+        <pre class="example">IF NOT FILE_EXISTS("app.db") THEN
+    OPEN_DATABASE("app.db")
+END IF</pre>
+      </div>
+
+      <div class="entry" id="xb-is-file">
+        <h2>is_file / IS_FILE <span class="badge alias">IS_FILE</span></h2>
+        <p class="desc">TRUE when the path is a regular file.</p>
+        <pre class="example">PRINT IS_FILE("a.txt")</pre>
+      </div>
+
+      <div class="entry" id="xb-is-directory">
+        <h2>is_directory / IS_DIRECTORY <span class="badge alias">IS_DIRECTORY</span></h2>
+        <p class="desc">TRUE when the path is a directory.</p>
+        <pre class="example">PRINT IS_DIRECTORY("out")</pre>
+      </div>
+
+      <div class="entry" id="xb-current-directory">
+        <h2>current_directory / CURRENT_DIRECTORY <span class="badge alias">CURRENT_DIRECTORY</span></h2>
+        <p class="desc">The current working directory as a STRING. At start-up the interpreter sets it to the running script's directory.</p>
+        <pre class="example">PRINT CURRENT_DIRECTORY()</pre>
+      </div>
+
+      <div class="entry" id="xb-change-directory">
+        <h2>change_directory / CHANGE_DIRECTORY <span class="badge alias">CHANGE_DIRECTORY</span></h2>
+        <p class="desc">Change the working directory. Returns TRUE on success, FALSE on failure.</p>
+        <pre class="example">CHANGE_DIRECTORY(CURRENT_DIRECTORY() + "/out")</pre>
+      </div>
+
+      <div class="entry" id="xb-split">
+        <h2>split / SPLIT <span class="badge alias">SPLIT</span></h2>
+        <p class="desc">Split text by a separator into a LIST (Python str.split semantics).</p>
+        <pre class="example">parts = SPLIT("a,b,c", ",")     ' → ["a", "b", "c"]</pre>
+      </div>
+
+      <div class="entry" id="xb-join">
+        <h2>join / JOIN <span class="badge alias">JOIN</span></h2>
+        <p class="desc">Join a LIST of values into a STRING with a separator (values are converted with str).</p>
+        <pre class="example">PRINT JOIN(["x", "y", "z"], "-")   ' → x-y-z</pre>
+      </div>
+
+      <div class="entry" id="xb-replace">
+        <h2>replace / REPLACE <span class="badge alias">REPLACE</span></h2>
+        <p class="desc">Replace every occurrence of old with new.</p>
+        <pre class="example">PRINT REPLACE("a.b.c", ".", "-")  ' → a-b-c</pre>
+      </div>
+
+      <div class="entry" id="xb-trim">
+        <h2>trim / TRIM <span class="badge alias">TRIM</span></h2>
+        <p class="desc">Strip surrounding whitespace (equivalent to s.strip()).</p>
+        <pre class="example">PRINT "[" + TRIM("  pad  ") + "]"   ' → [pad]</pre>
+      </div>
+
+      <div class="entry" id="xb-average">
+        <h2>average / AVERAGE <span class="badge alias">AVERAGE</span></h2>
+        <p class="desc">Arithmetic mean of a LIST of numbers; raises ValueError on an empty list.</p>
+        <pre class="example">PRINT AVERAGE([2, 4, 6])          ' → 4.0</pre>
+      </div>
+
+      <div class="entry" id="xb-is-numeric">
+        <h2>is_numeric / IS_NUMERIC <span class="badge alias">IS_NUMERIC</span></h2>
+        <p class="desc">TRUE for ints and floats (except booleans) and for strings that parse as a number; FALSE otherwise.</p>
+        <pre class="example">PRINT IS_NUMERIC("3.14")   ' → True
+PRINT IS_NUMERIC(42)       ' → True
+PRINT IS_NUMERIC(TRUE)     ' → False</pre>
+      </div>
+
+      <div class="entry" id="xb-now">
+        <h2>now / NOW <span class="badge alias">NOW</span></h2>
+        <p class="desc">Current local date and time as "YYYY-MM-DD HH:MM:SS".</p>
+        <pre class="example">PRINT NOW()</pre>
+      </div>
+
+      <div class="entry" id="xb-today">
+        <h2>today / TODAY <span class="badge alias">TODAY</span></h2>
+        <p class="desc">Today as a "YYYY-MM-DD" string.</p>
+        <pre class="example">PRINT TODAY()</pre>
+      </div>
+
+      <div class="entry" id="xb-date-add">
+        <h2>date_add / DATE_ADD <span class="badge alias">DATE_ADD</span></h2>
+        <p class="desc">Add whole days and/or months to a YYYY-MM-DD date; the day is clamped when the target month is shorter (2024-01-31 + 1 month → 2024-02-29).</p>
+        <pre class="example">PRINT DATE_ADD("2024-01-31", months = 1)  ' → 2024-02-29
+PRINT DATE_ADD("2024-03-01", days = -1)   ' → 2024-02-29</pre>
+      </div>
+
+      <div class="entry" id="xb-date-diff">
+        <h2>date_diff / DATE_DIFF <span class="badge alias">DATE_DIFF</span></h2>
+        <p class="desc">Whole days from date2 to date1 (date1 - date2).</p>
+        <pre class="example">PRINT DATE_DIFF("2024-03-01", "2024-02-01")  ' → 29</pre>
+      </div>
+
+      <div class="entry" id="xb-date-format">
+        <h2>date_format / DATE_FORMAT <span class="badge alias">DATE_FORMAT</span></h2>
+        <p class="desc">Render a YYYY-MM-DD date with a strftime-style format string.</p>
+        <pre class="example">PRINT DATE_FORMAT("2024-02-29", "%d/%m/%Y")  ' → 29/02/2024</pre>
+      </div>
+
     </section>
 
     <!-- ================================================================ -->
