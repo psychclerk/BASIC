@@ -3131,6 +3131,21 @@ def widget_center_on_parent(h):
         _safe(w.CenterOnParent)
 
 
+def widget_set_drop_target(h, target):
+    w = _wxof(h)
+    if _is_alive(w) and hasattr(w, "SetDropTarget"):
+        _safe(w.SetDropTarget, target)
+        return True
+    return False
+
+
+def widget_get_drop_target(h):
+    w = _wxof(h)
+    if _is_alive(w) and hasattr(w, "GetDropTarget"):
+        return _safe(w.GetDropTarget)
+    return None
+
+
 def widget_reparent(h, new_parent):
     w = _wxof(h)
     p = _wxof(new_parent)
@@ -6772,7 +6787,7 @@ def _wv_event(h, binder_attr, cb, extract):
         _log.warning("webview event %s not supported by this wxPython build",
                      binder_attr)
         return
-    _bind_safe(wv, binder, cb, *extract)
+    _bind_safe(wv, binder, cb, extract)
 
 
 def webview_on_loaded(h, cb):
@@ -6793,6 +6808,45 @@ def webview_on_navigating(h, cb):
 def webview_on_new_window(h, cb):
     _wv_event(h, "EVT_WEBVIEW_NEWWINDOW", cb,
               lambda e: getattr(e, "GetURL", lambda: "")())
+
+
+def webview_route_scheme(h, scheme, cb):
+    """Intercept in-page navigations to a custom scheme (e.g. "help://") in
+    a WEBVIEW: the navigation is vetoed and cb(topic) fires instead, so the
+    script can render the topic with webview_load_html.  Returns True when
+    the routing was installed."""
+    wv = _wxof(h)
+    if not _HAS_WEBVIEW or not _wv_alive(wv):
+        return False
+    binder = getattr(_wx_html2, "EVT_WEBVIEW_NAVIGATING", None)
+    if binder is None:
+        binder = getattr(wx, "EVT_WEBVIEW_NAVIGATING", None)
+    if binder is None:
+        return False
+    prefix = str(scheme).lower().rstrip(":/") + "://"
+
+    def handler(evt, _cb=cb):
+        try:
+            url = evt.GetURL() if hasattr(evt, "GetURL") else ""
+        except Exception:
+            url = ""
+        if str(url).lower().startswith(prefix):
+            try:
+                evt.Veto()
+            except Exception:
+                pass
+            topic = str(url)[len(prefix):]
+            while topic.endswith("/"):
+                topic = topic[:-1]
+            _safe_callback(_cb, topic)
+            return
+        try:
+            evt.Skip()
+        except Exception:
+            pass
+
+    _safe(wv.Bind, binder, handler)
+    return True
 
 
 def webview_on_error(h, cb):
@@ -8418,6 +8472,7 @@ def run_gui(source, filename="<gui>"):
 
     env = basic.Environment(parent=_evaluator.global_env)
     _env = env
+    _evaluator._script_env = env
 
     try:
         defs, rest = basic.hoist_definitions(stmts)

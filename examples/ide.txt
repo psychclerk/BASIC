@@ -14,9 +14,11 @@
 #   - editor look & feel: Courier New 10, block caret, current-line
 #     highlight and a code-folding margin next to the line numbers
 #   - dirty tracking in the window title, status bar with file + line count
-#   - Help window: contents list, live search box, viewer; parses the real
-#     help.txt reference found next to the repository root, plus embedded
-#     quick-reference pages for the language, GUI dialect and builtins.
+#   - Help window: an HTML help browser (WEBVIEW) in the ABASIC IDE style -
+#     styled pages (navy/yellow QBASIC-ish theme), a contents index, help://
+#     links routed through the navigation event, Back button, and a live
+#     search box.  Parses the real help.txt reference found next to the
+#     repository root, plus embedded quick-reference pages.
 #
 # Module state lives in the S dict (mutated in place) so every SUB sees
 # the same values regardless of the dialect's local-shadowing rules.
@@ -28,7 +30,8 @@ IMPORT subprocess
 S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "outline": [], "help_titles": [], "help_bodies": [],
      "help_all_titles": [], "help_all_bodies": [], "help_from": "",
-     "cursor": "Ln 1, Col 1", "status_left": "Ready"}
+     "cursor": "Ln 1, Col 1", "status_left": "Ready",
+     "help_routed": FALSE, "help_hist": [], "help_pos": -1}
 
 # ---------------------------------------------------------------- help pages
 welcome_page = """
@@ -378,19 +381,28 @@ END CREATE
 # ---------------------------------------------------------------- help window
 CREATE WINDOW helpwin
     TITLE = "PyBASIC Help"
-    WIDTH = 940
-    HEIGHT = 560
+    WIDTH = 980
+    HEIGHT = 680
 
     CREATE VBOX hv
-        PADDING = 8
+        PADDING = 6
         SPACING = 6
-        CREATE HBOX hsearch
+        CREATE HBOX htools
             SPACING = 6
-            CREATE LABEL l_search
-                TEXT = "Search:"
+            CREATE BUTTON b_help_back
+                TEXT = "< Back"
+                ON CLICK DO
+                    help_go_back()
+                END ON
+            END CREATE
+            CREATE BUTTON b_help_contents
+                TEXT = "Contents"
+                ON CLICK DO
+                    help_show_index()
+                END ON
             END CREATE
             CREATE ENTRY help_search_box
-                PLACEHOLDER = "type to filter topics..."
+                PLACEHOLDER = "search all help topics..."
                 ON CHANGE DO
                     help_do_search()
                 END ON
@@ -401,25 +413,8 @@ CREATE WINDOW helpwin
                     help_do_search()
                 END ON
             END CREATE
-            CREATE BUTTON b_hclear
-                TEXT = "All topics"
-                ON CLICK DO
-                    help_clear_search()
-                END ON
-            END CREATE
         END CREATE
-        CREATE HBOX hmain
-            SPACING = 8
-            CREATE LISTBOX nav_help
-                ITEMS = []
-                ON SELECT DO
-                    help_select_topic()
-                END ON
-            END CREATE
-            CREATE TEXTAREA help_view
-                ROWS = 24
-                READONLY = TRUE
-            END CREATE
+        CREATE WEBVIEW help_view
         END CREATE
     END CREATE
 END CREATE
@@ -824,42 +819,201 @@ SUB load_help_file()
     S["help_from"] = path
 END SUB
 
-SUB help_show_list()
-    nav_help.ITEMS = S["help_titles"]
-    nav_help.SEL = -1
-END SUB
+# ---------------------------------------------------------------- HTML help
+# ABASIC-IDE-style help: plain-text topics are converted to styled HTML
+# (navy background, yellow headings, .syn/.ex monospace boxes) and shown in
+# the WEBVIEW.  Links use the help:// scheme, routed back through the
+# navigation event; a history stack backs the < Back button.
 
-SUB help_select_topic()
-    idx = nav_help.SEL
-    IF idx < 0 OR idx >= LEN(S["help_titles"]) THEN
+FUNCTION html_escape(t)
+    t = str(t)
+    t = t.replace("&", "&amp;")
+    t = t.replace("<", "&lt;")
+    t = t.replace(">", "&gt;")
+    RETURN t
+END FUNCTION
+
+FUNCTION help_head(title)
+    css_lines = ["body{background:#000080;color:#FFFFFF;font-family:'Segoe UI',Verdana,sans-serif;font-size:14px;margin:16px;line-height:1.5}",
+                 "h1{color:#FFFF55;font-size:20px;border-bottom:2px solid #FFFF55;padding-bottom:4px;margin-top:0}",
+                 "h2{color:#55FFFF;font-size:15px;margin-top:24px}",
+                 ".syn{background:#000060;color:#55FFFF;font-family:Consolas,monospace;font-weight:bold;padding:7px 12px;margin:6px 0;border:1px solid #5555AA}",
+                 ".ex{background:#000060;color:#FFFFFF;font-family:Consolas,monospace;font-size:13px;padding:7px 12px;margin:6px 0;white-space:pre-wrap;border:1px solid #5555AA}",
+                 "a{color:#FFFF55}",
+                 "table{border-collapse:collapse;width:100%;margin:8px 0}",
+                 "td{border:1px solid #5555AA;padding:4px 8px;font-size:13px}",
+                 ".note{color:#BBBBDD;font-size:12px}",
+                 "code{font-family:Consolas,monospace;color:#55FFFF}",
+                 ".home{margin-top:22px}"]
+    css = JOIN(css_lines, "")
+    RETURN "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>" + html_escape(title) + "</title><style>" + css + "</style></head><body>"
+END FUNCTION
+
+FUNCTION topic_html(body)
+    rows = SPLIT(html_escape(body), "\n")
+    html = ""
+    mode = ""
+    ex_buf = []
+    in_ul = FALSE
+    total = LEN(rows)
+    FOR i = 0, total - 1 DO
+        t = rows[i].rstrip()
+        ts = t.strip()
+        up = ts.upper()
+        is_section = (up == "SYNTAX" OR up == "DESCRIPTION" OR up == "EXAMPLE" OR up == "NOTES" OR up == "USAGE")
+        IF ts == "" THEN
+            IF in_ul THEN
+                html = html + "</ul>"
+                in_ul = FALSE
+            END IF
+            IF LEN(ex_buf) > 0 THEN
+                html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+                ex_buf = []
+            END IF
+        ELSEIF is_section THEN
+            IF in_ul THEN
+                html = html + "</ul>"
+                in_ul = FALSE
+            END IF
+            IF LEN(ex_buf) > 0 THEN
+                html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+                ex_buf = []
+            END IF
+            html = html + "<h2>" + ts + "</h2>"
+            IF up == "SYNTAX" THEN
+                mode = "syn"
+            ELSEIF up == "EXAMPLE" THEN
+                mode = "ex"
+            ELSE
+                mode = "p"
+            END IF
+        ELSEIF mode == "syn" THEN
+            html = html + "<div class='syn'>" + ts + "</div>"
+        ELSEIF ts[:2] == "- " THEN
+            IF LEN(ex_buf) > 0 THEN
+                html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+                ex_buf = []
+            END IF
+            IF NOT in_ul THEN
+                html = html + "<ul>"
+                in_ul = TRUE
+            END IF
+            html = html + "<li>" + ts[2:]
+        ELSE
+            IF up[:8] == "RELATED:" THEN
+                IF in_ul THEN
+                    html = html + "</ul>"
+                    in_ul = FALSE
+                END IF
+                IF LEN(ex_buf) > 0 THEN
+                    html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+                    ex_buf = []
+                END IF
+                html = html + "<p class='note'>" + ts + "</p>"
+            ELSEIF mode == "ex" OR (mode == "syn") THEN
+                ex_buf.append(ts)
+            ELSE
+                IF in_ul THEN
+                    html = html + "</ul>"
+                    in_ul = FALSE
+                END IF
+                html = html + "<p>" + ts + "</p>"
+            END IF
+        END IF
+    END FOR
+    IF in_ul THEN
+        html = html + "</ul>"
+    END IF
+    IF LEN(ex_buf) > 0 THEN
+        html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+    END IF
+    RETURN html
+END FUNCTION
+
+FUNCTION help_page_html(idx)
+    title = S["help_all_titles"][idx]
+    body = S["help_all_bodies"][idx]
+    h = help_head(title) + "<h1>" + html_escape(title) + "</h1>" + topic_html(body)
+    h = h + "<p class='home'><a href='help://index'>&larr; Back to contents</a></p></body></html>"
+    RETURN h
+END FUNCTION
+
+SUB help_render(topic, track)
+    IF topic == "index" THEN
+        help_show_index()
         RETURN
     END IF
-    help_view.VALUE = S["help_bodies"][idx]
+    IF topic[:1] != "t" OR NOT IS_NUMERIC(topic[1:]) THEN
+        RETURN
+    END IF
+    idx = INT(topic[1:])
+    IF idx < 0 OR idx >= LEN(S["help_all_titles"]) THEN
+        RETURN
+    END IF
+    gui.webview_load_html(help_view, help_page_html(idx))
+    helpwin.TITLE = "PyBASIC Help - " + S["help_all_titles"][idx]
+    IF track THEN
+        hist = S["help_hist"]
+        WHILE LEN(hist) - 1 > S["help_pos"] DO
+            hist.pop()
+        END WHILE
+        hist.append("t" + str(idx))
+        S["help_pos"] = LEN(hist) - 1
+    END IF
+END SUB
+
+SUB help_navigate(topic)
+    help_render(topic, TRUE)
+END SUB
+
+SUB help_go_back()
+    IF S["help_pos"] > 0 THEN
+        S["help_pos"] = S["help_pos"] - 1
+        help_render(S["help_hist"][S["help_pos"]], FALSE)
+    END IF
+END SUB
+
+SUB help_show_index()
+    h = help_head("PyBASIC Help - Contents")
+    h = h + "<h1>PyBASIC Help - Contents</h1>"
+    h = h + "<p class='note'>" + str(LEN(S["help_all_titles"])) + " topics &mdash; click one to read it. Source: " + html_escape(S["help_from"]) + "</p>"
+    h = h + "<table>"
+    FOR k = 0, LEN(S["help_all_titles"]) - 1 DO
+        h = h + "<tr><td><a href='help://t" + str(k) + "'>" + html_escape(S["help_all_titles"][k]) + "</a></td></tr>"
+    END FOR
+    h = h + "</table></body></html>"
+    gui.webview_load_html(help_view, h)
+    helpwin.TITLE = "PyBASIC Help"
+    S["help_hist"] = ["index"]
+    S["help_pos"] = 0
 END SUB
 
 SUB help_do_search()
-    q = help_search_box.VALUE.strip().lower()
-    S["help_titles"].clear()
-    S["help_bodies"].clear()
-    FOR k = 0, LEN(S["help_all_titles"]) - 1 DO
-        title = S["help_all_titles"][k]
-        body = S["help_all_bodies"][k]
-        IF q == "" OR title.lower().find(q) > -1 OR body.lower().find(q) > -1 THEN
-            S["help_titles"].append(title)
-            S["help_bodies"].append(body)
-        END IF
+    q = help_search_box.VALUE.strip()
+    ql = q.lower()
+    h = help_head("Help search")
+    IF q == "" THEN
+        h = h + "<h1>Search help</h1><p class='note'>Type a word in the search box to filter the topics below.</p>"
+        matches = range(LEN(S["help_all_titles"]))
+    ELSE
+        h = h + "<h1>Search: " + html_escape(q) + "</h1>"
+        matches = []
+        FOR k = 0, LEN(S["help_all_titles"]) - 1 DO
+            title = S["help_all_titles"][k]
+            body = S["help_all_bodies"][k]
+            IF title.lower().find(ql) > -1 OR body.lower().find(ql) > -1 THEN
+                matches.append(k)
+            END IF
+        END FOR
+        h = h + "<p class='note'>" + str(LEN(matches)) + " topic(s) matching '" + html_escape(q) + "'</p>"
+        set_status("Help: " + str(LEN(matches)) + " topic(s) matching '" + q + "'")
+    END IF
+    h = h + "<table>"
+    FOR k IN matches DO
+        h = h + "<tr><td><a href='help://t" + str(k) + "'>" + html_escape(S["help_all_titles"][k]) + "</a></td></tr>"
     END FOR
-    help_show_list()
-    set_status("Help: " + str(LEN(S["help_titles"])) + " topic(s) matching '" + q + "'")
-END SUB
-
-SUB help_clear_search()
-    help_search_box.VALUE = ""
-    S["help_titles"].clear()
-    S["help_bodies"].clear()
-    S["help_titles"].extend(S["help_all_titles"])
-    S["help_bodies"].extend(S["help_all_bodies"])
-    help_show_list()
+    h = h + "</table></body></html>"
+    gui.webview_load_html(help_view, h)
 END SUB
 
 SUB open_help()
@@ -869,16 +1023,17 @@ SUB open_help()
         help_add_page("GUI dialect quick reference", gui_page)
         help_add_page("Extended builtins", builtin_page)
         load_help_file()
-        S["help_titles"].extend(S["help_all_titles"])
-        S["help_bodies"].extend(S["help_all_bodies"])
     END IF
-    help_show_list()
+    IF NOT S["help_routed"] THEN
+        gui.webview_route_scheme(help_view, "help", help_navigate)
+        S["help_routed"] = TRUE
+    END IF
+    help_show_index()
     SHOW helpwin
 END SUB
 
 SUB on_help_contents()
     open_help()
-    help_clear_search()
 END SUB
 
 SUB on_help_search()
