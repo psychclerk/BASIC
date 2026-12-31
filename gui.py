@@ -2059,6 +2059,47 @@ def _child_flags(child, container_kind):
     return proportion, flag
 
 
+def _splitter_apply_split(container, children):
+    """Split a declarative SPLITTER between its first two children.
+
+    SPLIT chooses the arrangement ("horizontal" = side by side, "vertical" =
+    stacked), SASH the initial sash position in pixels, GRAVITY how the sash
+    moves when the window is resized (0.0 keeps the first pane fixed, 1.0 the
+    second), MIN_PANE the smallest pane size.  Without GRAVITY the children's
+    WEIGHT proportion decides it.
+    """
+    sp = container._tk
+    if not _is_alive(sp) or not isinstance(sp, wx.SplitterWindow):
+        return
+    if len(children) < 2:
+        return
+    a, b = children[0], children[1]
+    orient = str(container._props.get("SPLIT", "horizontal")).lower()
+    try:
+        if orient.startswith("v"):
+            _safe(sp.SplitHorizontally, a._tk, b._tk, 0)
+        else:
+            _safe(sp.SplitVertically, a._tk, b._tk, 0)
+    except (RuntimeError, Exception) as e:
+        _log.warning("splitter split: %s", e)
+        return
+    minp = container._props.get("MIN_PANE")
+    if minp is not None:
+        _safe(sp.SetMinimumPaneSize, _scale(_safe_int(minp, 20)))
+    grav = container._props.get("GRAVITY")
+    if grav is None:
+        wa = max(1, _safe_int(a._props.get("WEIGHT", 1), 1))
+        wb = max(1, _safe_int(b._props.get("WEIGHT", 1), 1))
+        grav = wa / float(wa + wb)
+    try:
+        _safe(sp.SetSashGravity, max(0.0, min(1.0, float(grav))))
+    except (RuntimeError, Exception):
+        pass
+    sash = container._props.get("SASH")
+    if sash is not None:
+        _safe(sp.SetSashPosition, _scale(_safe_int(sash)))
+
+
 def _add_child_box(sizer, child, container_kind, spacing):
     """Add a child window (already laid out if a container) to a BoxSizer."""
     proportion, flag = _child_flags(child, container_kind)
@@ -2112,6 +2153,17 @@ def _build_container_sizer(container):
             page_sizer.Add(target, 1, wx.EXPAND | wx.ALL, 0)
         except (RuntimeError, Exception) as e:
             _log.warning("TAB page add: %s", e)
+        return None
+
+    # SPLITTER: no box sizer — the two panes are managed by the splitter's
+    # sash, which the user can drag to resize the panes at any time.
+    if kind == "SPLITTER":
+        for child in children:
+            if child._kind in _CONTAINER_KINDS:
+                sub = _build_container_sizer(child)
+                if sub is not None:
+                    _safe(child._tk.SetSizer, sub)
+        _splitter_apply_split(container, children)
         return None
 
     # Build the appropriate sizer.
@@ -4294,12 +4346,154 @@ def _toolbar_default_bitmap(size=16):
         return wx.ArtProvider.GetBitmap(wx.ART_INFORMATION)
 
 
-def toolbar_add_button(h, label, callback=None, bitmap=None):
+_ICON_COLORS = {
+    "stroke": (64, 64, 64),
+    "fill": (250, 250, 250),
+    "paper": (255, 255, 255),
+    "folder": (238, 204, 110),
+    "disk": (86, 122, 190),
+    "run": (64, 156, 72),
+    "check": (64, 156, 72),
+    "stop": (200, 72, 64),
+}
+
+
+def _toolbar_icon_bitmap(name, size=16):
+    """Draw a small named glyph for toolbar buttons.
+
+    Supports the standard editor verbs (new, open, save, find, goto, refresh,
+    check, run, stop, help, undo, back, forward, home, plus, minus).  Falls
+    back to the neutral placeholder bitmap for unknown names or when drawing
+    is unavailable.
+    """
+    try:
+        s = _scale(size)
+        key = str(name).strip().lower()
+        if key == "rescan":
+            key = "refresh"
+        if key == "search":
+            key = "find"
+        if key == "contents":
+            key = "home"
+        bmp = wx.Bitmap(s, s, 32)
+        mdc = wx.MemoryDC(bmp)
+        mdc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
+        mdc.Clear()
+        r, g, b = _ICON_COLORS["stroke"]
+        mdc.SetPen(wx.Pen(wx.Colour(r, g, b), 1))
+        fr, fg, fb = _ICON_COLORS["fill"]
+        mdc.SetBrush(wx.Brush(wx.Colour(fr, fg, fb)))
+        m2 = max(2, s // 8)
+        x0, y0, x1, y1 = m2, m2, s - m2, s - m2
+        if key == "new":
+            mdc.DrawRectangle(x0, y0, x1 - x0, y1 - y0)
+            mdc.DrawLine(x0 + 2, y0 + (y1 - y0) // 3, x1 - 2, y0 + (y1 - y0) // 3)
+            mdc.DrawLine(x0 + 2, y0 + 2 * (y1 - y0) // 3, x1 - 2, y0 + 2 * (y1 - y0) // 3)
+        elif key == "open":
+            fr, fg, fb = _ICON_COLORS["folder"]
+            mdc.SetBrush(wx.Brush(wx.Colour(fr, fg, fb)))
+            mdc.DrawRectangle(x0, y0 + (y1 - y0) // 3, x1 - x0, y1 - y0 - (y1 - y0) // 3)
+            mdc.DrawRectangle(x0, y0, (x1 - x0) // 2, (y1 - y0) // 3)
+        elif key == "save":
+            fr, fg, fb = _ICON_COLORS["disk"]
+            mdc.SetBrush(wx.Brush(wx.Colour(fr, fg, fb)))
+            mdc.DrawRectangle(x0, y0, x1 - x0, y1 - y0)
+            mdc.SetBrush(wx.Brush(wx.Colour(255, 255, 255)))
+            mdc.DrawRectangle(x0 + 2, y0 + 2, x1 - x0 - 4, (y1 - y0) // 3)
+            mdc.DrawRectangle(x0 + 2, y1 - (y1 - y0) // 2, x1 - x0 - 4, (y1 - y0) // 2 - 1)
+        elif key in ("find",):
+            mdc.SetBrush(wx.Brush(wx.Colour(255, 255, 255)))
+            q = (x1 - x0) * 2 // 3
+            mdc.DrawEllipse(x0, y0, q, q)
+            mdc.DrawLine(x0 + q - 1, y0 + q - 1, x1, y1)
+        elif key == "goto":
+            mdc.DrawLine(x0, half_y(y0, y1), x1 - 2, half_y(y0, y1))
+            mdc.DrawPolygon([wx.Point(x1 - 4, half_y(y0, y1) - 3),
+                             wx.Point(x1, half_y(y0, y1)),
+                             wx.Point(x1 - 4, half_y(y0, y1) + 3)])
+        elif key == "refresh":
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            cx, cy = half_x(x0, x1), half_y(y0, y1)
+            rr = min(x1 - x0, y1 - y0) // 2
+            mdc.DrawArc(cx + rr, cy, cx - rr, cy, cx, cy)
+            mdc.DrawArc(cx - rr, cy, cx + rr, cy, cx, cy)
+            mdc.SetBrush(wx.Brush(wx.Colour(fr, fg, fb)))
+            mdc.DrawPolygon([wx.Point(cx + rr - 2, cy - 4), wx.Point(cx + rr + 3, cy),
+                             wx.Point(cx + rr - 2, cy + 4)])
+        elif key == "check":
+            rr, gg, bb = _ICON_COLORS["check"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), max(2, s // 8)))
+            mdc.DrawLine(x0, half_y(y0, y1), x0 + (x1 - x0) // 3, y1 - 1)
+            mdc.DrawLine(x0 + (x1 - x0) // 3, y1 - 1, x1, y0 + 1)
+        elif key == "run":
+            rr, gg, bb = _ICON_COLORS["run"]
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.DrawPolygon([wx.Point(x0 + 1, y0), wx.Point(x1, half_y(y0, y1)),
+                             wx.Point(x0 + 1, y1)])
+        elif key == "stop":
+            rr, gg, bb = _ICON_COLORS["stop"]
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.DrawRectangle(x0, y0, x1 - x0, y1 - y0)
+        elif key == "help":
+            mdc.SetFont(wx.Font(_scale(9), wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL,
+                                wx.FONTWEIGHT_BOLD))
+            mdc.DrawText("?", x0 + 1, y0 - 1)
+        elif key == "undo":
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            cx, cy = half_x(x0, x1), half_y(y0, y1)
+            rr = min(x1 - x0, y1 - y0) // 2
+            mdc.DrawArc(cx + rr, cy + rr // 2, cx - rr, cy + rr // 2, cx, cy + rr // 2)
+            mdc.DrawPolygon([wx.Point(cx - rr - 3, cy - 2), wx.Point(cx - rr + 2, cy - 5),
+                             wx.Point(cx - rr + 2, cy + 3)])
+        elif key == "back":
+            mdc.DrawPolygon([wx.Point(x1 - 2, half_y(y0, y1) - 4), wx.Point(x1 - 2, half_y(y0, y1) + 4),
+                             wx.Point(x0, half_y(y0, y1))])
+        elif key == "forward":
+            mdc.DrawPolygon([wx.Point(x0 + 2, half_y(y0, y1) - 4), wx.Point(x0 + 2, half_y(y0, y1) + 4),
+                             wx.Point(x1, half_y(y0, y1))])
+        elif key == "home":
+            mdc.DrawPolygon([wx.Point(half_x(x0, x1), y0), wx.Point(x1, half_y(y0, y1)),
+                             wx.Point(x0, half_y(y0, y1))])
+            mdc.DrawRectangle(x0 + 2, half_y(y0, y1), x1 - x0 - 4, y1 - half_y(y0, y1))
+        elif key == "plus":
+            mdc.DrawLine(half_x(x0, x1), y0, half_x(x0, x1), y1)
+            mdc.DrawLine(x0, half_y(y0, y1), x1, half_y(y0, y1))
+        elif key == "minus":
+            mdc.DrawLine(x0, half_y(y0, y1), x1, half_y(y0, y1))
+        else:
+            return _toolbar_default_bitmap(size)
+        mdc.SelectObject(wx.NullBitmap)
+        return bmp if bmp.IsOk() else _toolbar_default_bitmap(size)
+    except Exception:
+        return _toolbar_default_bitmap(size)
+
+
+def half_y(y0, y1):
+    return (y0 + y1) // 2
+
+
+def half_x(x0, x1):
+    return (x0 + x1) // 2
+
+
+def toolbar_icon(name, size=16):
+    """A small named toolbar glyph (see _toolbar_icon_bitmap)."""
+    return _toolbar_icon_bitmap(name, size)
+
+
+def toolbar_add_button(h, label, callback=None, bitmap=None, icon=None):
     tb = _wxof(h)
     if not _is_alive(tb):
         return None
     try:
-        bmp = _wxof(bitmap) if bitmap else _toolbar_default_bitmap()
+        if bitmap is not None:
+            bmp = _wxof(bitmap)
+        elif icon is not None:
+            bmp = _toolbar_icon_bitmap(icon)
+        else:
+            bmp = _toolbar_default_bitmap()
         if not getattr(bmp, "IsOk", lambda: False)():
             bmp = _toolbar_default_bitmap()
         mid = wx.NewIdRef()
@@ -4319,7 +4513,18 @@ def toolbar_add_separator(h):
         _safe(tb.Realize)
 
 
-def toolbar_add_toggle(h, label, callback=None):
+def toolbar_add_control(h, widget):
+    tb = _wxof(h)
+    w = _wxof(widget)
+    if _is_alive(tb) and isinstance(w, wx.Window):
+        try:
+            _safe(tb.AddControl, w)
+        except (RuntimeError, Exception) as e:
+            _log.warning("toolbar add control: %s", e)
+        _safe(tb.Realize)
+
+
+def toolbar_add_toggle(h, label, callback=None, icon=None):
     tb = _wxof(h)
     if not _is_alive(tb):
         return None
@@ -4327,7 +4532,7 @@ def toolbar_add_toggle(h, label, callback=None):
         mid = wx.NewIdRef()
         # Phoenix requires the bitmap arguments on AddCheckTool, and wxMSW
         # needs a *valid* bitmap — see _toolbar_default_bitmap().
-        bmp = _toolbar_default_bitmap()
+        bmp = _toolbar_icon_bitmap(icon) if icon else _toolbar_default_bitmap()
         tb.AddCheckTool(mid, str(label), bmp, bmp, str(label))
         if callback:
             _safe(tb.Bind, wx.EVT_TOOL, lambda e, _cb=callback: _safe_callback(_cb), id=mid)
@@ -4371,6 +4576,12 @@ def splitter_unsplit(h):
 def splitter_get_position(h):
     sp = _wxof(h)
     return _safe(sp.GetSashPosition) if _is_alive(sp) else 0
+
+
+def splitter_set_sash(h, px):
+    sp = _wxof(h)
+    if _is_alive(sp):
+        _safe(sp.SetSashPosition, _scale(_safe_int(px)))
 
 
 def splitter_on_sash_change(h, cb):
@@ -8022,6 +8233,9 @@ _HANDLE_METHODS = {
     ("STATUS_BAR", "TEXT_COLOR"): statusbar_set_text_color,
     ("SPLITTER", "SASH_GRAVITY"): splitter_sash_gravity,
     ("SPLITTER", "GET_SASH_GRAVITY"): splitter_get_sash_gravity,
+    ("SPLITTER", "SASH"): splitter_set_sash,
+    ("SPLITTER", "GRAVITY"): splitter_sash_gravity,
+    ("SPLITTER", "MIN_PANE"): splitter_min_size,
     ("SPLITTER", "IS_SPLIT"): splitter_is_split,
     ("SPLITTER", "MIN_SIZE"): splitter_min_size,
     ("SPLITTER", "GET_MIN_SIZE"): splitter_get_min_size,

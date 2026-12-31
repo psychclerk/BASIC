@@ -280,94 +280,32 @@ CREATE WINDOW ui
         END CREATE
     END CREATE
 
-    CREATE VBOX root
-        PADDING = 6
-        SPACING = 6
+    CREATE TOOLBAR tb
+    END CREATE
 
-        CREATE HBOX toolbar
-            SPACING = 6
-            CREATE BUTTON b_new
-                TEXT = "New"
-                ON CLICK DO
-                    do_new()
-                END ON
-            END CREATE
-            CREATE BUTTON b_open
-                TEXT = "Open"
-                ON CLICK DO
-                    do_open()
-                END ON
-            END CREATE
-            CREATE BUTTON b_save
-                TEXT = "Save"
-                ON CLICK DO
-                    do_save()
-                END ON
-            END CREATE
-            CREATE BUTTON b_find
-                TEXT = "Find"
-                ON CLICK DO
-                    on_find()
-                END ON
-            END CREATE
-            CREATE BUTTON b_goto
-                TEXT = "Go to"
-                ON CLICK DO
-                    do_goto()
-                END ON
-            END CREATE
-            CREATE BUTTON b_scan
-                TEXT = "Rescan"
-                ON CLICK DO
-                    scan_outline()
-                END ON
-            END CREATE
-            CREATE BUTTON b_check
-                TEXT = "Check (F6)"
-                ON CLICK DO
-                    do_syntax_check()
-                END ON
-            END CREATE
-            CREATE BUTTON b_run
-                TEXT = "Run (F5)"
-                ON CLICK DO
-                    do_run()
+    CREATE SPLITTER main
+        SPLIT = "horizontal"
+        SASH = 190
+        GRAVITY = 0.0
+        MIN_PANE = 140
+
+        CREATE VBOX navcol
+            FILL = "both"
+            CREATE LISTBOX nav
+                ITEMS = []
+                ON SELECT DO
+                    nav_jump()
                 END ON
             END CREATE
         END CREATE
 
-        CREATE HBOX main
-            SPACING = 8
-            CREATE VBOX navcol
-                SPACING = 4
-                WEIGHT = 1
-                FILL = "both"
-                CREATE LABEL l_nav
-                    TEXT = "Code Navigation"
-                    FONT = "Segoe UI 9 bold"
-                END CREATE
-                CREATE LISTBOX nav
-                    ITEMS = []
-                    ON SELECT DO
-                        nav_jump()
-                    END ON
-                END CREATE
-                CREATE LABEL l_nav_hint
-                    TEXT = "SUB / FUNCTION / CLASS - click to jump"
-                    FONT = "Segoe UI 8"
-                END CREATE
-            END CREATE
-
-            CREATE VBOX edcol
-                SPACING = 4
-                WEIGHT = 3
-                FILL = "both"
-                CREATE EDITOR ed
-                    ROWS = 30
-                    ON CHANGE DO
-                        on_edit()
-                    END ON
-                END CREATE
+        CREATE VBOX edcol
+            FILL = "both"
+            CREATE EDITOR ed
+                ROWS = 30
+                ON CHANGE DO
+                    on_edit()
+                END ON
             END CREATE
         END CREATE
     END CREATE
@@ -387,29 +325,11 @@ CREATE WINDOW helpwin
     CREATE VBOX hv
         PADDING = 6
         SPACING = 6
-        CREATE HBOX htools
-            SPACING = 6
-            CREATE BUTTON b_help_back
-                TEXT = "< Back"
-                ON CLICK DO
-                    help_go_back()
-                END ON
-            END CREATE
-            CREATE BUTTON b_help_contents
-                TEXT = "Contents"
-                ON CLICK DO
-                    help_show_index()
-                END ON
-            END CREATE
+        CREATE TOOLBAR htoolb
             CREATE ENTRY help_search_box
                 PLACEHOLDER = "search all help topics..."
+                WIDTH = 220
                 ON CHANGE DO
-                    help_do_search()
-                END ON
-            END CREATE
-            CREATE BUTTON b_hsearch
-                TEXT = "Search"
-                ON CLICK DO
                     help_do_search()
                 END ON
             END CREATE
@@ -421,6 +341,24 @@ END CREATE
 
 # ---------------------------------------------------------------- start
 HOTKEY("F6", do_syntax_check)
+
+# toolbar (ABASIC-style icon buttons): New Open Save | Find Go to | Rescan
+# Check Run; help window: Back Contents | search entry Search
+gui.toolbar_add_button(tb, "New", do_new, gui.toolbar_icon("new"))
+gui.toolbar_add_button(tb, "Open", do_open, gui.toolbar_icon("open"))
+gui.toolbar_add_button(tb, "Save", do_save, gui.toolbar_icon("save"))
+gui.toolbar_add_separator(tb)
+gui.toolbar_add_button(tb, "Find", on_find, gui.toolbar_icon("find"))
+gui.toolbar_add_button(tb, "Go to line", do_goto, gui.toolbar_icon("goto"))
+gui.toolbar_add_separator(tb)
+gui.toolbar_add_button(tb, "Rescan", scan_outline, gui.toolbar_icon("refresh"))
+gui.toolbar_add_button(tb, "Check syntax (F6)", do_syntax_check, gui.toolbar_icon("check"))
+gui.toolbar_add_button(tb, "Run (F5)", do_run, gui.toolbar_icon("run"))
+gui.toolbar_add_button(htoolb, "Back", help_go_back, gui.toolbar_icon("back"))
+gui.toolbar_add_button(htoolb, "Contents", help_show_index, gui.toolbar_icon("home"))
+gui.toolbar_add_separator(htoolb)
+gui.toolbar_add_control(htoolb, help_search_box)
+gui.toolbar_add_button(htoolb, "Search", help_do_search, gui.toolbar_icon("find"))
 
 # editor look & feel: Courier New 10, code folding margin between the line
 # numbers and the code, ABASIC-style block caret + current-line highlight

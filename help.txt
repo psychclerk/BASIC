@@ -2465,6 +2465,29 @@ SYNTAX
     gui.COLOR_DIALOG([title] [, default])
     gui.MARKDOWN_HTML(text)
 
+    CREATE SPLITTER id                 (declarative, resizable panes)
+        SPLIT = "horizontal"           "horizontal" = side by side,
+                                       "vertical" = stacked
+        SASH = 190                     initial sash position, pixels
+        GRAVITY = 0.0                  0.0 keeps pane 1 fixed on resize,
+                                       1.0 keeps pane 2 fixed; default is
+                                       derived from the children's WEIGHT
+        MIN_PANE = 140                 smallest pane size, pixels
+        CREATE <pane1> ... END CREATE
+        CREATE <pane2> ... END CREATE
+    END CREATE
+
+    gui.splitter_set_sash(sp, px)      move the sash at runtime
+    gui.splitter_get_position(sp)      current sash position
+    gui.splitter_is_split(sp)          is it currently split?
+    gui.splitter_sash_gravity(sp, g)   change the resize behaviour
+    gui.splitter_on_sash_change(sp, cb)  callback when the user drags it
+
+    gui.toolbar_icon(name)             small built-in toolbar glyph
+    gui.toolbar_add_button(tb, label, cb [, bitmap] [, icon])
+    gui.toolbar_add_toggle(tb, label [, cb] [, icon])
+    gui.toolbar_add_control(tb, widget)   put an ENTRY etc. on a toolbar
+
 DESCRIPTION
     Newer gui.py surface, usable from the declarative dialect:
 
@@ -2479,6 +2502,17 @@ DESCRIPTION
     - MARKDOWN_HTML converts a Markdown subset (headings, bold/italic,
       inline code, fenced code blocks, links, bullet lists) to HTML —
       intended for SET HTML on a WEBVIEW widget.
+    - SPLITTER: a container whose first two children become resizable
+      panes divided by a draggable sash — panes resize dynamically as
+      the user drags or as the window resizes. The panes keep their own
+      declarative layouts. See the syntax block above for the SPLIT,
+      SASH, GRAVITY and MIN_PANE properties.
+    - TOOLBAR icon buttons: gui.toolbar_icon(name) draws a small built-in
+      glyph (new, open, save, find, goto, refresh, check, run, stop,
+      help, undo, back, forward, home, plus, minus) and
+      gui.toolbar_add_button attaches it with a callback;
+      gui.toolbar_add_control embeds an existing widget (e.g. a search
+      ENTRY) on the toolbar.
 
 EXAMPLE
     CREATE WINDOW main
@@ -2487,19 +2521,34 @@ EXAMPLE
             files = main.DROPPED_FILES
             lbl.TEXT = str(LEN(files)) + " file(s) dropped"
         END ON
-        CREATE LABEL lbl
-            TEXT = "Drop files here"
+        CREATE TOOLBAR bar
         END CREATE
-        CREATE BUTTON pick
-            TEXT = "Pick a colour"
-            ON CLICK DO
-                c = gui.COLOR_DIALOG("Pick", "#ff0000")
-                IF c != NULL THEN
-                    lbl.TEXT = "You picked " + c
-                END IF
-            END ON
+        CREATE SPLITTER sp
+            SPLIT = "horizontal"
+            SASH = 180
+            GRAVITY = 0.0
+            CREATE PANEL leftp
+                CREATE LISTBOX files
+                END CREATE
+            END CREATE
+            CREATE PANEL rightp
+                CREATE EDITOR body
+                END CREATE
+                CREATE BUTTON pick
+                    TEXT = "Pick a colour"
+                    ON CLICK DO
+                        c = gui.COLOR_DIALOG("Pick", "#ff0000")
+                        IF c != NULL THEN
+                            body.SET_TEXT = c
+                        END IF
+                    END ON
+                END CREATE
+            END CREATE
         END CREATE
     END CREATE
+    gui.toolbar_add_button(bar, "Open", do_open, gui.toolbar_icon("open"))
+    gui.toolbar_add_button(bar, "Save", do_save, gui.toolbar_icon("save"))
+    SHOW main
 
 NOTES
     - DROP handlers receive no arguments; read the paths afterwards via
@@ -2507,6 +2556,9 @@ NOTES
     - Nested RUN loops are supported: a program started from inside
       another program's event handler owns only the windows it creates
       after the parent loop began.
+    - SPLITTER panes resize dynamically: drag the sash, and GRAVITY
+      decides which pane keeps its size when the window is resized
+      (GRAVITY = 0.0 pins pane 1 — e.g. a fixed-width navigation list).
 
 Related: WINDOW, WEBVIEW
 

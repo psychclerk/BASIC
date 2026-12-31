@@ -431,6 +431,7 @@
         <li><a href="#xb2-wsocket">wsocket</a></li>
         <li><a href="#xb2-print-pdf">print &rarr; pdf</a></li>
         <li><a href="#xb2-hotkey">hotkey / marks</a></li>
+        <li><a href="#xb2-gui-dialect">gui dialect additions</a></li>
       </ul>
     </div>
 
@@ -1964,6 +1965,31 @@ n = gui.editor_mark_all(ed, "TODO")
 gui.editor_set_caret_style(ed, "BLOCK")
 gui.editor_set_folding(ed, TRUE)
 gui.editor_set_current_line(ed, TRUE)</pre>
+      </div>
+
+      <div class="entry" id="xb2-gui-dialect">
+        <h2>gui dialect additions <span class="badge alias">SPLITTER TOOLBAR ON DROP</span></h2>
+        <p class="desc">Newer gui.py surface: FOCUS = TRUE gives a widget the keyboard focus. ON DROP on a WINDOW receives file drops; read the paths as a LIST via win.DROPPED_FILES. gui.COLOR_DIALOG([title] [, default]) opens a native colour picker and returns "#rrggbb" or NULL. gui.MARKDOWN_HTML(text) converts a Markdown subset to HTML for a WEBVIEW. A declarative SPLITTER makes its first two children dynamically resizable panes divided by a draggable sash: SPLIT = "horizontal" (side by side) or "vertical" (stacked), SASH = initial position in pixels, GRAVITY decides which pane keeps its size when the window resizes (0.0 pins pane 1, default from the children's WEIGHT), MIN_PANE is the smallest pane size. At runtime: gui.splitter_set_sash(sp, px), gui.splitter_get_position(sp), gui.splitter_is_split(sp), gui.splitter_sash_gravity(sp, g), gui.splitter_on_sash_change(sp, cb). Toolbars: gui.toolbar_icon(name) draws a built-in glyph (new, open, save, find, goto, refresh, check, run, stop, help, undo, back, forward, home, plus, minus), gui.toolbar_add_button(tb, label, cb [, bitmap] [, icon]) attaches it, gui.toolbar_add_toggle and gui.toolbar_add_separator work as expected and gui.toolbar_add_control(tb, widget) embeds an existing widget such as a search ENTRY on the toolbar.</p>
+        <pre class="example">CREATE WINDOW main
+    CREATE TOOLBAR bar
+    END CREATE
+    CREATE SPLITTER sp
+        SPLIT = "horizontal"
+        SASH = 180
+        GRAVITY = 0.0
+        CREATE PANEL leftp
+            CREATE LISTBOX files
+            END CREATE
+        END CREATE
+        CREATE PANEL rightp
+            CREATE EDITOR body
+            END CREATE
+        END CREATE
+    END CREATE
+END CREATE
+gui.toolbar_add_button(bar, "Open", do_open, gui.toolbar_icon("open"))
+gui.toolbar_add_button(bar, "Save", do_save, gui.toolbar_icon("save"))
+gui.splitter_set_sash(sp, 200)</pre>
       </div>
 
     </section>

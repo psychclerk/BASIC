@@ -1591,6 +1591,35 @@ SUB test_gui_drop_target()
     is_true(gui._wxof(w).GetDropTarget() != NULL, "drop target installed")
 END SUB
 
+SUB test_gui_splitter_toolbar()
+    CREATE WINDOW swin
+        WIDTH = 400
+        HEIGHT = 300
+        CREATE SPLITTER ssp
+            SPLIT = "horizontal"
+            SASH = 120
+            GRAVITY = 0.25
+            MIN_PANE = 60
+            CREATE PANEL sleft
+            END CREATE
+            CREATE PANEL sright
+            END CREATE
+        END CREATE
+    END CREATE
+    SHOW swin
+    is_true(gui.splitter_is_split(ssp), "splitter declarative auto-split")
+    eq(gui.splitter_get_sash_gravity(ssp), 0.25, "splitter gravity")
+    is_true(gui.splitter_get_min_size(ssp) >= 60, "splitter min pane")
+    gui.splitter_set_sash(ssp, 150)
+    eq(gui.splitter_get_position(ssp), 150, "splitter set sash")
+    tb = gui.toolbar(gui._wxof(swin))
+    gui.toolbar_add_button(tb, "T1", NULL, gui.toolbar_icon("run"))
+    gui.toolbar_add_toggle(tb, "T2", NULL)
+    gui.toolbar_add_separator(tb)
+    eq(tb.GetToolsCount(), 2, "toolbar icon tools added")
+    gui.window_close(swin)
+END SUB
+
 SUB gui_teardown()
     w = S["w"]
     gui.window_close(w)
@@ -1669,6 +1698,7 @@ run_test("gui_layout_helpers", test_gui_layout_helpers)
 run_test("gui_widget_generic", test_gui_widget_generic)
 run_test("gui_misc_helpers", test_gui_misc_helpers)
 run_test("gui_drop_target", test_gui_drop_target)
+run_test("gui_splitter_toolbar", test_gui_splitter_toolbar)
 run_test("gui_teardown", gui_teardown)
 
 PRINT "=========================================="
