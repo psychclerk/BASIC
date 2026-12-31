@@ -1251,7 +1251,8 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         # ITEMS = [[label, handler], ...]  (handler is a SUB reference)
         for spec in (value or []):
             if isinstance(spec, (list, tuple)) and len(spec) >= 2:
-                menu_add(handle, str(spec[0]), spec[1])
+                accel = str(spec[2]) if len(spec) >= 3 and spec[2] else None
+                menu_add(handle, str(spec[0]), spec[1], accel=accel)
             else:
                 menu_add(handle, str(spec), None)
         return
@@ -1562,6 +1563,7 @@ def _CREATE(kind, wid, parent_id=None):
                          style=wx.DEFAULT_FRAME_STYLE)
         global _main_window
         _main_window = frame
+        _bind_hotkey_hook(frame)
         _registry.register("window", frame)
         h = _WindowHandle(frame, wid, kind="WINDOW")
         _windows[wid] = h
@@ -4171,7 +4173,7 @@ def menu():
     return wx.Menu()
 
 
-def menu_add(h, label, callback=None, id=None):
+def menu_add(h, label, callback=None, id=None, accel=None):
     m = _wxof(h)
     if not _is_alive(m):
         return None
@@ -4179,7 +4181,11 @@ def menu_add(h, label, callback=None, id=None):
         mid = id if id is not None else wx.NewIdRef()
         if label == "-":
             return m.AppendSeparator()
-        item = m.Append(mid, str(label))
+        text = str(label)
+        accel_text = _parse_hotkey_combo(accel) if accel else None
+        if accel_text:
+            text = text + "\t" + accel_text
+        item = m.Append(mid, text)
         if callback and _wx_app:
             for top in wx.GetTopLevelWindows():
                 if isinstance(top, wx.Frame) and _is_alive(top):
@@ -7770,6 +7776,63 @@ def window_title_set(w, title):
 # ==================== GAP COVERAGE: HANDLE METHOD DISPATCH ====================
 # Method-style calls on widget handles (t.EXPAND_ALL(), wv.BACK(), ...).  Maps
 # (KIND, METHOD) -> module function; the handle itself is passed as first arg.
+# ==================== EDITOR FIND MARKS / CARET ====================
+
+_EDITOR_INDIC_MARK = 8
+
+
+def _editor_define_mark_indicator(e):
+    _safe(e.IndicatorSetStyle, _EDITOR_INDIC_MARK, stc.STC_INDIC_ROUNDBOX)
+    _safe(e.IndicatorSetForeground, _EDITOR_INDIC_MARK, wx.Colour(255, 200, 0))
+    _safe(e.IndicatorSetUnder, _EDITOR_INDIC_MARK, True)
+
+
+def editor_mark_all(h, pattern, case_insensitive=False):
+    """Highlight every occurrence of pattern; returns the number marked."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return 0
+    text = str(pattern)
+    if not text:
+        return 0
+    try:
+        _editor_define_mark_indicator(e)
+        _safe(e.IndicatorClearRange, 0, e.GetLength())
+        flags = 0 if case_insensitive else stc.STC_FIND_MATCHCASE
+        count = 0
+        pos = e.FindText(0, e.GetLength(), text, flags)
+        while pos >= 0 and count < 100000:
+            count += 1
+            _safe(e.IndicatorFillRange, pos, len(text))
+            pos = e.FindText(pos + len(text), e.GetLength(), text, flags)
+        return count
+    except RuntimeError:
+        return 0
+
+
+def editor_clear_marks(h):
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return
+    try:
+        _safe(e.IndicatorClearRange, 0, e.GetLength())
+    except RuntimeError:
+        pass
+
+
+def editor_set_caret_style(h, style="LINE"):
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return
+    try:
+        if str(style).upper() == "BLOCK":
+            _safe(e.SetCaretStyle, stc.STC_CARETSTYLE_BLOCK)
+        else:
+            _safe(e.SetCaretStyle, stc.STC_CARETSTYLE_LINE)
+    except RuntimeError:
+        pass
+
+
 _HANDLE_METHODS = {
     ("CANVAS", "POLYGON"): canvas_polygon,
     ("CANVAS", "CLEAR_RECT"): canvas_clear_rect,
@@ -7877,6 +7940,9 @@ _HANDLE_METHODS = {
     ("EDITOR", "SET_EOL_MODE"): editor_set_eol_mode,
     ("EDITOR", "CONVERT_EOLS"): editor_convert_eols,
     ("EDITOR", "SET_LANGUAGE"): editor_set_language,
+    ("EDITOR", "MARK_ALL"): editor_mark_all,
+    ("EDITOR", "CLEAR_MARKS"): editor_clear_marks,
+    ("EDITOR", "SET_CARET"): editor_set_caret_style,
     ("EDITOR", "SET_BOOKMARK"): editor_set_bookmark,
     ("EDITOR", "CLEAR_BOOKMARKS"): editor_clear_bookmarks,
     ("EDITOR", "SET_BREAKPOINT"): editor_set_breakpoint,
@@ -7917,6 +7983,91 @@ _HANDLE_METHODS = {
     ("SCROLLFRAME", "SCROLL_BOTTOM"): scrollarea_scroll_bottom,
     ("PANEL", "CLEAR"): panel_clear,
 }
+
+
+# ==================== HOTKEYS ====================
+
+_HOTKEY_BINDINGS = []
+_HOTKEY_KEY_NAMES = {
+    wx.WXK_ESCAPE: "ESC", wx.WXK_DELETE: "DEL", wx.WXK_BACK: "BACK",
+    wx.WXK_RETURN: "ENTER", wx.WXK_TAB: "TAB", wx.WXK_SPACE: "SPACE",
+    wx.WXK_INSERT: "INS", wx.WXK_HOME: "HOME", wx.WXK_END: "END",
+    wx.WXK_PAGEUP: "PAGEUP", wx.WXK_PAGEDOWN: "PAGEDOWN",
+    wx.WXK_LEFT: "LEFT", wx.WXK_RIGHT: "RIGHT",
+    wx.WXK_UP: "UP", wx.WXK_DOWN: "DOWN",
+}
+
+
+def _parse_hotkey_combo(combo):
+    """Normalise a hotkey string like "CTRL+SHIFT+S" or "F5" to wx's
+    accelerator form ("Ctrl+Shift+S").  Returns None when unparseable."""
+    parts = [p.strip().upper() for p in str(combo).split("+") if p.strip()]
+    mods = []
+    key = None
+    for p in parts:
+        if p in ("CTRL", "CONTROL"):
+            mods.append("Ctrl")
+        elif p == "ALT":
+            mods.append("Alt")
+        elif p == "SHIFT":
+            mods.append("Shift")
+        else:
+            key = p
+    if key is None:
+        return None
+    return "".join(m + "+" for m in mods) + key
+
+
+def _wx_key_name(key_code):
+    if 32 <= key_code < 127:
+        return chr(key_code).upper()
+    if wx.WXK_F1 <= key_code <= wx.WXK_F24:
+        return "F" + str(key_code - wx.WXK_F1 + 1)
+    return _HOTKEY_KEY_NAMES.get(key_code, "")
+
+
+def _hotkey_char_hook(event):
+    try:
+        key_code = event.GetUnicodeKey()
+        if key_code == wx.WXK_NONE:
+            key_code = event.GetKeyCode()
+        mods = event.GetModifiers()
+        parts = []
+        if mods & wx.MOD_CONTROL:
+            parts.append("Ctrl")
+        if mods & wx.MOD_ALT:
+            parts.append("Alt")
+        if mods & wx.MOD_SHIFT:
+            parts.append("Shift")
+        name = _wx_key_name(key_code)
+        if name:
+            combo = "+".join(parts + [name])
+            for accel, cb in list(_HOTKEY_BINDINGS):
+                if accel == combo:
+                    _safe_callback(cb)
+                    return
+    except Exception:
+        pass
+    event.Skip()
+
+
+def _bind_hotkey_hook(win):
+    if win is not None and _is_alive(win) and _HOTKEY_BINDINGS:
+        _safe(win.Bind, wx.EVT_CHAR_HOOK, _hotkey_char_hook)
+
+
+def hotkey(combo, callback):
+    """Register an application-wide keyboard shortcut, e.g. HOTKEY("CTRL+S", sub)."""
+    accel = _parse_hotkey_combo(combo)
+    if not accel or not callable(callback):
+        return False
+    _HOTKEY_BINDINGS.append((accel, callback))
+    for top in wx.GetTopLevelWindows():
+        _bind_hotkey_hook(top)
+    return True
+
+
+HOTKEY = hotkey
 
 
 class _GuiModule:
@@ -8169,11 +8320,16 @@ def run_gui(source, filename="<gui>"):
     _ensure_app()
 
     # 3. Build the evaluator and bind `gui` in the global env.
+    try:
+        basic.set_main_thread_dispatch(
+            lambda fn, *a: wx.CallAfter(lambda: _safe(fn, *a)))
+    except AttributeError:
+        pass
     _evaluator = basic.Evaluator()
     _evaluator.global_env.variables["gui"] = _gui_instance
     # Expose the common action helpers as no-prefix builtins so event handlers
     # can write MSG(...) / ASK(...) / CLOSE(win) instead of gui.MSG(...) etc.
-    for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR"):
+    for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR", "HOTKEY"):
         _evaluator.global_env.variables[_name] = getattr(_gui_instance, _name)
 
     # 4. Preprocess the source (CREATE -> _CREATE calls).

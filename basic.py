@@ -1510,6 +1510,12 @@ class Parser:
             parents.append(self.parse_postfix())
             while self.tokens[self.pos].tok_type == TokenType.COMMA:
                 self.pos += 1; parents.append(self.parse_postfix())
+        elif self.tokens[self.pos].tok_type == TokenType.LPAREN:
+            self.pos += 1
+            parents.append(self.parse_postfix())
+            while self.tokens[self.pos].tok_type == TokenType.COMMA:
+                self.pos += 1; parents.append(self.parse_postfix())
+            self.expect(TokenType.RPAREN)
         methods = []; class_assignments = []; self.skip_newlines()
         tokens = self.tokens
         while tokens[self.pos].tok_type not in (TokenType.END, TokenType.EOF):
@@ -2083,6 +2089,15 @@ class Evaluator:
         def builtin_format(*args, **kwargs):
             return format(*args, **kwargs)
         def builtin_hex_(*args): return hex(*args)
+        def builtin_task_run(task_id, target, *args):
+            script_env = getattr(self, '_script_env', None) or self.global_env
+            try:
+                func = script_env.get(str(target))
+            except NameError:
+                func = None
+            if not callable(func):
+                raise TypeError_(f"TASK_RUN: no SUB or FUNCTION named '{target}'")
+            return _start_task(self, task_id, func, list(args))
         env.variables.update({
             'print': builtin_print, 'input': builtin_input, 'len': builtin_len,
             'type': builtin_type, 'int': builtin_int, 'float': builtin_float,
@@ -2094,6 +2109,7 @@ class Evaluator:
             'dict': builtin_dict, 'set': builtin_set, 'ord': builtin_ord, 'chr': builtin_chr,
             'hex': builtin_hex, 'bin': builtin_bin, 'round': builtin_round,
             'isinstance': builtin_isinstance, 'issubclass': builtin_issubclass,
+            'task_run': builtin_task_run,
             'hasattr': builtin_hasattr, 'getattr': builtin_getattr,
             'callable': builtin_callable, 'iter': builtin_iter, 'next': builtin_next,
             'id': builtin_id, 'hash': builtin_hash, 'repr': builtin_repr,
@@ -2625,7 +2641,13 @@ class Evaluator:
                             pass
                     if exc_cls is None:
                         raise NameError_(f"unknown exception type: {exc_type_name}")
-                    if isinstance(exc, exc_cls):
+                    # CATCH Exception (PyLuaException) also matches raw Python
+                    # exceptions from interop (e.g. basic.ParseError); loop
+                    # control-flow signals are never user-catchable.
+                    match_cls = Exception if exc_cls is PyLuaException else exc_cls
+                    if (isinstance(exc, match_cls)
+                            and not isinstance(exc, (BreakSignal, ContinueSignal,
+                                                     ReturnSignal))):
                         # Execute catch body in the enclosing env so that
                         # assignments (e.g. `caught = TRUE`) are visible
                         # after the TRY block. Save/restore var_name to
@@ -2697,6 +2719,12 @@ class Evaluator:
     def _eval_pass(self, node, env): return None
     def _eval_await(self, node, env):
         value = self.evaluate(node.expr, env)
+        # A STRING naming a background task (TASK_RUN) awaits that task.
+        if isinstance(value, str):
+            with _TASKS_LOCK:
+                known = value in _TASKS
+            if known:
+                return _bi_await(value)
         # Resolve awaitable: if it's a coroutine, run it to completion.
         if asyncio.iscoroutine(value):
             try:
@@ -3013,7 +3041,883 @@ def _bi_date_format(date_str, fmt):
     return _parse_iso_date(date_str).strftime(str(fmt))
 
 
+
+# ==================== BACKGROUND TASKS (SEPL/ABASIC-adapted) ====================
+import threading as _threading
+import queue as _queue_mod
+
+_TASKS = {}
+_TASKS_LOCK = _threading.RLock()
+_TASK_CURRENT = _threading.local()
+_MAIN_THREAD_DISPATCH = None
+
+
+def set_main_thread_dispatch(fn):
+    """Register a callable used to run callbacks on the GUI/main thread.
+
+    gui.py installs a wx.CallAfter wrapper; without a GUI, callbacks run
+    inline on whichever thread completes the task.
+    """
+    global _MAIN_THREAD_DISPATCH
+    _MAIN_THREAD_DISPATCH = fn
+
+
+def _run_on_main_thread(fn, *args):
+    if _MAIN_THREAD_DISPATCH is not None:
+        try:
+            _MAIN_THREAD_DISPATCH(fn, *args)
+            return
+        except Exception:
+            pass
+    fn(*args)
+
+
+class _TaskCancelled(Exception):
+    pass
+
+
+def _bi_task_state(task_id):
+    with _TASKS_LOCK:
+        state = _TASKS.get(str(task_id))
+    if state is None:
+        raise RuntimeError_(f"unknown task '{task_id}'")
+    return state
+
+
+def _start_task(evaluator, task_id, func, args):
+    tid = str(task_id)
+    with _TASKS_LOCK:
+        old = _TASKS.get(tid)
+        if old is not None and old.get("started") and not old["done"]:
+            raise RuntimeError_(f"task '{tid}' is already running")
+        if old is not None and not old.get("started"):
+            state = old
+            state["started"] = True
+        else:
+            state = {"done": False, "result": None, "error": None,
+                     "cancel": _threading.Event(), "cancelled": False,
+                     "handlers": [], "started": True}
+            _TASKS[tid] = state
+
+    def worker():
+        _TASK_CURRENT.task_id = tid
+        try:
+            if evaluator is not None:
+                result = evaluator._call_pylua_function(func, list(args), {}, func.env)
+            else:
+                result = func(*args)
+            with _TASKS_LOCK:
+                state["result"] = result
+                state["done"] = True
+            _task_fire(tid, "DONE", result)
+        except _TaskCancelled:
+            with _TASKS_LOCK:
+                state["error"] = "cancelled"
+                state["cancelled"] = True
+                state["done"] = True
+            _task_fire(tid, "ERROR", "cancelled")
+        except BaseException as e:
+            with _TASKS_LOCK:
+                state["error"] = str(e)
+                state["done"] = True
+            _task_fire(tid, "ERROR", str(e))
+
+    try:
+        thread = _threading.Thread(target=worker, daemon=True)
+        state["thread"] = thread
+        thread.start()
+    except (RuntimeError, OSError) as e:
+        with _TASKS_LOCK:
+            _TASKS.pop(tid, None)
+        raise RuntimeError_(f"TASK_RUN: cannot start thread: {e}")
+    return tid
+
+
+def _task_fire(task_id, event, value):
+    with _TASKS_LOCK:
+        state = _TASKS.get(task_id)
+        if state is None:
+            return
+        handlers = list(state["handlers"])
+    for event_name, handler in handlers:
+        if event_name == event and handler is not None:
+            _run_on_main_thread(handler, value)
+
+
+def _bi_task_result(task_id):
+    state = _bi_task_state(task_id)
+    if not state["done"]:
+        raise RuntimeError_(f"task '{task_id}' is still running")
+    return state["result"]
+
+
+def _bi_task_error(task_id):
+    state = _bi_task_state(task_id)
+    return state["error"]
+
+
+def _bi_task_done(task_id):
+    return bool(_bi_task_state(task_id)["done"])
+
+
+def _bi_task_running(task_id):
+    return not bool(_bi_task_state(task_id)["done"])
+
+
+def _bi_task_cancel(task_id):
+    state = _bi_task_state(task_id)
+    state["cancel"].set()
+    return True
+
+
+def _bi_task_cancelled(task_id):
+    return bool(_bi_task_state(task_id)["cancelled"])
+
+
+def _bi_task_yield():
+    task_id = getattr(_TASK_CURRENT, "task_id", None)
+    if task_id is None:
+        return
+    with _TASKS_LOCK:
+        state = _TASKS.get(task_id)
+        cancelled = state is not None and state["cancel"].is_set()
+    if cancelled:
+        raise _TaskCancelled()
+
+
+def _bi_task_wait(task_id, seconds=30.0):
+    state = _bi_task_state(task_id)
+    thread = state.get("thread")
+    if thread is None:
+        return bool(state["done"])
+    thread.join(max(0.0, float(seconds)))
+    return bool(state["done"])
+
+
+def _bi_await(task_id, seconds=300.0):
+    state = _bi_task_state(task_id)
+    thread = state.get("thread")
+    if thread is not None:
+        thread.join(max(0.0, float(seconds)))
+    if not state["done"]:
+        raise RuntimeError_(f"task '{task_id}' did not finish within {seconds}s")
+    if state["error"] is not None:
+        raise RuntimeError_(f"task '{task_id}' failed: {state['error']}")
+    return state["result"]
+
+
+def _bi_task_on(task_id, event, handler):
+    ev = str(event).upper()
+    if ev not in ("DONE", "ERROR"):
+        raise ValueError_(f"TASK_ON event must be DONE or ERROR, not {event!r}")
+    with _TASKS_LOCK:
+        state = _TASKS.get(str(task_id))
+        if state is None:
+            state = {"done": False, "result": None, "error": None,
+                     "cancel": _threading.Event(), "cancelled": False,
+                     "handlers": [], "started": False}
+            _TASKS[str(task_id)] = state
+        state["handlers"] = state["handlers"] + [(ev, handler)]
+        fire_now = state["done"]
+        value = state["result"] if ev == "DONE" else state["error"]
+        matches = (ev == "DONE" and state["error"] is None) or \
+                  (ev == "ERROR" and state["error"] is not None)
+    if fire_now and matches and callable(handler):
+        _run_on_main_thread(handler, value)
+    return True
+
+
+def _bi_task_count():
+    with _TASKS_LOCK:
+        return sum(1 for s in _TASKS.values() if not s["done"])
+
+
+# ==================== HTTP (ABASIC-adapted) ====================
+import urllib.request as _urllib_request
+import urllib.error as _urllib_error
+
+
+def _http_options(options):
+    opts = {"timeout": 30.0, "headers": {}, "body": None}
+    if options:
+        if not isinstance(options, dict):
+            raise ValueError_("HTTP options must be a DICT")
+        if "TIMEOUT" in options:
+            opts["timeout"] = float(options["TIMEOUT"])
+        if "HEADERS" in options and options["HEADERS"]:
+            if not isinstance(options["HEADERS"], dict):
+                raise ValueError_("HTTP HEADERS option must be a DICT")
+            opts["headers"] = {str(k): str(v) for k, v in options["HEADERS"].items()}
+        if "BODY" in options:
+            opts["body"] = options["BODY"]
+    return opts
+
+
+def _http_request_raw(method, url, options):
+    opts = _http_options(options)
+    data = None
+    headers = dict(opts["headers"])
+    body = opts["body"]
+    if body is not None:
+        if isinstance(body, dict):
+            data = _json_mod.dumps(body).encode("utf-8")
+            headers.setdefault("Content-Type", "application/json")
+        else:
+            data = str(body).encode("utf-8")
+    request = _urllib_request.Request(str(url), data=data, headers=headers,
+                                      method=str(method).upper())
+    try:
+        with _urllib_request.urlopen(request, timeout=opts["timeout"]) as resp:
+            payload = resp.read()
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            return resp.status, resp_headers, payload, resp.geturl()
+    except _urllib_error.HTTPError as e:
+        payload = e.read()
+        resp_headers = {k.lower(): v for k, v in (e.headers or {}).items()}
+        return e.code, resp_headers, payload, url
+    except (OSError, ValueError, _urllib_error.URLError) as e:
+        raise RuntimeError_(f"HTTP {method} {url} failed: {e}")
+
+
+def _bi_http_get(url, options=None):
+    status, headers, payload, _ = _http_request_raw("GET", url, options)
+    if status >= 400:
+        raise RuntimeError_(f"HTTP GET {url} returned status {status}")
+    return payload.decode("utf-8", errors="replace")
+
+
+def _bi_http_post(url, body=None, options=None):
+    status, headers, payload, _ = _http_request_raw("POST", url, options)
+    if status >= 400:
+        raise RuntimeError_(f"HTTP POST {url} returned status {status}")
+    return payload.decode("utf-8", errors="replace")
+
+
+def _bi_http_request(method, url, options=None):
+    status, headers, payload, final_url = _http_request_raw(method, url, options)
+    return {"status": status, "headers": headers,
+            "body": payload.decode("utf-8", errors="replace"), "url": final_url}
+
+
+def _bi_http_download(url, path, options=None):
+    status, headers, payload, _ = _http_request_raw("GET", url, options)
+    if status >= 400:
+        raise RuntimeError_(f"HTTP GET {url} returned status {status}")
+    with open(str(path), "wb") as fh:
+        fh.write(payload)
+    return len(payload)
+
+
+# ==================== CONFIG (persistent per-user settings) ====================
+_CONFIG_STATE = {"app": None, "data": None, "path": None}
+
+
+def _config_path(app):
+    if sys.platform.startswith("win"):
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "pybasic", str(app) + ".json")
+
+
+def _config_load():
+    path = _CONFIG_STATE["path"]
+    if path is not None and os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                _CONFIG_STATE["data"] = _json_mod.load(fh)
+        except (OSError, ValueError):
+            _CONFIG_STATE["data"] = {}
+    else:
+        _CONFIG_STATE["data"] = {}
+
+
+def _config_save():
+    path = _CONFIG_STATE["path"]
+    if path is None:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        _json_mod.dump(_CONFIG_STATE["data"], fh, indent=2)
+
+
+def _bi_config_use(app):
+    _CONFIG_STATE["app"] = str(app)
+    _CONFIG_STATE["path"] = _config_path(app)
+    _config_load()
+    return True
+
+
+def _bi_config_set(key, value):
+    if _CONFIG_STATE["app"] is None:
+        raise RuntimeError_("no config store selected (use CONFIG_USE first)")
+    _CONFIG_STATE["data"][str(key)] = value
+    _config_save()
+    return True
+
+
+def _bi_config_get(key, default=None):
+    if _CONFIG_STATE["app"] is None:
+        raise RuntimeError_("no config store selected (use CONFIG_USE first)")
+    return _CONFIG_STATE["data"].get(str(key), default)
+
+
+def _bi_config_has(key):
+    if _CONFIG_STATE["app"] is None:
+        raise RuntimeError_("no config store selected (use CONFIG_USE first)")
+    return str(key) in _CONFIG_STATE["data"]
+
+
+def _bi_config_delete(key):
+    if _CONFIG_STATE["app"] is None:
+        raise RuntimeError_("no config store selected (use CONFIG_USE first)")
+    existed = str(key) in _CONFIG_STATE["data"]
+    if existed:
+        _CONFIG_STATE["data"].pop(str(key))
+        _config_save()
+    return existed
+
+
+# ==================== PROCESSES ====================
+import subprocess as _subprocess
+
+_PROC_JOBS = {}
+_PROC_LOCK = _threading.RLock()
+
+
+def _proc_cmd(cmd, args):
+    return [str(cmd)] + [str(a) for a in (args or [])]
+
+
+def _bi_process_output(cmd, args=None, timeout=120.0):
+    try:
+        result = _subprocess.run(_proc_cmd(cmd, args),
+                                 capture_output=True, text=True,
+                                 timeout=float(timeout))
+        return result.stdout
+    except _subprocess.TimeoutExpired:
+        raise RuntimeError_(f"PROCESS_OUTPUT timed out after {timeout}s")
+    except OSError as e:
+        raise RuntimeError_(f"PROCESS_OUTPUT failed: {e}")
+
+
+def _bi_process_run(cmd, args=None, timeout=120.0):
+    try:
+        result = _subprocess.run(_proc_cmd(cmd, args), timeout=float(timeout))
+        return result.returncode
+    except OSError as e:
+        raise RuntimeError_(f"PROCESS_RUN failed: {e}")
+
+
+def _bi_process_start(cmd, args=None):
+    try:
+        proc = _subprocess.Popen(_proc_cmd(cmd, args),
+                                 stdout=_subprocess.PIPE,
+                                 stderr=_subprocess.STDOUT, text=True)
+    except OSError as e:
+        raise RuntimeError_(f"PROCESS_START failed: {e}")
+    job_id = str(id(proc))
+    lines = _queue_mod.Queue()
+
+    def reader():
+        try:
+            for line in proc.stdout:
+                lines.put(line.rstrip("\n"))
+        except Exception:
+            pass
+        lines.put(None)
+
+    _threading.Thread(target=reader, daemon=True).start()
+    with _PROC_LOCK:
+        _PROC_JOBS[job_id] = {"proc": proc, "lines": lines}
+    return job_id
+
+
+def _bi_process_done(job_id):
+    with _PROC_LOCK:
+        job = _PROC_JOBS.get(str(job_id))
+    if job is None:
+        raise RuntimeError_(f"unknown process job '{job_id}'")
+    return job["proc"].poll() is not None
+
+
+def _bi_process_readline(job_id):
+    with _PROC_LOCK:
+        job = _PROC_JOBS.get(str(job_id))
+    if job is None:
+        raise RuntimeError_(f"unknown process job '{job_id}'")
+    try:
+        return job["lines"].get_nowait()
+    except _queue_mod.Empty:
+        return None
+
+
+def _bi_process_result(job_id, timeout=120.0):
+    with _PROC_LOCK:
+        job = _PROC_JOBS.get(str(job_id))
+    if job is None:
+        raise RuntimeError_(f"unknown process job '{job_id}'")
+    try:
+        return job["proc"].wait(timeout=float(timeout))
+    except _subprocess.TimeoutExpired:
+        raise RuntimeError_(f"PROCESS_RESULT timed out after {timeout}s")
+
+
+# ==================== REGEX ====================
+import re as _re2
+
+
+def _bi_regex_match(pattern, text):
+    return _re2.match(str(pattern), str(text)) is not None
+
+
+def _bi_regex_find(pattern, text, group=0):
+    m = _re2.search(str(pattern), str(text))
+    if m is None:
+        return None
+    try:
+        return m.group(int(group))
+    except (IndexError, ValueError):
+        raise ValueError_(f"REGEX_FIND: no group {group} in pattern")
+
+
+def _bi_regex_findall(pattern, text):
+    return _re2.findall(str(pattern), str(text))
+
+
+def _bi_regex_replace(pattern, repl, text):
+    return _re2.sub(str(pattern), str(repl), str(text))
+
+
+# ==================== ZIP ====================
+import zipfile as _zipfile
+
+
+def _bi_zip_create(zip_path, file_path):
+    if os.path.exists(str(zip_path)):
+        os.remove(str(zip_path))
+    with _zipfile.ZipFile(str(zip_path), "w", _zipfile.ZIP_DEFLATED) as z:
+        z.write(str(file_path), os.path.basename(str(file_path)))
+    return True
+
+
+def _bi_zip_add(zip_path, file_path):
+    with _zipfile.ZipFile(str(zip_path), "a", _zipfile.ZIP_DEFLATED) as z:
+        z.write(str(file_path), os.path.basename(str(file_path)))
+    return True
+
+
+def _bi_zip_list(zip_path):
+    with _zipfile.ZipFile(str(zip_path), "r") as z:
+        return list(z.namelist())
+
+
+def _bi_zip_extract(zip_path, folder):
+    os.makedirs(str(folder), exist_ok=True)
+    with _zipfile.ZipFile(str(zip_path), "r") as z:
+        z.extractall(str(folder))
+    return True
+
+
+# ==================== PASSWORD STRENGTH ====================
+def _password_classes(pw):
+    pw = str(pw)
+    has_lower = any(c.islower() for c in pw)
+    has_upper = any(c.isupper() for c in pw)
+    has_digit = any(c.isdigit() for c in pw)
+    has_other = any(not c.isalnum() for c in pw)
+    return sum(1 for present in (has_lower, has_upper, has_digit, has_other) if present)
+
+
+def _bi_password_strength(pw):
+    pw = str(pw)
+    if not pw:
+        return 0
+    score = min(40, len(pw) * 4) + (_password_classes(pw) - 1) * 20
+    return min(100, score)
+
+
+def _bi_password_label(pw):
+    score = _bi_password_strength(pw)
+    if score >= 85:
+        return "VERY STRONG"
+    if score >= 65:
+        return "STRONG"
+    if score >= 45:
+        return "MEDIUM"
+    if score >= 25:
+        return "WEAK"
+    return "VERY WEAK"
+
+
+def _bi_password_valid(pw, min_length=8):
+    pw = str(pw)
+    if len(pw) < int(min_length):
+        return False
+    return _password_classes(pw) >= 3
+
+
+# ==================== TYPE PREDICATES / CLASSIC NUMERIC & STRING BUILTINS ====
+def _bi_is_null(value):
+    return value is None
+
+
+def _bi_is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _bi_is_string(value):
+    return isinstance(value, str)
+
+
+def _bi_is_boolean(value):
+    return isinstance(value, bool)
+
+
+def _bi_is_list(value):
+    return isinstance(value, list)
+
+
+def _bi_is_dict(value):
+    return isinstance(value, dict)
+
+
+def _bi_rnd(n=None):
+    import random as _random
+    if n is None:
+        return _random.random()
+    return _random.random() * float(n)
+
+
+def _bi_sqr(x):
+    import math as _math
+    try:
+        return _math.sqrt(float(x))
+    except ValueError:
+        raise ValueError_("SQR of a negative number")
+
+
+def _bi_log(x):
+    import math as _math
+    try:
+        return _math.log10(float(x))
+    except ValueError:
+        raise ValueError_("LOG of a non-positive number")
+
+
+def _bi_ln(x):
+    import math as _math
+    try:
+        return _math.log(float(x))
+    except ValueError:
+        raise ValueError_("LN of a non-positive number")
+
+
+def _bi_left(text, n):
+    return str(text)[:max(0, int(n))]
+
+
+def _bi_right(text, n):
+    s = str(text)
+    n = max(0, int(n))
+    return s[len(s) - n:] if n <= len(s) else s
+
+
+def _bi_mid(text, start, length=None):
+    s = str(text)
+    start = int(start)
+    if start < 1:
+        raise ValueError_("MID start is 1-based")
+    if length is None:
+        return s[start - 1:]
+    return s[start - 1:start - 1 + max(0, int(length))]
+
+
+def _bi_instr(text, sub, start=1):
+    idx = str(text).find(str(sub), max(0, int(start) - 1))
+    return idx + 1 if idx >= 0 else 0
+
+
+def _bi_upper(text):
+    return str(text).upper()
+
+
+def _bi_lower(text):
+    return str(text).lower()
+
+
+# ==================== WEBSOCKET CLIENT (ABASIC-adapted) ====================
+import socket as _socket
+import struct as _struct
+import base64 as _base64
+
+_WSOCKETS = {}
+_WSOCK_LOCK = _threading.RLock()
+
+
+def _ws_parse_url(url):
+    m = _re2.match(r"^(ws|wss)://([^/:]+)(?::(\d+))?(/.*)?$", str(url))
+    if not m:
+        raise ValueError_(f"invalid websocket URL: {url!r}")
+    scheme, host, port, path = m.groups()
+    secure = scheme == "wss"
+    return secure, host, int(port or (443 if secure else 80)), path or "/"
+
+
+def _ws_recv_exact(sock, count):
+    chunks = b""
+    while len(chunks) < count:
+        chunk = sock.recv(count - len(chunks))
+        if not chunk:
+            raise ConnectionError("websocket closed by peer")
+        chunks += chunk
+    return chunks
+
+
+def _ws_read_frame(sock):
+    header = _ws_recv_exact(sock, 2)
+    opcode = header[0] & 0x0F
+    length = header[1] & 0x7F
+    if length == 126:
+        length = _struct.unpack(">H", _ws_recv_exact(sock, 2))[0]
+    elif length == 127:
+        length = _struct.unpack(">Q", _ws_recv_exact(sock, 8))[0]
+    payload = _ws_recv_exact(sock, length) if length else b""
+    return opcode, payload
+
+
+def _bi_wsocket_open(name, url):
+    name = str(name)
+    secure, host, port, path = _ws_parse_url(url)
+    try:
+        sock = _socket.create_connection((host, port), timeout=10)
+        if secure:
+            import ssl as _ssl
+            sock = _ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        key = _base64.b64encode(os.urandom(16)).decode()
+        handshake = ("GET " + path + " HTTP/1.1\r\n"
+                     "Host: " + host + ":" + str(port) + "\r\n"
+                     "Upgrade: websocket\r\n"
+                     "Connection: Upgrade\r\n"
+                     "Sec-WebSocket-Key: " + key + "\r\n"
+                     "Sec-WebSocket-Version: 13\r\n\r\n")
+        sock.sendall(handshake.encode())
+        response = b""
+        while "\r\n\r\n" not in response.decode("latin-1"):
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("handshake aborted")
+            response += chunk
+        head = response.decode("latin-1").split("\r\n\r\n", 1)[0]
+        if " 101 " not in head.splitlines()[0] + " ":
+            raise ConnectionError("handshake rejected: " + head.splitlines()[0])
+        rest = response.split(b"\r\n\r\n", 1)[1]
+        with _WSOCK_LOCK:
+            _WSOCKETS[name] = {"sock": sock, "buffer": rest, "open": True}
+        return True
+    except (OSError, ConnectionError, ImportError) as e:
+        raise RuntimeError_(f"WSOCKET.OPEN failed: {e}")
+
+
+def _bi_wsocket_send(name, text):
+    with _WSOCK_LOCK:
+        ws = _WSOCKETS.get(str(name))
+    if ws is None or not ws["open"]:
+        raise RuntimeError_(f"websocket '{name}' is not open")
+    payload = str(text).encode("utf-8")
+    header = bytes([0x81])
+    n = len(payload)
+    if n < 126:
+        header += bytes([0x80 | n])
+    elif n < 65536:
+        header += bytes([0x80 | 126]) + _struct.pack(">H", n)
+    else:
+        header += bytes([0x80 | 127]) + _struct.pack(">Q", n)
+    mask = os.urandom(4)
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    try:
+        ws["sock"].sendall(header + mask + masked)
+    except OSError as e:
+        ws["open"] = False
+        raise RuntimeError_(f"WSOCKET.SEND failed: {e}")
+    return True
+
+
+def _bi_wsocket_recv(name, timeout=30.0):
+    with _WSOCK_LOCK:
+        ws = _WSOCKETS.get(str(name))
+    if ws is None:
+        raise RuntimeError_(f"websocket '{name}' is not open")
+    sock = ws["sock"]
+    sock.settimeout(max(0.0, float(timeout)))
+    try:
+        if ws["buffer"]:
+            header2 = ws["buffer"][:2]
+            ws["buffer"] = b""
+            # parse buffered frame (rare); fall back to direct reads
+            opcode = header2[0] & 0x0F
+            length = header2[1] & 0x7F
+            payload = _ws_recv_more(sock, length)
+            return _ws_text(opcode, payload)
+        opcode, payload = _ws_read_frame(sock)
+        return _ws_text(opcode, payload)
+    except ConnectionError:
+        ws["open"] = False
+        raise RuntimeError_(f"websocket '{name}' closed by peer")
+    except _socket.timeout:
+        return None
+
+
+def _ws_recv_more(sock, count):
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise ConnectionError("websocket closed by peer")
+        data += chunk
+    return data
+
+
+def _ws_text(opcode, payload):
+    if opcode == 0x8:
+        raise ConnectionError("websocket closed by peer")
+    if opcode == 0x9:
+        return None
+    return payload.decode("utf-8", errors="replace")
+
+
+def _bi_wsocket_opened(name):
+    with _WSOCK_LOCK:
+        ws = _WSOCKETS.get(str(name))
+    return bool(ws and ws["open"])
+
+
+def _bi_wsocket_close(name):
+    with _WSOCK_LOCK:
+        ws = _WSOCKETS.pop(str(name), None)
+    if ws is None:
+        return False
+    try:
+        ws["sock"].close()
+    except OSError:
+        pass
+    ws["open"] = False
+    return True
+
+
+def _bi_wsocket_count():
+    with _WSOCK_LOCK:
+        return sum(1 for ws in _WSOCKETS.values() if ws["open"])
+
+
+# ==================== PRINT MODULE (reports + PDF) ====================
+_PRINT_BUFFER = {"pages": [[]], "page": 0}
+
+
+def _bi_print_text(line=""):
+    _PRINT_BUFFER["pages"][_PRINT_BUFFER["page"]].append(str(line))
+    return True
+
+
+def _bi_print_pagebreak():
+    _PRINT_BUFFER["pages"].append([])
+    _PRINT_BUFFER["page"] += 1
+    return True
+
+
+def _bi_print_clear():
+    _PRINT_BUFFER["pages"] = [[]]
+    _PRINT_BUFFER["page"] = 0
+    return True
+
+
+def _pdf_escape(text):
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _bi_print_pdfsave(path, title="Report"):
+    pages = _PRINT_BUFFER["pages"]
+    objects = []
+    page_obj_ids = []
+    content_obj_ids = []
+    n_pages = max(1, len(pages))
+    # object ids: 1=catalog, 2=pages, 3=font, then per page: content, page
+    for i in range(n_pages):
+        content_obj_ids.append(4 + i * 2)
+        page_obj_ids.append(5 + i * 2)
+    catalog_id = 1
+    pages_id = 2
+    font_id = 3
+    objects.append((catalog_id, f"<< /Type /Catalog /Pages {pages_id} 0 R >>"))
+    kids = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+    objects.append((pages_id, f"<< /Type /Pages /Kids [{kids}] /Count {n_pages} >>"))
+    objects.append((font_id, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"))
+    for i, lines in enumerate(pages):
+        y = 792 - 60
+        parts = []
+        for line in lines:
+            parts.append("BT /F1 10 Tf 50 " + str(y) + " Td (" + _pdf_escape(line) + ") Tj ET")
+            y -= 14
+        stream = "\n".join(parts)
+        objects.append((content_obj_ids[i],
+                        f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"))
+        objects.append((page_obj_ids[i],
+                        f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 612 792] "
+                        f"/Resources << /Font << /F1 {font_id} 0 R >> >> "
+                        f"/Contents {content_obj_ids[i]} 0 R >>"))
+    import io as _io
+    out = _io.BytesIO()
+    out.write(b"%PDF-1.4\n")
+    offsets = {}
+    for obj_id, body in objects:
+        offsets[obj_id] = out.tell()
+        out.write(f"{obj_id} 0 obj\n{body}\nendobj\n".encode("latin-1", "replace"))
+    xref_pos = out.tell()
+    max_id = max(offsets)
+    out.write(f"xref\n0 {max_id + 1}\n".encode())
+    out.write(b"0000000000 65535 f \n")
+    for obj_id in range(1, max_id + 1):
+        out.write(f"{offsets.get(obj_id, 0):010d} 00000 n \n".encode())
+    out.write(f"trailer\n<< /Size {max_id + 1} /Root {catalog_id} 0 R "
+              f"/Info << /Title ({_pdf_escape(str(title))}) >> >>\n"
+              f"startxref\n{xref_pos}\n%%EOF\n".encode("latin-1", "replace"))
+    with open(str(path), "wb") as fh:
+        fh.write(out.getvalue())
+    return n_pages
+
+
+# ==================== EXTENDED BUILTINS REGISTRY ====================
 EXTENDED_BUILTINS = {
+    'task_result': _bi_task_result, 'task_error': _bi_task_error,
+    'task_done': _bi_task_done, 'task_running': _bi_task_running,
+    'task_cancel': _bi_task_cancel, 'task_cancelled': _bi_task_cancelled,
+    'task_wait': _bi_task_wait, 'task_count': _bi_task_count,
+    'task_yield': _bi_task_yield, 'task_on': _bi_task_on,
+    'http_get': _bi_http_get, 'http_post': _bi_http_post,
+    'http_request': _bi_http_request, 'http_download': _bi_http_download,
+    'config_use': _bi_config_use, 'config_set': _bi_config_set,
+    'config_get': _bi_config_get, 'config_has': _bi_config_has,
+    'config_delete': _bi_config_delete,
+    'process_output': _bi_process_output, 'process_run': _bi_process_run,
+    'process_start': _bi_process_start, 'process_done': _bi_process_done,
+    'process_readline': _bi_process_readline, 'process_result': _bi_process_result,
+    'regex_match': _bi_regex_match, 'regex_find': _bi_regex_find,
+    'regex_findall': _bi_regex_findall, 'regex_replace': _bi_regex_replace,
+    'zip_create': _bi_zip_create, 'zip_add': _bi_zip_add,
+    'zip_list': _bi_zip_list, 'zip_extract': _bi_zip_extract,
+    'password_strength': _bi_password_strength, 'password_label': _bi_password_label,
+    'password_valid': _bi_password_valid,
+    'is_null': _bi_is_null, 'is_number': _bi_is_number,
+    'is_string': _bi_is_string, 'is_boolean': _bi_is_boolean,
+    'is_list': _bi_is_list, 'is_dict': _bi_is_dict,
+    'rnd': _bi_rnd, 'sqr': _bi_sqr, 'log': _bi_log, 'ln': _bi_ln,
+    'left': _bi_left, 'right': _bi_right, 'mid': _bi_mid,
+    'instr': _bi_instr, 'upper': _bi_upper, 'lower': _bi_lower,
+    'wsocket_open': _bi_wsocket_open, 'wsocket_send': _bi_wsocket_send,
+    'wsocket_recv': _bi_wsocket_recv, 'wsocket_opened': _bi_wsocket_opened,
+    'wsocket_close': _bi_wsocket_close, 'wsocket_count': _bi_wsocket_count,
+    'print_text': _bi_print_text, 'print_pagebreak': _bi_print_pagebreak,
+    'print_clear': _bi_print_clear, 'print_pdfsave': _bi_print_pdfsave,
     'open_database': _bi_open_database, 'db_close': _bi_db_close,
     'db_execute': _bi_db_execute, 'db_query': _bi_db_query,
     'db_insert': _bi_db_insert, 'db_add_column': _bi_db_add_column,
@@ -3070,6 +3974,7 @@ def run_source(source, filename="<stdin>", evaluator=None):
     parser = Parser(tokens, filename, source)
     ast = parser.parse()
     env = Environment(parent=evaluator.global_env)
+    evaluator._script_env = env
     try:
         defs, rest = hoist_definitions(ast)
         evaluator._execute_block(defs, env)
@@ -3083,11 +3988,263 @@ def run_file(path):
         source = f.read()
     return run_source(source, filename=path)
 
+# ==================== PRECOMPILED AST (--compile) ====================
+
+import json as _json_mod
+import dataclasses as _dataclasses
+
+_AST_NODE_CLASS_REGISTRY = None
+_AST_ENUM_REGISTRY = None
+
+
+def _ensure_ast_registries():
+    global _AST_NODE_CLASS_REGISTRY, _AST_ENUM_REGISTRY
+    if _AST_NODE_CLASS_REGISTRY is None:
+        _AST_NODE_CLASS_REGISTRY = {}
+        _AST_ENUM_REGISTRY = {}
+        for obj in list(globals().values()):
+            if isinstance(obj, type):
+                if obj is not Node and issubclass(obj, Node):
+                    _AST_NODE_CLASS_REGISTRY[obj.__name__] = obj
+                elif obj is not Enum and issubclass(obj, Enum):
+                    _AST_ENUM_REGISTRY[obj.__name__] = obj
+
+
+def _ast_to_json_value(value):
+    if isinstance(value, Node):
+        out = {"_node": type(value).__name__}
+        for f in _dataclasses.fields(value):
+            out[f.name] = _ast_to_json_value(getattr(value, f.name))
+        return out
+    if isinstance(value, StringPart):
+        out = {"_dc": "StringPart"}
+        for f in _dataclasses.fields(value):
+            out[f.name] = _ast_to_json_value(getattr(value, f.name))
+        return out
+    if isinstance(value, tuple):
+        return {"_tuple": [_ast_to_json_value(v) for v in value]}
+    if isinstance(value, list):
+        return [_ast_to_json_value(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _ast_to_json_value(v) for k, v in value.items()}
+    if isinstance(value, Enum):
+        return {"_enum": [type(value).__name__, value.name]}
+    return value
+
+
+def _json_value_to_ast(value):
+    if isinstance(value, dict):
+        if "_node" in value:
+            cls = _AST_NODE_CLASS_REGISTRY.get(value["_node"])
+            if cls is None:
+                raise ValueError("Unknown AST node type: %r" % (value["_node"],))
+            kwargs = {}
+            for f in _dataclasses.fields(cls):
+                if f.name in value:
+                    kwargs[f.name] = _json_value_to_ast(value[f.name])
+            return cls(**kwargs)
+        if "_tuple" in value:
+            return tuple(_json_value_to_ast(v) for v in value["_tuple"])
+        if "_dc" in value:
+            cls = globals().get(value["_dc"])
+            if cls is None or not _dataclasses.is_dataclass(cls):
+                raise ValueError("Unknown dataclass type: %r" % (value["_dc"],))
+            kwargs = {}
+            for f in _dataclasses.fields(cls):
+                if f.name in value:
+                    kwargs[f.name] = _json_value_to_ast(value[f.name])
+            return cls(**kwargs)
+        if "_enum" in value:
+            ename, member = value["_enum"]
+            return _AST_ENUM_REGISTRY[ename][member]
+        return {k: _json_value_to_ast(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_value_to_ast(v) for v in value]
+    return value
+
+
+def serialize_ast(ast):
+    """Serialize a PyBASIC AST to a JSON-safe structure."""
+    _ensure_ast_registries()
+    return _ast_to_json_value(ast)
+
+
+def compile_source_to_json(source, filename="<stdin>"):
+    lexer = Lexer(source, filename)
+    tokens = lexer.tokenize()
+    parser = Parser(tokens, filename, source)
+    ast = parser.parse()
+    return {
+        "_pybasic_ast": 1,
+        "filename": filename,
+        "ast": serialize_ast(ast),
+    }
+
+
+def compile_file(path, output=None):
+    if output is None:
+        base = path
+        for ext in (".pyb", ".bas", ".txt"):
+            if base.lower().endswith(ext):
+                base = base[:-len(ext)]
+                break
+        output = base + ".ast.json"
+    with open(path, "r", encoding="utf-8") as f:
+        source = f.read()
+    data = compile_source_to_json(source, os.path.basename(path))
+    with open(output, "w", encoding="utf-8") as f:
+        _json_mod.dump(data, f, indent=1)
+    return output
+
+
+def load_compiled_ast(path):
+    with open(path, "r", encoding="utf-8") as f:
+        data = _json_mod.load(f)
+    if not isinstance(data, dict) or data.get("_pybasic_ast") != 1:
+        raise ValueError("%s is not a PyBASIC compiled AST file" % path)
+    _ensure_ast_registries()
+    return _json_value_to_ast(data["ast"]), data.get("filename", path)
+
+
+def run_precompiled(path, evaluator=None):
+    ast, filename = load_compiled_ast(path)
+    evaluator = evaluator or Evaluator()
+    env = Environment(parent=evaluator.global_env)
+    evaluator._script_env = env
+    try:
+        defs, rest = hoist_definitions(ast)
+        evaluator._execute_block(defs, env)
+        evaluator._execute_block(rest, env)
+    except ReturnSignal:
+        pass
+    return evaluator
+
+
+def run_and_report(source, path, use_jit=False):
+    """Run source with the same top-level error reporting as the CLI."""
+    _chdir_to_script(path)
+    evaluator = Evaluator()
+    try:
+        if use_jit:
+            jit_run(source, path)
+        else:
+            run_source(source, filename=path, evaluator=evaluator)
+    except LexerError as e:
+        report_error("SyntaxError", e.message, line=e.line, col=e.col,
+                     source=source, filename=path)
+        sys.exit(1)
+    except ParseError as e:
+        report_error("SyntaxError", e.message, line=e.line, col=e.col,
+                     source=source, filename=path)
+        sys.exit(1)
+    except PyLuaException as e:
+        report_error(e.type_name, e.message, line=e.line, col=e.col,
+                     source=source, filename=path,
+                     call_stack=list(evaluator._call_stack))
+        sys.exit(1)
+    except NameError as e:
+        report_error("NameError", str(e), source=source, filename=path)
+        sys.exit(1)
+    except Exception as e:
+        report_error(type(e).__name__, str(e), source=source, filename=path,
+                     exception=e)
+        sys.exit(1)
+
+
+# ==================== BUILD (--build zipapp) ====================
+
+_ZIPAPP_MAIN_TEMPLATE = """\
+import os
+import sys
+import zipfile
+
+_ARCHIVE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _ARCHIVE)
+_parent = os.path.dirname(_ARCHIVE)
+if _parent:
+    os.chdir(_parent)
+
+import basic
+
+with zipfile.ZipFile(_ARCHIVE) as _z:
+    _source = _z.read("program.pyb").decode("utf-8")
+
+sys.argv = ["program.pyb"] + sys.argv[1:]
+basic.run_and_report(_source, "program.pyb")
+"""
+
+
+def build_executable(script_path, output=None):
+    import stat as _stat
+    script_path = os.path.abspath(script_path)
+    with open(script_path, "r", encoding="utf-8") as f:
+        source = f.read()
+    if output is None:
+        base = os.path.splitext(os.path.basename(script_path))[0]
+        output = os.path.join(os.path.dirname(script_path), base + ".pyz")
+    with open(os.path.join(INTERPRETER_DIR, "basic.py"), "rb") as f:
+        basic_src = f.read()
+    gui_src = None
+    if "IMPORT gui" in source or "IMPORT GUI" in source:
+        gui_path = os.path.join(INTERPRETER_DIR, "gui.py")
+        if os.path.isfile(gui_path):
+            with open(gui_path, "rb") as f:
+                gui_src = f.read()
+    manifest = {
+        "format": "pybasic-pyz",
+        "version": 1,
+        "program": os.path.basename(script_path),
+        "gui": gui_src is not None,
+    }
+    with open(output, "wb") as f:
+        f.write(b"#!/usr/bin/env python3\n")
+        with _zipfile.ZipFile(f, "w", _zipfile.ZIP_DEFLATED) as z:
+            z.writestr("__main__.py", _ZIPAPP_MAIN_TEMPLATE)
+            z.writestr("program.pyb", source)
+            z.writestr("basic.py", basic_src)
+            if gui_src is not None:
+                z.writestr("gui.py", gui_src)
+            z.writestr("manifest.json", _json_mod.dumps(manifest, indent=1))
+    mode = os.stat(output).st_mode
+    os.chmod(output, mode | _stat.S_IXUSR | _stat.S_IXGRP | _stat.S_IXOTH)
+    return output
+
+
+
 def main():
     args = sys.argv[1:]
     if not args:
-        print("Usage: python basic.py [--jit] <script.pyb>", file=sys.stderr)
+        print("Usage: python basic.py [--jit] <script.pyb>\n"
+              "       python basic.py --compile <script.pyb> [-o out.ast.json]\n"
+              "       python basic.py --build <script.pyb> [-o out.pyz]",
+              file=sys.stderr)
         sys.exit(2)
+    if args[0] == '--build':
+        rest = args[1:]
+        out = None
+        if '-o' in rest:
+            i = rest.index('-o')
+            out = rest[i + 1] if i + 1 < len(rest) else None
+            rest = rest[:i] + rest[i + 2:]
+        if not rest:
+            print("Usage: python basic.py --build <script.pyb> [-o out.pyz]",
+                  file=sys.stderr)
+            sys.exit(2)
+        print("Built " + build_executable(rest[0], out))
+        return
+    if args[0] == '--compile':
+        rest = args[1:]
+        out = None
+        if '-o' in rest:
+            i = rest.index('-o')
+            out = rest[i + 1] if i + 1 < len(rest) else None
+            rest = rest[:i] + rest[i + 2:]
+        if not rest:
+            print("Usage: python basic.py --compile <script.pyb> [-o out.ast.json]",
+                  file=sys.stderr)
+            sys.exit(2)
+        print("Compiled " + compile_file(rest[0], out))
+        return
     use_jit = False
     if args[0] == '--jit':
         use_jit = True
@@ -3096,6 +4253,17 @@ def main():
         print("Usage: python basic.py [--jit] <script.pyb>", file=sys.stderr)
         sys.exit(2)
     path = args[0]
+    if path.endswith('.ast.json'):
+        try:
+            run_precompiled(path)
+        except PyLuaException as e:
+            report_error(e.type_name, e.message, line=e.line, col=e.col,
+                         filename=path)
+            sys.exit(1)
+        except Exception as e:
+            report_error(type(e).__name__, str(e), filename=path, exception=e)
+            sys.exit(1)
+        return
     try:
         source = open(path, 'r', encoding='utf-8').read()
     except OSError as e:
@@ -3472,7 +4640,9 @@ class PyBasicToPythonCompiler:
         self._function_scopes = {}
         self._collect_function_scopes(stmts)
         self._scope_stack = []
-        body = self._flatten(stmts)
+        hoisted = [s for s in stmts if isinstance(s, (FunctionDef, ClassDef))]
+        rest = [s for s in stmts if not isinstance(s, (FunctionDef, ClassDef))]
+        body = self._flatten(hoisted + rest)
         module = _jit_ast.Module(body=body, type_ignores=[])
         module = _jit_ast.fix_missing_locations(module)
         self._clamp_locations(module, 1, 0)
@@ -4074,8 +5244,14 @@ def _jit_make_exception(name, *args, **kwargs):
     return py_cls(*args, **kwargs)
 
 def _jit_await(value):
-    # Match interpreter AWAIT: pass through non-coroutines; drive coroutines.
+    # Match interpreter AWAIT: string task ids block on the background task;
+    # coroutines are driven; everything else passes through.
     import asyncio as _a
+    if isinstance(value, str):
+        with _TASKS_LOCK:
+            known = value in _TASKS
+        if known:
+            return _bi_await(value)
     if _a.iscoroutine(value):
         return _a.run(value)
     return value
@@ -4210,6 +5386,18 @@ def jit_run(source, filename):
     }
     ns.update(EXTENDED_BUILTINS)
     ns.update({name.upper(): fn for name, fn in EXTENDED_BUILTINS.items()})
+
+    def _jit_task_run(task_id, target, *task_args):
+        fn = ns.get(str(target))
+        if fn is None or not callable(fn):
+            raise RuntimeError_(f"TASK_RUN: unknown SUB/FUNCTION '{target}'")
+        return _start_task(None, task_id, fn, list(task_args))
+
+    ns['task_run'] = _jit_task_run
+    ns['TASK_RUN'] = _jit_task_run
+    ns['_TASKS'] = _TASKS
+    ns['_TASKS_LOCK'] = _TASKS_LOCK
+    ns['_bi_await'] = _bi_await
 
     code = compile(full_src, filename, 'exec')
     exec(code, ns)

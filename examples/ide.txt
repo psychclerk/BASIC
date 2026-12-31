@@ -5,8 +5,12 @@
 #   - menus, toolbar buttons, Scintilla code editor (Python lexer)
 #   - Code Navigation panel: SUB / FUNCTION / CLASS / CREATE entries,
 #     click an entry to jump to its line
-#   - Find (case-insensitive, wrap-around) and Go to line
+#   - Find (case-insensitive, wrap-around) and Go to line, with Mark All
+#     highlighting of every match in the editor
 #   - Run (F5): saves the file and launches it with basic.py or gui.py
+#   - Check Syntax (F6): parses the buffer with the real basic.py lexer +
+#     parser and bookmarks the offending line on a syntax error
+#   - menu accelerators (CTRL+S save, CTRL+F find) and app-wide HOTKEYs
 #   - dirty tracking in the window title, status bar with file + line count
 #   - Help window: contents list, live search box, viewer; parses the real
 #     help.txt reference found next to the repository root, plus embedded
@@ -15,6 +19,7 @@
 # Module state lives in the S dict (mutated in place) so every SUB sees
 # the same values regardless of the dialect's local-shadowing rules.
 
+IMPORT basic
 IMPORT gui
 IMPORT subprocess
 
@@ -162,6 +167,75 @@ Dates and times:
   DATE_ADD(date, days = n)           DATE_DIFF(a, b) -> days
   DATE_FORMAT(date, "%d/%m/%Y")
 
+Background tasks (threads; TASK_RUN takes a named SUB/FUNCTION):
+  TASK_RUN("id", "subName", args...)   start a background SUB
+  AWAIT("id")                          block until finished -> result
+  TASK_RESULT("id") / TASK_ERROR("id") result / error message (or NULL)
+  TASK_DONE("id") / TASK_RUNNING("id") / TASK_CANCELLED("id") -> TRUE/FALSE
+  TASK_CANCEL("id")                    ask the task to stop at TASK_YIELD
+  TASK_ON("id", "DONE", sub)           fire sub(value) on the GUI thread
+  TASK_ON("id", "ERROR", sub)          fire sub(message) on failure
+  TASK_WAIT("id", timeout_s) -> TRUE when finished
+  TASK_COUNT() -> number of known tasks
+
+HTTP (network failures raise RuntimeError - use TRY/CATCH):
+  HTTP_GET(url) -> body                HTTP_POST(url, body) -> body
+  HTTP_REQUEST(url, options) -> {status, headers, body, url}
+     options dict keys: METHOD, BODY, HEADERS (dict), TIMEOUT (seconds)
+  HTTP_DOWNLOAD(url, path) -> TRUE on success
+  A dict/list BODY is sent as JSON automatically.
+
+Persistent settings (JSON in the user config directory):
+  CONFIG_USE("myapp")                  select the app name first
+  CONFIG_SET("key", value)             store + save
+  CONFIG_GET("key", default)           read
+  CONFIG_HAS("key") / CONFIG_DELETE("key")
+
+Processes:
+  PROCESS_RUN(["python3", "-V"]) -> output (blocking)
+  PROCESS_START("id", cmd_list)        background, line-buffered
+  PROCESS_DONE("id") -> TRUE/FALSE     PROCESS_RESULT("id") -> output
+  PROCESS_OUTPUT("id") -> output so far
+  PROCESS_READLINE("id") -> line or NULL when the stream is drained
+
+Regular expressions:
+  REGEX_MATCH(pattern, s) -> TRUE/FALSE
+  REGEX_FIND(pattern, s) -> first match or NULL
+  REGEX_FINDALL(pattern, s) -> list
+  REGEX_REPLACE(pattern, repl, s)
+
+Zip archives:
+  ZIP_CREATE(path)   ZIP_ADD(zip, name, file)
+  ZIP_LIST(zip) -> list of names
+  ZIP_EXTRACT(zip, name, dest_dir)
+
+Passwords:
+  PASSWORD_STRENGTH(s) -> 0..100       PASSWORD_LABEL(s) -> text label
+  PASSWORD_VALID(s, min_len) -> TRUE/FALSE
+
+Type predicates: IS_NULL, IS_NUMBER, IS_STRING, IS_BOOLEAN, IS_LIST,
+IS_DICT (all take one value; IS_NUMBER is FALSE for booleans).
+Math: RND()  SQR(x)  LOG(x) (base 10)  LN(x)
+Classic strings: LEFT(s, n)  RIGHT(s, n)  MID(s, start, n)  INSTR(s, sub)
+  UPPER(s)  LOWER(s)
+
+WebSockets (client; failures raise RuntimeError):
+  WSOCKET_OPEN(name, url) -> TRUE      WSOCKET_SEND(name, text)
+  WSOCKET_RECV(name, timeout_s) -> message or NULL on timeout
+  WSOCKET_OPENED(name) -> TRUE/FALSE   WSOCKET_CLOSE(name)
+  WSOCKET_COUNT() -> number of open sockets
+
+Printed reports -> PDF (Courier, US Letter):
+  PRINT_TEXT("line")   PRINT_PAGEBREAK()   PRINT_CLEAR()
+  PRINT_PDFSAVE(path, title) -> page count
+
+Editor and shortcuts (gui.*): gui.editor_mark_all(ed, pattern, ci) marks
+every match (returns the count), gui.editor_clear_marks(ed) clears them,
+gui.editor_set_caret_style(ed, "BLOCK") block caret,
+gui.editor_set_bookmark(ed, line).  App-wide shortcut keys:
+HOTKEY("CTRL+S", sub).  Menu accelerators:
+ITEMS = [["Save", sub, "CTRL+S"]].
+
 Classic builtins: PRINT, INPUT, LEN, TYPE, INT, FLOAT, STR, BOOL, ABS,
 MIN, MAX, SUM, RANGE, ENUMERATE, ZIP, MAP, FILTER, SORTED, REVERSED,
 ORD, CHR, HEX, BIN, ROUND, ISINSTANCE, ISSUBCLASS, CALLABLE, HASATTR,
@@ -180,15 +254,15 @@ CREATE WINDOW ui
     CREATE MENUBAR menus
         CREATE MENU mfile
             TITLE = "File"
-            ITEMS = [["New", m_new], ["Open...", m_open], ["Save", m_save], ["Save As...", m_saveas], ["Quit", m_exit]]
+            ITEMS = [["New", m_new], ["Open...", m_open], ["Save", m_save, "CTRL+S"], ["Save As...", m_saveas], ["Quit", m_exit]]
         END CREATE
         CREATE MENU medit
             TITLE = "Edit"
-            ITEMS = [["Undo", edit_undo], ["Select All", edit_select_all], ["Find...", m_find], ["Find Next", on_find_next], ["Go to line...", do_goto]]
+            ITEMS = [["Undo", edit_undo], ["Select All", edit_select_all], ["Find...", m_find, "CTRL+F"], ["Find Next", on_find_next], ["Go to line...", do_goto]]
         END CREATE
         CREATE MENU mrun
             TITLE = "Run"
-            ITEMS = [["Run (F5)", m_run]]
+            ITEMS = [["Run (F5)", m_run], ["Check Syntax (F6)", m_check]]
         END CREATE
         CREATE MENU mhelp
             TITLE = "Help"
@@ -330,6 +404,7 @@ CREATE WINDOW helpwin
 END CREATE
 
 # ---------------------------------------------------------------- start
+HOTKEY("F6", do_syntax_check)
 SHOW ui
 do_new()
 set_status("Ready - F5 runs the program, F1 opens help, Help menu for the full reference")
@@ -485,6 +560,7 @@ SUB on_find()
     END IF
     S["find_last"] = needle
     S["find_pos"] = 0
+    gui.editor_mark_all(ed, needle)
     find_from(0)
 END SUB
 
@@ -552,6 +628,39 @@ SUB do_save_as()
     S["cur_path"] = path
     write_text_file(path, ed.VALUE)
     mark_clean()
+END SUB
+
+# ---------------------------------------------------------------- syntax check
+SUB do_syntax_check()
+    text = ed.VALUE
+    IF text.strip() == "" THEN
+        set_status("Nothing to check.")
+        RETURN
+    END IF
+    TRY
+        lexer = basic.Lexer(text, S["cur_path"])
+        tokens = lexer.tokenize()
+        parser = basic.Parser(tokens, S["cur_path"], text)
+        parser.parse()
+    CATCH Exception AS e
+        gui.editor_clear_marks(ed)
+        line = 0
+        IF HASATTR(e, "line") AND IS_NUMERIC(str(e.line)) THEN
+            line = INT(e.line)
+        END IF
+        IF line > 0 THEN
+            gui.editor_set_bookmark(ed, line - 1)
+            gui.editor_goto_line(ed, line)
+        END IF
+        set_status("Syntax error, line " + str(line) + ": " + str(e))
+        RETURN
+    END TRY
+    gui.editor_clear_bookmarks(ed)
+    set_status("Syntax OK.")
+END SUB
+
+SUB m_check()
+    do_syntax_check()
 END SUB
 
 # ---------------------------------------------------------------- run
@@ -784,6 +893,7 @@ END SUB
 
 SUB on_edit()
     mark_dirty()
+    gui.editor_clear_marks(ed)
 END SUB
 
 SUB edit_undo()

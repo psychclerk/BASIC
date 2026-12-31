@@ -407,6 +407,34 @@
     </div>
 
     <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-xbi2')">Extended Builtins II <span class="count">22</span></h3>
+      <ul id="nav-xbi2" class="nav-list">
+        <li><a href="#xb2-task-run">task_run</a></li>
+        <li><a href="#xb2-await">await (task)</a></li>
+        <li><a href="#xb2-task-state">task state</a></li>
+        <li><a href="#xb2-task-control">task control</a></li>
+        <li><a href="#xb2-task-on">task_on</a></li>
+        <li><a href="#xb2-http-get">http_get</a></li>
+        <li><a href="#xb2-http-post">http_post</a></li>
+        <li><a href="#xb2-http-request">http_request</a></li>
+        <li><a href="#xb2-http-download">http_download</a></li>
+        <li><a href="#xb2-config">config</a></li>
+        <li><a href="#xb2-process-output">process_output</a></li>
+        <li><a href="#xb2-process-run">process_run</a></li>
+        <li><a href="#xb2-process-start">process_start</a></li>
+        <li><a href="#xb2-regex">regex</a></li>
+        <li><a href="#xb2-zip">zip</a></li>
+        <li><a href="#xb2-password">password</a></li>
+        <li><a href="#xb2-predicates">type predicates</a></li>
+        <li><a href="#xb2-math">rnd / sqr / log / ln</a></li>
+        <li><a href="#xb2-classic-strings">left / right / mid</a></li>
+        <li><a href="#xb2-wsocket">wsocket</a></li>
+        <li><a href="#xb2-print-pdf">print &rarr; pdf</a></li>
+        <li><a href="#xb2-hotkey">hotkey / marks</a></li>
+      </ul>
+    </div>
+
+    <div class="nav-section">
       <h3 class="nav-title" onclick="toggleSection('nav-exc')">Exceptions <span class="count">17</span></h3>
       <ul id="nav-exc" class="nav-list">
         <li><a href="#exc-ValueError">ValueError</a></li>
@@ -526,9 +554,11 @@
     </div>
 
     <div class="nav-section">
-      <h3 class="nav-title" onclick="toggleSection('nav-flag')">CLI &amp; Modes <span class="count">4</span></h3>
+      <h3 class="nav-title" onclick="toggleSection('nav-flag')">CLI &amp; Modes <span class="count">6</span></h3>
       <ul id="nav-flag" class="nav-list">
         <li><a href="#flag-jit">--jit</a></li>
+        <li><a href="#flag-compile">--compile</a></li>
+        <li><a href="#flag-build">--build</a></li>
         <li><a href="#flag-modes">Error display modes</a></li>
         <li><a href="#flag-exit">Exit codes</a></li>
         <li><a href="#flag-jitmode">JIT mode details</a></li>
@@ -1749,6 +1779,193 @@ PRINT DATE_ADD("2024-03-01", days = -1)   ' → 2024-02-29</pre>
 
     </section>
 
+    <section>
+      <h1 id="sec-xbuiltins2">Extended Builtins II</h1>
+      <p class="lead">
+        Second wave of extended builtins (adapted from ABASIC): background tasks, an HTTP
+        client, WebSocket client, persistent config, processes, regular expressions, zip
+        archives, password scoring, type predicates, math helpers, classic string builtins,
+        printed-report PDFs, plus hotkeys / editor marks in <code>gui.py</code> and the
+        <code>--compile</code> / <code>--build</code> CLI modes. Every name is callable in
+        lowercase or UPPERCASE form; file paths resolve against the script's directory.
+      </p>
+
+      <div class="entry" id="xb2-task-run">
+        <h2>task_run / TASK_RUN <span class="badge alias">TASK_RUN</span></h2>
+        <p class="desc">Start the named SUB or FUNCTION in a daemon background thread. Later positional arguments are passed to it. Raises RuntimeError when the id is already running.</p>
+        <pre class="example">TASK_RUN("t1", "task_compute", 6, 7)
+PRINT AWAIT("t1")          ' &rarr; 42</pre>
+      </div>
+
+      <div class="entry" id="xb2-await">
+        <h2>await / AWAIT (task form) <span class="badge alias">AWAIT</span></h2>
+        <p class="desc">AWAIT("taskId") blocks until the background task finishes and returns its result; raises RuntimeError when the task failed or the timeout (default 300 s) expires. Coroutines are driven as before, other values pass through.</p>
+        <pre class="example">result = AWAIT("t1")</pre>
+      </div>
+
+      <div class="entry" id="xb2-task-state">
+        <h2>task state <span class="badge alias">TASK_RESULT TASK_ERROR TASK_DONE TASK_RUNNING TASK_CANCELLED TASK_COUNT</span></h2>
+        <p class="desc">TASK_RESULT(id) &rarr; stored result (raises while running); TASK_ERROR(id) &rarr; error message or NULL; TASK_DONE / TASK_RUNNING / TASK_CANCELLED(id) &rarr; TRUE/FALSE; TASK_COUNT() &rarr; number of known unfinished tasks.</p>
+        <pre class="example">IF TASK_DONE("t1") THEN
+    PRINT TASK_RESULT("t1")
+END IF</pre>
+      </div>
+
+      <div class="entry" id="xb2-task-control">
+        <h2>task control <span class="badge alias">TASK_CANCEL TASK_WAIT TASK_YIELD</span></h2>
+        <p class="desc">TASK_CANCEL(id) asks the task to stop: the next TASK_YIELD() inside the task aborts it with a cancellation signal. TASK_WAIT(id, s) returns TRUE when the task finished, FALSE on timeout.</p>
+        <pre class="example">SUB worker()
+    FOR i = 1, 100 DO
+        TASK_YIELD()
+    END FOR
+END SUB
+
+TASK_RUN("w", "worker")
+TASK_CANCEL("w")
+PRINT TASK_CANCELLED("w")    ' &rarr; True</pre>
+      </div>
+
+      <div class="entry" id="xb2-task-on">
+        <h2>task_on / TASK_ON <span class="badge alias">TASK_ON</span></h2>
+        <p class="desc">Register a named SUB fired on the GUI thread when the task completes ("DONE", handler receives the result) or fails ("ERROR", receives the message). May be registered before TASK_RUN.</p>
+        <pre class="example">TASK_ON("fetch", "DONE", on_done)
+TASK_RUN("fetch", "do_fetch", url)</pre>
+      </div>
+
+      <div class="entry" id="xb2-http-get">
+        <h2>http_get / HTTP_GET <span class="badge alias">HTTP_GET</span></h2>
+        <p class="desc">GET a URL and return the response body as a string. Network failures and non-2xx statuses raise RuntimeError.</p>
+        <pre class="example">body = HTTP_GET("https://example.com", {"TIMEOUT": 5})</pre>
+      </div>
+
+      <div class="entry" id="xb2-http-post">
+        <h2>http_post / HTTP_POST <span class="badge alias">HTTP_POST</span></h2>
+        <p class="desc">POST a body to a URL and return the response body. A dict or list body is sent as JSON with a JSON content type.</p>
+        <pre class="example">HTTP_POST("https://api.example.com/items", {"name": "x"})</pre>
+      </div>
+
+      <div class="entry" id="xb2-http-request">
+        <h2>http_request / HTTP_REQUEST <span class="badge alias">HTTP_REQUEST</span></h2>
+        <p class="desc">Full-control request; returns a DICT with keys status, headers, body, url. Options dict keys: METHOD, BODY (string or JSON-serialisable dict/list), HEADERS (dict), TIMEOUT (seconds, default 30).</p>
+        <pre class="example">r = HTTP_REQUEST("https://httpbin.org/put", {
+    "METHOD": "PUT",
+    "BODY": {"a": 1},
+    "HEADERS": {"X-Token": "secret"},
+    "TIMEOUT": 10})
+PRINT r["status"]</pre>
+      </div>
+
+      <div class="entry" id="xb2-http-download">
+        <h2>http_download / HTTP_DOWNLOAD <span class="badge alias">HTTP_DOWNLOAD</span></h2>
+        <p class="desc">Stream a URL to a file; returns TRUE on success, raises RuntimeError on failure.</p>
+        <pre class="example">HTTP_DOWNLOAD("https://example.com/logo.png", "logo.png")</pre>
+      </div>
+
+      <div class="entry" id="xb2-config">
+        <h2>config <span class="badge alias">CONFIG_USE CONFIG_SET CONFIG_GET CONFIG_HAS CONFIG_DELETE</span></h2>
+        <p class="desc">Persistent per-user settings stored as JSON under pybasic/&lt;app&gt;.json in the platform config directory (%APPDATA% on Windows, XDG config or ~/.config elsewhere). CONFIG_USE selects the app; CONFIG_SET saves immediately; CONFIG_GET(key, default) reads; values must be JSON-serialisable.</p>
+        <pre class="example">CONFIG_USE("myapp")
+CONFIG_SET("volume", 7)
+PRINT CONFIG_GET("volume", 5)     ' &rarr; 7</pre>
+      </div>
+
+      <div class="entry" id="xb2-process-output">
+        <h2>process_output / PROCESS_OUTPUT <span class="badge alias">PROCESS_OUTPUT</span></h2>
+        <p class="desc">Run a command to completion and return its captured stdout as a string.</p>
+        <pre class="example">out = PROCESS_OUTPUT("python3", ["-c", "print(1+1)"])
+PRINT out.strip()                 ' &rarr; 2</pre>
+      </div>
+
+      <div class="entry" id="xb2-process-run">
+        <h2>process_run / PROCESS_RUN <span class="badge alias">PROCESS_RUN</span></h2>
+        <p class="desc">Run a command to completion (output not captured) and return its exit code.</p>
+        <pre class="example">rc = PROCESS_RUN("python3", ["-V"])</pre>
+      </div>
+
+      <div class="entry" id="xb2-process-start">
+        <h2>process_start / PROCESS_START <span class="badge alias">PROCESS_START PROCESS_DONE PROCESS_READLINE PROCESS_RESULT</span></h2>
+        <p class="desc">Launch a background job and return its job id. PROCESS_DONE(id) &rarr; TRUE/FALSE; PROCESS_READLINE(id) &rarr; next merged stdout/stderr line, or NULL when the stream is drained; PROCESS_RESULT(id) &rarr; exit code (waits).</p>
+        <pre class="example">job = PROCESS_START("python3", ["-c", "print(11)"])
+WHILE NOT PROCESS_DONE(job) DO
+    TASK_YIELD()
+END WHILE
+PRINT PROCESS_READLINE(job)       ' &rarr; 11</pre>
+      </div>
+
+      <div class="entry" id="xb2-regex">
+        <h2>regex <span class="badge alias">REGEX_MATCH REGEX_FIND REGEX_FINDALL REGEX_REPLACE</span></h2>
+        <p class="desc">Python re module wrappers: REGEX_MATCH is start-anchored (re.match) and returns TRUE/FALSE; REGEX_FIND returns the first match (or a numbered group) or NULL; REGEX_FINDALL returns every match as a LIST; REGEX_REPLACE substitutes all matches.</p>
+        <pre class="example">PRINT REGEX_MATCH("[0-9]+", "123abc")      ' &rarr; True
+PRINT REGEX_FIND("[0-9]+", "ab12cd34")     ' &rarr; 12
+PRINT REGEX_FINDALL("[0-9]+", "ab12cd34")  ' &rarr; ["12", "34"]
+PRINT REGEX_REPLACE("[0-9]+", "#", "a1b22") ' &rarr; a#b#</pre>
+      </div>
+
+      <div class="entry" id="xb2-zip">
+        <h2>zip <span class="badge alias">ZIP_CREATE ZIP_ADD ZIP_LIST ZIP_EXTRACT</span></h2>
+        <p class="desc">Zip-archive helpers over zipfile: ZIP_CREATE(zipPath, firstFile) starts a new archive; ZIP_ADD appends a file (stored under its basename); ZIP_LIST lists member names; ZIP_EXTRACT extracts everything into destDir.</p>
+        <pre class="example">ZIP_CREATE("bundle.zip", "notes.txt")
+ZIP_ADD("bundle.zip", "help.txt")
+PRINT ZIP_LIST("bundle.zip")
+ZIP_EXTRACT("bundle.zip", "unpacked")</pre>
+      </div>
+
+      <div class="entry" id="xb2-password">
+        <h2>password <span class="badge alias">PASSWORD_STRENGTH PASSWORD_LABEL PASSWORD_VALID</span></h2>
+        <p class="desc">Heuristic password scoring over length and character classes. PASSWORD_STRENGTH &rarr; 0..100; PASSWORD_LABEL &rarr; "VERY WEAK" ... "EXCELLENT"; PASSWORD_VALID(pw, minLen) requires the length plus three of the four character classes.</p>
+        <pre class="example">PRINT PASSWORD_STRENGTH("Str0ng!Pass")   ' &rarr; 100
+PRINT PASSWORD_VALID("abc", 8)           ' &rarr; False</pre>
+      </div>
+
+      <div class="entry" id="xb2-predicates">
+        <h2>type predicates <span class="badge alias">IS_NULL IS_NUMBER IS_STRING IS_BOOLEAN IS_LIST IS_DICT</span></h2>
+        <p class="desc">Strict single-value type checks. IS_NUMBER is FALSE for booleans; IS_BOOLEAN matches only TRUE/FALSE; IS_LIST is FALSE for strings and tuples.</p>
+        <pre class="example">PRINT IS_NUMBER(42), IS_NUMBER(TRUE)   ' &rarr; True False
+PRINT IS_BOOLEAN(FALSE), IS_DICT({})   ' &rarr; True True</pre>
+      </div>
+
+      <div class="entry" id="xb2-math">
+        <h2>rnd / sqr / log / ln <span class="badge alias">RND SQR LOG LN</span></h2>
+        <p class="desc">RND() &rarr; float in [0,1), RND(n) &rarr; [0,n). SQR square root; LOG base-10 logarithm; LN natural logarithm. SQR/LOG/LN raise ValueError for invalid input.</p>
+        <pre class="example">PRINT SQR(16), LOG(100), LN(1)   ' &rarr; 4.0 2.0 0.0</pre>
+      </div>
+
+      <div class="entry" id="xb2-classic-strings">
+        <h2>left / right / mid / instr / upper / lower <span class="badge alias">LEFT RIGHT MID INSTR UPPER LOWER</span></h2>
+        <p class="desc">Classic BASIC string functions: LEFT(s, n) / RIGHT(s, n) take the first/last n characters; MID(s, start, n) is 1-based (without n: to the end); INSTR(s, sub) returns the 1-based position or 0; UPPER/LOWER change case.</p>
+        <pre class="example">PRINT LEFT("hello", 2)      ' &rarr; he
+PRINT MID("hello", 2, 3)    ' &rarr; ell
+PRINT INSTR("hello", "ll")  ' &rarr; 3</pre>
+      </div>
+
+      <div class="entry" id="xb2-wsocket">
+        <h2>wsocket <span class="badge alias">WSOCKET_OPEN WSOCKET_SEND WSOCKET_RECV WSOCKET_OPENED WSOCKET_CLOSE WSOCKET_COUNT</span></h2>
+        <p class="desc">Minimal WebSocket (RFC 6455) text client over raw sockets. WSOCKET_OPEN(name, "ws://host:port/path") performs the handshake (wss:// for TLS) and raises RuntimeError on failure; SEND sends a text frame; RECV(name, timeoutS) returns the next message or NULL on timeout.</p>
+        <pre class="example">WSOCKET_OPEN("chat", "ws://localhost:8765/")
+WSOCKET_SEND("chat", "hello")
+PRINT WSOCKET_RECV("chat", 5)
+WSOCKET_CLOSE("chat")</pre>
+      </div>
+
+      <div class="entry" id="xb2-print-pdf">
+        <h2>print &rarr; pdf <span class="badge alias">PRINT_TEXT PRINT_PAGEBREAK PRINT_CLEAR PRINT_PDFSAVE</span></h2>
+        <p class="desc">Buffer plain-text lines into US-Letter pages (monospace Courier) and save them as a minimal PDF 1.4 document. PRINT_PAGEBREAK starts a new page; PRINT_PDFSAVE(path, title) writes the file and returns the page count.</p>
+        <pre class="example">PRINT_TEXT("Quarterly report")
+PRINT_PAGEBREAK()
+PRINT_TEXT("Revenue: ...")
+n = PRINT_PDFSAVE("report.pdf", "Q1")</pre>
+      </div>
+
+      <div class="entry" id="xb2-hotkey">
+        <h2>hotkey / editor marks <span class="badge alias">HOTKEY gui.editor_mark_all</span></h2>
+        <p class="desc">HOTKEY("CTRL+S", sub) registers an application-wide keyboard shortcut (combos of CTRL/ALT/SHIFT with a letter, digit, F-key or named key such as ESC, DEL, HOME). Menu item declarations accept an optional third element as accelerator: ITEMS = [["Save", sub, "CTRL+S"]]. In gui.py, gui.editor_mark_all(editor, pattern, caseInsensitive) highlights every match in a Scintilla EDITOR and returns the count, gui.editor_clear_marks removes highlights and gui.editor_set_caret_style(editor, "BLOCK") switches the caret style.</p>
+        <pre class="example">HOTKEY("F5", do_run)
+n = gui.editor_mark_all(ed, "TODO")
+gui.editor_set_caret_style(ed, "BLOCK")</pre>
+      </div>
+
+    </section>
+
     <!-- ================================================================ -->
     <!-- EXCEPTIONS -->
     <!-- ================================================================ -->
@@ -2210,6 +2427,20 @@ obj.field += 3</pre>
 python basic.py --jit benchmark.txt</pre>
       </div>
 
+      <div class="entry" id="flag-compile">
+        <h2>--compile</h2>
+        <p class="desc">Parse a script once and store its AST as JSON (<code>script.ast.json</code> by default; <code>-o</code> overrides). Running a file ending in <code>.ast.json</code> skips lexing and parsing entirely.</p>
+        <pre class="example">python basic.py --compile program.pyb
+python basic.py program.ast.json</pre>
+      </div>
+
+      <div class="entry" id="flag-build">
+        <h2>--build</h2>
+        <p class="desc">Package a script into an executable zipapp (<code>.pyz</code>) containing the program, <code>basic.py</code>, <code>gui.py</code> (when the script IMPORTs gui) and a manifest. The archive resolves file paths relative to the .pyz location. <code>-o</code> overrides the output path.</p>
+        <pre class="example">python basic.py --build examples/notes.txt -o notes.pyz
+./notes.pyz</pre>
+      </div>
+
       <div class="entry" id="flag-modes">
         <h2>Error display modes</h2>
         <p class="desc">Errors go to stderr (CLI) by default. Optional wxPython dialog mode shows errors in a copy-pasteable window.</p>
@@ -2250,7 +2481,7 @@ basic.set_error_display_mode('cli')  ' terminal stderr</pre>
         <li><b>17</b>Exceptions</li>
         <li><b>80+</b>Tokens</li>
         <li><b>45+</b>AST nodes</li>
-        <li><b>2</b>CLI modes (interpreter / --jit)</li>
+        <li><b>4</b>CLI modes (interpreter / --jit / --compile / --build)</li>
       </ul>
     </section>
   </main>

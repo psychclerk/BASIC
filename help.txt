@@ -2510,6 +2510,366 @@ NOTES
 
 Related: WINDOW, WEBVIEW
 
+11. EXTENDED BUILTINS II — TASKS, NETWORK & TOOLING
+================================================================================
+
+Second wave of extended builtins (adapted from ABASIC). Like section 10,
+every name is callable in lower-case or UPPERCASE form. File paths resolve
+against the script's directory. Blocking calls (AWAIT, TASK_WAIT,
+PROCESS_OUTPUT, WSOCKET_RECV, HTTP_*) must not run on the GUI thread —
+use tasks or PROCESS_START instead.
+
+--------------------------------------------------------------------------------
+11.1  Background tasks (threads)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    TASK_RUN(taskId, "subName" [, arg...])
+    AWAIT(taskId)
+    TASK_RESULT(taskId)          TASK_ERROR(taskId)
+    TASK_DONE(taskId)            TASK_RUNNING(taskId)
+    TASK_CANCELLED(taskId)       TASK_CANCEL(taskId)
+    TASK_WAIT(taskId [, timeoutS])
+    TASK_YIELD()
+    TASK_ON(taskId, "DONE", sub)      TASK_ON(taskId, "ERROR", sub)
+    TASK_COUNT()
+
+DESCRIPTION
+    TASK_RUN starts the named SUB or FUNCTION in a daemon thread. The
+    result (or error) is stored under taskId:
+
+    - AWAIT(id) blocks until the task finishes and returns its result;
+      it raises RuntimeError when the task failed or the 300s default
+      timeout expires.
+    - TASK_YIELD() inside the task raises a cancellation signal at that
+      point when TASK_CANCEL(id) was requested.
+    - TASK_ON registers a handler fired on the GUI thread when the task
+      completes (handler(value)) or fails (handler(message)). It may be
+      called before TASK_RUN; when a GUI is running the handler is
+      marshalled through wx.CallAfter.
+    - TASK_COUNT() counts known tasks that have not finished.
+
+EXAMPLE
+    SUB fetch(n)
+        total = 0
+        FOR i = 1, n DO
+            total = total + i
+            TASK_YIELD()
+        END FOR
+        RETURN total
+    END SUB
+
+    SUB show_sum(v)
+        PRINT "got " + str(v)
+    END SUB
+
+    TASK_ON("sum", "DONE", show_sum)
+    TASK_RUN("sum", "fetch", 1000)
+    PRINT AWAIT("sum")            ' -> 500500
+
+NOTES
+    - Lambda handlers are not supported by TASK_ON; pass a named SUB.
+    - TASK_WAIT(id, s) returns TRUE when finished, FALSE on timeout.
+
+Related: 11.5 Processes
+
+--------------------------------------------------------------------------------
+11.2  HTTP client
+--------------------------------------------------------------------------------
+
+SYNTAX
+    HTTP_GET(url [, optionsDict])            -> body string
+    HTTP_POST(url, body [, optionsDict])     -> body string
+    HTTP_REQUEST(url, optionsDict)           -> response dict
+    HTTP_DOWNLOAD(url, path [, optionsDict]) -> TRUE/FALSE
+
+DESCRIPTION
+    Small urllib-based client. HTTP_REQUEST returns a dict with keys
+    status, headers, body and url. The options dict understands:
+
+    - METHOD   "GET" / "POST" / "PUT" / "DELETE" / "HEAD" (REQUEST only)
+    - BODY     string, or a dict/list which is sent as JSON
+    - HEADERS  dict of extra request headers
+    - TIMEOUT  seconds (default 30)
+
+    Any network failure (DNS, refusal, timeout, non-2xx for GET/POST/
+    DOWNLOAD) raises RuntimeError — wrap calls in TRY/CATCH.
+
+EXAMPLE
+    IMPORT json
+    TRY
+        r = HTTP_REQUEST("https://httpbin.org/json",
+                         {"TIMEOUT": 5})
+        PRINT r["status"]
+        data = json.loads(r["body"])
+    CATCH RuntimeError AS e
+        PRINT "network error: " + str(e)
+    END TRY
+
+Related: 11.3 WebSockets
+
+--------------------------------------------------------------------------------
+11.3  WebSocket client
+--------------------------------------------------------------------------------
+
+SYNTAX
+    WSOCKET_OPEN(name, url)            -> TRUE (raises RuntimeError)
+    WSOCKET_SEND(name, text)
+    WSOCKET_RECV(name [, timeoutS])    -> message or NULL on timeout
+    WSOCKET_OPENED(name)               -> TRUE/FALSE
+    WSOCKET_CLOSE(name)
+    WSOCKET_COUNT()
+
+DESCRIPTION
+    Minimal RFC 6455 client over raw sockets. url is ws://host:port/path
+    or wss:// for TLS. Messages are text frames. RECV returns NULL when
+    the timeout expires with no message.
+
+EXAMPLE
+    WSOCKET_OPEN("chat", "ws://localhost:8765/")
+    WSOCKET_SEND("chat", "hello")
+    msg = WSOCKET_RECV("chat", 5)
+    IF msg != NULL THEN
+        PRINT msg
+    END IF
+    WSOCKET_CLOSE("chat")
+
+Related: 11.2 HTTP client
+
+--------------------------------------------------------------------------------
+11.4  Persistent config
+--------------------------------------------------------------------------------
+
+SYNTAX
+    CONFIG_USE(appName)
+    CONFIG_SET(key, value)
+    CONFIG_GET(key [, default])
+    CONFIG_HAS(key)                  -> TRUE/FALSE
+    CONFIG_DELETE(key)
+
+DESCRIPTION
+    Per-user persistent settings stored as JSON in the platform config
+    directory (under pybasic/<app>.json; %APPDATA% on Windows,
+    $XDG_CONFIG_HOME or ~/.config elsewhere). Values must be
+    JSON-serialisable (numbers, strings, booleans, NULL, lists, dicts).
+    Each CONFIG_SET saves immediately.
+
+EXAMPLE
+    CONFIG_USE("myapp")
+    CONFIG_SET("volume", 7)
+    PRINT CONFIG_GET("volume", 5)     ' -> 7
+
+Related: 10. EXTENDED BUILTINS
+
+--------------------------------------------------------------------------------
+11.5  Processes
+--------------------------------------------------------------------------------
+
+SYNTAX
+    PROCESS_OUTPUT(cmd [, argsList] [, timeoutS])  -> stdout string
+    PROCESS_RUN(cmd [, argsList] [, timeoutS])     -> exit code
+    PROCESS_START(cmd [, argsList])                -> jobId
+    PROCESS_DONE(jobId)          -> TRUE/FALSE
+    PROCESS_READLINE(jobId)      -> line or NULL when drained
+    PROCESS_RESULT(jobId [, timeoutS])             -> exit code
+
+DESCRIPTION
+    Subprocess support. cmd is the program name; argsList the argument
+    list (both plain strings). PROCESS_START launches a background job
+    whose merged stdout/stderr can be read line by line with
+    PROCESS_READLINE (NULL marks end of stream).
+
+EXAMPLE
+    out = PROCESS_OUTPUT("python3", ["-c", "print(1+1)"])
+    PRINT out.strip()                 ' -> 2
+
+    job = PROCESS_START("python3", ["-c", "print(11)"])
+    WHILE NOT PROCESS_DONE(job) DO
+        TASK_YIELD()
+    END WHILE
+
+Related: 11.1 Background tasks
+
+--------------------------------------------------------------------------------
+11.6  Regular expressions
+--------------------------------------------------------------------------------
+
+SYNTAX
+    REGEX_MATCH(pattern, text)       -> TRUE/FALSE (start-anchored)
+    REGEX_FIND(pattern, text [, group])  -> first match or NULL
+    REGEX_FINDALL(pattern, text)     -> list of matches
+    REGEX_REPLACE(pattern, repl, text)
+
+EXAMPLE
+    IF REGEX_MATCH("[0-9]+", "123abc") THEN
+        PRINT REGEX_FIND("[0-9]+", "ab12cd34")      ' -> 12
+        PRINT REGEX_FINDALL("[0-9]+", "ab12cd34")   ' -> ["12", "34"]
+        PRINT REGEX_REPLACE("[0-9]+", "#", "a1b22") ' -> a#b#
+    END IF
+
+Related: 10.3 Strings and collections
+
+--------------------------------------------------------------------------------
+11.7  Zip archives
+--------------------------------------------------------------------------------
+
+SYNTAX
+    ZIP_CREATE(zipPath, firstFile)
+    ZIP_ADD(zipPath, filePath)       (stored under the file's basename)
+    ZIP_LIST(zipPath)                -> list of member names
+    ZIP_EXTRACT(zipPath, destDir)    -> TRUE (extracts everything)
+
+EXAMPLE
+    ZIP_CREATE("bundle.zip", "notes.txt")
+    ZIP_ADD("bundle.zip", "help.txt")
+    PRINT ZIP_LIST("bundle.zip")
+    ZIP_EXTRACT("bundle.zip", "unpacked")
+
+Related: 10.2 Files and directories
+
+--------------------------------------------------------------------------------
+11.8  Password strength
+--------------------------------------------------------------------------------
+
+SYNTAX
+    PASSWORD_STRENGTH(pw)            -> 0..100
+    PASSWORD_LABEL(pw)               -> "VERY WEAK" ... "EXCELLENT"
+    PASSWORD_VALID(pw, minLen)       -> TRUE/FALSE
+
+DESCRIPTION
+    Heuristic scoring over length and character classes (lower, upper,
+    digit, other). VALID requires at least the given length and three
+    of the four classes.
+
+EXAMPLE
+    PRINT PASSWORD_STRENGTH("Str0ng!Pass")   ' -> 100
+    PRINT PASSWORD_LABEL("abc")              ' -> VERY WEAK
+    PRINT PASSWORD_VALID("abc", 8)           ' -> False
+
+Related: 10.3 Strings and collections
+
+--------------------------------------------------------------------------------
+11.9  Type predicates and math
+--------------------------------------------------------------------------------
+
+SYNTAX
+    IS_NULL(v)   IS_NUMBER(v)   IS_STRING(v)   IS_BOOLEAN(v)
+    IS_LIST(v)   IS_DICT(v)
+    RND()  RND(n)                -> float in [0,1) / [0,n)
+    SQR(x)                       -> square root
+    LOG(x)                       -> base-10 logarithm
+    LN(x)                        -> natural logarithm
+
+DESCRIPTION
+    IS_NUMBER is FALSE for booleans; IS_BOOLEAN matches only TRUE/FALSE.
+    SQR/LOG/LN raise ValueError for invalid input (negative SQR,
+    non-positive LOG/LN).
+
+EXAMPLE
+    PRINT IS_NUMBER(42), IS_NUMBER(TRUE)     ' -> True False
+    PRINT IS_BOOLEAN(FALSE), IS_LIST([])     ' -> True True
+    PRINT SQR(16), LOG(100), LN(1)           ' -> 4.0 2.0 0.0
+
+Related: 7. OPERATORS
+
+--------------------------------------------------------------------------------
+11.10  Classic string builtins
+--------------------------------------------------------------------------------
+
+SYNTAX
+    LEFT(s, n)       first n characters
+    RIGHT(s, n)      last n characters
+    MID(s, start [, n])   1-based; without n: to the end
+    INSTR(s, sub [, start])   1-based position or 0
+    UPPER(s)  LOWER(s)
+
+EXAMPLE
+    PRINT LEFT("hello", 2)      ' -> he
+    PRINT RIGHT("hello", 2)     ' -> lo
+    PRINT MID("hello", 2, 3)    ' -> ell
+    PRINT INSTR("hello", "ll")  ' -> 3
+
+Related: 10.3 Strings and collections
+
+--------------------------------------------------------------------------------
+11.11  Printed reports -> PDF
+--------------------------------------------------------------------------------
+
+SYNTAX
+    PRINT_TEXT(line)
+    PRINT_PAGEBREAK()
+    PRINT_CLEAR()
+    PRINT_PDFSAVE(path [, title])    -> page count
+
+DESCRIPTION
+    Buffer plain-text lines into US-Letter pages (monospace Courier) and
+    save them as a minimal PDF 1.4 document. Text longer than a page
+    wraps; PRINT_PAGEBREAK starts a new page.
+
+EXAMPLE
+    PRINT_TEXT("Quarterly report")
+    PRINT_PAGEBREAK()
+    n = PRINT_PDFSAVE("report.pdf", "Q1")
+    PRINT str(n) + " page(s)"
+
+Related: 10.2 Files and directories
+
+--------------------------------------------------------------------------------
+11.12  GUI: hotkeys, accelerators, editor marks
+--------------------------------------------------------------------------------
+
+SYNTAX
+    HOTKEY("CTRL+S", sub)
+    ITEMS = [["Save", sub, "CTRL+S"], ...]     (menu accelerator)
+    gui.editor_mark_all(editor, pattern [, caseInsensitive])  -> count
+    gui.editor_clear_marks(editor)
+    gui.editor_set_caret_style(editor, "BLOCK" or "LINE")
+
+DESCRIPTION
+    - HOTKEY registers an application-wide keyboard shortcut. Combos
+      combine CTRL / ALT / SHIFT with a letter, digit, F-key or named
+      key (ESC, DEL, ENTER, TAB, INS, HOME, END, PAGEUP, PAGEDOWN and
+      arrows). The handler takes no arguments.
+    - Menu item declarations accept an optional third element, the
+      accelerator, shown in the menu and handled by wx.
+    - editor_mark_all highlights every occurrence of pattern in a
+      Scintilla EDITOR (yellow round-box indicator) and returns the
+      count; editor_clear_marks removes the highlights;
+      editor_set_caret_style switches the caret between block and line.
+
+EXAMPLE
+    HOTKEY("F5", do_run)
+    HOTKEY("CTRL+SHIFT+S", do_save_all)
+    n = gui.editor_mark_all(ed, "TODO")
+    gui.editor_set_caret_style(ed, "BLOCK")
+
+Related: 10.5 GUI dialect additions
+
+--------------------------------------------------------------------------------
+11.13  CLI: --compile and --build
+--------------------------------------------------------------------------------
+
+SYNTAX
+    python basic.py --compile script.pyb [-o out.ast.json]
+    python basic.py out.ast.json
+    python basic.py --build script.pyb [-o app.pyz]
+    ./app.pyz  (or: python app.pyz)
+
+DESCRIPTION
+    - --compile parses the script once and stores the AST as JSON
+      (script.ast.json by default). Running the .ast.json file skips
+      the lex/parse step.
+    - --build packages the script into an executable zipapp (.pyz)
+      containing basic.py (plus gui.py when the script IMPORTs gui),
+      a manifest and the program. The archive resolves file paths
+      relative to the .pyz location.
+
+EXAMPLE
+    python basic.py --build examples/notes.txt -o notes.pyz
+    ./notes.pyz
+
+Related: 9. PROGRAM STRUCTURE
+
 ================================================================================
 QUICK REFERENCE — KEYWORD INDEX
 ================================================================================
