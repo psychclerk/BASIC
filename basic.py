@@ -3946,6 +3946,21 @@ def _chdir_to_script(filename):
     except OSError:
         pass
 
+def _try_gui_source(source, filename):
+    """Run GUI-dialect scripts (IMPORT gui) through gui.run_gui, which
+    preprocesses CREATE blocks.  Returns True when handled.  Used by
+    run_source, run_and_report and the --jit CLI path -- the JIT has no
+    CREATE preprocessor, so GUI scripts must always take this route."""
+    if "IMPORT gui" not in source and "IMPORT GUI" not in source:
+        return False
+    try:
+        import gui as _gui_mod
+    except ImportError:
+        return False
+    _gui_mod.run_gui(source, filename=filename)
+    return True
+
+
 def hoist_definitions(stmts):
     """Split top-level statements into (definitions, rest).
 
@@ -3962,12 +3977,8 @@ def run_source(source, filename="<stdin>", evaluator=None):
     # Detect GUI scripts — they contain CREATE / END CREATE blocks that need
     # preprocessing before this parser can handle them. Delegate to gui.py.
     _chdir_to_script(filename)
-    if "IMPORT gui" in source or "IMPORT GUI" in source:
-        try:
-            import gui as _gui_mod
-            return _gui_mod.run_gui(source, filename=filename)
-        except ImportError:
-            pass  # gui.py not available — fall through to normal parse
+    if _try_gui_source(source, filename):
+        return evaluator or Evaluator()
     evaluator = evaluator or Evaluator()
     lexer = Lexer(source, filename)
     tokens = lexer.tokenize()
@@ -4123,8 +4134,13 @@ def run_precompiled(path, evaluator=None):
 def run_and_report(source, path, use_jit=False):
     """Run source with the same top-level error reporting as the CLI."""
     _chdir_to_script(path)
-    evaluator = Evaluator()
+    if not use_jit:
+        evaluator = Evaluator()
+    else:
+        evaluator = None
     try:
+        if _try_gui_source(source, path):
+            return evaluator
         if use_jit:
             jit_run(source, path)
         else:
@@ -4140,7 +4156,7 @@ def run_and_report(source, path, use_jit=False):
     except PyLuaException as e:
         report_error(e.type_name, e.message, line=e.line, col=e.col,
                      source=source, filename=path,
-                     call_stack=list(evaluator._call_stack))
+                     call_stack=list(evaluator._call_stack) if evaluator else None)
         sys.exit(1)
     except NameError as e:
         report_error("NameError", str(e), source=source, filename=path)
@@ -4253,7 +4269,7 @@ def main():
         print("Usage: python basic.py [--jit] <script.pyb>", file=sys.stderr)
         sys.exit(2)
     path = args[0]
-    if path.endswith('.ast.json'):
+    if path.endswith('.ast.json') and not use_jit:
         try:
             run_precompiled(path)
         except PyLuaException as e:
@@ -4270,6 +4286,8 @@ def main():
         print(f"Cannot read file: {e}", file=sys.stderr)
         sys.exit(1)
     _chdir_to_script(path)
+    if _try_gui_source(source, path):
+        return
     if use_jit:
         try:
             jit_run(source, path)

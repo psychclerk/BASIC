@@ -2836,12 +2836,20 @@ DESCRIPTION
       Scintilla EDITOR (yellow round-box indicator) and returns the
       count; editor_clear_marks removes the highlights;
       editor_set_caret_style switches the caret between block and line.
+    - editor_set_folding(ed, TRUE) adds a code-folding margin between
+      the line numbers and the code (click a folder marker to fold or
+      unfold the block); editor_set_current_line(ed) highlights the
+      line the caret is on; editor_set_font(ed, "Courier New", 10)
+      changes the editor font (and re-fits the line-number margin).
 
 EXAMPLE
     HOTKEY("F5", do_run)
     HOTKEY("CTRL+SHIFT+S", do_save_all)
     n = gui.editor_mark_all(ed, "TODO")
     gui.editor_set_caret_style(ed, "BLOCK")
+    gui.editor_set_folding(ed, TRUE)
+    gui.editor_set_current_line(ed, TRUE)
+    gui.editor_set_font(ed, "Courier New", 10)
 
 Related: 10.5 GUI dialect additions
 

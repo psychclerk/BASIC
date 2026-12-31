@@ -1958,10 +1958,12 @@ n = PRINT_PDFSAVE("report.pdf", "Q1")</pre>
 
       <div class="entry" id="xb2-hotkey">
         <h2>hotkey / editor marks <span class="badge alias">HOTKEY gui.editor_mark_all</span></h2>
-        <p class="desc">HOTKEY("CTRL+S", sub) registers an application-wide keyboard shortcut (combos of CTRL/ALT/SHIFT with a letter, digit, F-key or named key such as ESC, DEL, HOME). Menu item declarations accept an optional third element as accelerator: ITEMS = [["Save", sub, "CTRL+S"]]. In gui.py, gui.editor_mark_all(editor, pattern, caseInsensitive) highlights every match in a Scintilla EDITOR and returns the count, gui.editor_clear_marks removes highlights and gui.editor_set_caret_style(editor, "BLOCK") switches the caret style.</p>
+        <p class="desc">HOTKEY("CTRL+S", sub) registers an application-wide keyboard shortcut (combos of CTRL/ALT/SHIFT with a letter, digit, F-key or named key such as ESC, DEL, HOME). Menu item declarations accept an optional third element as accelerator: ITEMS = [["Save", sub, "CTRL+S"]]. In gui.py, gui.editor_mark_all(editor, pattern, caseInsensitive) highlights every match in a Scintilla EDITOR and returns the count, gui.editor_clear_marks removes highlights and gui.editor_set_caret_style(editor, "BLOCK") switches the caret style. gui.editor_set_folding(editor, TRUE) adds a code-folding margin between the line numbers and the code, gui.editor_set_current_line(editor) highlights the caret line and gui.editor_set_font(editor, "Courier New", 10) changes the font.</p>
         <pre class="example">HOTKEY("F5", do_run)
 n = gui.editor_mark_all(ed, "TODO")
-gui.editor_set_caret_style(ed, "BLOCK")</pre>
+gui.editor_set_caret_style(ed, "BLOCK")
+gui.editor_set_folding(ed, TRUE)
+gui.editor_set_current_line(ed, TRUE)</pre>
       </div>
 
     </section>

@@ -11,6 +11,8 @@
 #   - Check Syntax (F6): parses the buffer with the real basic.py lexer +
 #     parser and bookmarks the offending line on a syntax error
 #   - menu accelerators (CTRL+S save, CTRL+F find) and app-wide HOTKEYs
+#   - editor look & feel: Courier New 10, block caret, current-line
+#     highlight and a code-folding margin next to the line numbers
 #   - dirty tracking in the window title, status bar with file + line count
 #   - Help window: contents list, live search box, viewer; parses the real
 #     help.txt reference found next to the repository root, plus embedded
@@ -25,7 +27,8 @@ IMPORT subprocess
 
 S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "outline": [], "help_titles": [], "help_bodies": [],
-     "help_all_titles": [], "help_all_bodies": [], "help_from": ""}
+     "help_all_titles": [], "help_all_bodies": [], "help_from": "",
+     "cursor": "Ln 1, Col 1", "status_left": "Ready"}
 
 # ---------------------------------------------------------------- help pages
 welcome_page = """
@@ -229,9 +232,13 @@ Printed reports -> PDF (Courier, US Letter):
   PRINT_TEXT("line")   PRINT_PAGEBREAK()   PRINT_CLEAR()
   PRINT_PDFSAVE(path, title) -> page count
 
-Editor and shortcuts (gui.*): gui.editor_mark_all(ed, pattern, ci) marks
-every match (returns the count), gui.editor_clear_marks(ed) clears them,
+Editor and shortcuts (gui.*): gui.editor_set_font(ed, "Courier New", 10)
+sets the code font, gui.editor_set_folding(ed, TRUE) adds a code-folding
+margin between the line numbers and the code (click to fold/unfold),
+gui.editor_set_current_line(ed) highlights the caret line,
 gui.editor_set_caret_style(ed, "BLOCK") block caret,
+gui.editor_mark_all(ed, pattern, ci) marks every match (returns the
+count), gui.editor_clear_marks(ed) clears them,
 gui.editor_set_bookmark(ed, line).  App-wide shortcut keys:
 HOTKEY("CTRL+S", sub).  Menu accelerators:
 ITEMS = [["Save", sub, "CTRL+S"]].
@@ -312,6 +319,12 @@ CREATE WINDOW ui
                     scan_outline()
                 END ON
             END CREATE
+            CREATE BUTTON b_check
+                TEXT = "Check (F6)"
+                ON CLICK DO
+                    do_syntax_check()
+                END ON
+            END CREATE
             CREATE BUTTON b_run
                 TEXT = "Run (F5)"
                 ON CLICK DO
@@ -324,9 +337,11 @@ CREATE WINDOW ui
             SPACING = 8
             CREATE VBOX navcol
                 SPACING = 4
+                WEIGHT = 1
+                FILL = "both"
                 CREATE LABEL l_nav
                     TEXT = "Code Navigation"
-                    FONT = "Segoe UI 10 bold"
+                    FONT = "Segoe UI 9 bold"
                 END CREATE
                 CREATE LISTBOX nav
                     ITEMS = []
@@ -334,10 +349,16 @@ CREATE WINDOW ui
                         nav_jump()
                     END ON
                 END CREATE
+                CREATE LABEL l_nav_hint
+                    TEXT = "SUB / FUNCTION / CLASS - click to jump"
+                    FONT = "Segoe UI 8"
+                END CREATE
             END CREATE
 
             CREATE VBOX edcol
                 SPACING = 4
+                WEIGHT = 3
+                FILL = "both"
                 CREATE EDITOR ed
                     ROWS = 30
                     ON CHANGE DO
@@ -405,6 +426,15 @@ END CREATE
 
 # ---------------------------------------------------------------- start
 HOTKEY("F6", do_syntax_check)
+
+# editor look & feel: Courier New 10, code folding margin between the line
+# numbers and the code, ABASIC-style block caret + current-line highlight
+gui.editor_set_font(ed, "Courier New", 10)
+gui.editor_set_folding(ed, TRUE)
+gui.editor_set_caret_style(ed, "BLOCK")
+gui.editor_set_current_line(ed, TRUE)
+gui.editor_on_cursor(ed, on_cursor)
+
 SHOW ui
 do_new()
 set_status("Ready - F5 runs the program, F1 opens help, Help menu for the full reference")
@@ -442,7 +472,13 @@ SUB refresh_status()
     IF loc == "" THEN
         loc = "untitled.txt"
     END IF
-    set_status(loc + "   |   " + str(lines) + " lines   |   F5 run, F1 help")
+    S["status_left"] = loc + "   |   " + str(lines) + " lines   |   F5 run, F1 help"
+    set_status(S["status_left"] + "   |   " + S["cursor"])
+END SUB
+
+SUB on_cursor(line, col)
+    S["cursor"] = "Ln " + str(line) + ", Col " + str(col)
+    sb.TEXT = S["status_left"] + "   |   " + S["cursor"]
 END SUB
 
 SUB mark_dirty()

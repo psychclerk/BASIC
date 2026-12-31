@@ -7779,6 +7779,7 @@ def window_title_set(w, title):
 # ==================== EDITOR FIND MARKS / CARET ====================
 
 _EDITOR_INDIC_MARK = 8
+_EDITOR_MARGIN_FOLD = 1
 
 
 def _editor_define_mark_indicator(e):
@@ -7829,6 +7830,78 @@ def editor_set_caret_style(h, style="LINE"):
             _safe(e.SetCaretStyle, stc.STC_CARETSTYLE_BLOCK)
         else:
             _safe(e.SetCaretStyle, stc.STC_CARETSTYLE_LINE)
+    except RuntimeError:
+        pass
+
+
+def _editor_define_folder_markers(e):
+    grey = wx.Colour(160, 160, 160)
+    white = wx.Colour(255, 255, 255)
+    marks = (
+        (stc.STC_MARKNUM_FOLDEROPEN, stc.STC_MARK_BOXMINUS),
+        (stc.STC_MARKNUM_FOLDER, stc.STC_MARK_BOXPLUS),
+        (stc.STC_MARKNUM_FOLDERSUB, stc.STC_MARK_VLINE),
+        (stc.STC_MARKNUM_FOLDERTAIL, stc.STC_MARK_LCORNER),
+        (stc.STC_MARKNUM_FOLDEREND, stc.STC_MARK_BOXPLUSCONNECTED),
+        (stc.STC_MARKNUM_FOLDEROPENMID, stc.STC_MARK_BOXMINUSCONNECTED),
+        (stc.STC_MARKNUM_FOLDERMIDTAIL, stc.STC_MARK_TCORNER),
+    )
+    for num, mark in marks:
+        _safe(e.MarkerDefine, num, mark, white, grey)
+
+
+def _editor_fold_margin_click(event):
+    try:
+        e = event.GetEventObject()
+        if e.GetMarginSensitive(_EDITOR_MARGIN_FOLD):
+            line = e.LineFromPosition(event.GetPosition())
+            if e.GetFoldLevel(line) & stc.SC_FOLDLEVELHEADERFLAG:
+                e.ToggleFold(line)
+                return
+    except Exception:
+        pass
+    event.Skip()
+
+
+def editor_set_folding(h, flag=True):
+    """Toggle a code-folding margin between the line numbers and the text
+    (margin 1).  Click a folder marker to fold/unfold the block."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return
+    try:
+        if flag:
+            _safe(e.SetProperty, "fold", "1")
+            _safe(e.SetProperty, "fold.compact", "0")
+            _safe(e.SetMarginType, _EDITOR_MARGIN_FOLD, stc.STC_MARGIN_SYMBOL)
+            _safe(e.SetMarginMask, _EDITOR_MARGIN_FOLD, stc.STC_MASK_FOLDERS)
+            _safe(e.SetMarginWidth, _EDITOR_MARGIN_FOLD, _scale(14))
+            _safe(e.SetMarginSensitive, _EDITOR_MARGIN_FOLD, True)
+            _editor_define_folder_markers(e)
+            _safe(e.SetFoldFlags, stc.STC_FOLDFLAG_LINEBEFORE_CONTRACTED
+                  | stc.STC_FOLDFLAG_LINEAFTER_CONTRACTED)
+            _bind_safe(e, stc.EVT_STC_MARGINCLICK, _editor_fold_margin_click)
+        else:
+            _safe(e.SetMarginWidth, _EDITOR_MARGIN_FOLD, 0)
+            _safe(e.SetMarginSensitive, _EDITOR_MARGIN_FOLD, False)
+    except RuntimeError:
+        pass
+
+
+def editor_set_current_line(h, flag=True, color=None):
+    """Highlight the line the caret is on (ABASIC-style editing aid)."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return
+    try:
+        if flag:
+            _safe(e.SetCaretLineVisible, True)
+            if color:
+                _safe(e.SetCaretLineBackground, _to_wx_color(color))
+            else:
+                _safe(e.SetCaretLineBackground, wx.Colour(235, 235, 255))
+        else:
+            _safe(e.SetCaretLineVisible, False)
     except RuntimeError:
         pass
 
@@ -7943,6 +8016,8 @@ _HANDLE_METHODS = {
     ("EDITOR", "MARK_ALL"): editor_mark_all,
     ("EDITOR", "CLEAR_MARKS"): editor_clear_marks,
     ("EDITOR", "SET_CARET"): editor_set_caret_style,
+    ("EDITOR", "SET_FOLDING"): editor_set_folding,
+    ("EDITOR", "SET_CURRENT_LINE"): editor_set_current_line,
     ("EDITOR", "SET_BOOKMARK"): editor_set_bookmark,
     ("EDITOR", "CLEAR_BOOKMARKS"): editor_clear_bookmarks,
     ("EDITOR", "SET_BREAKPOINT"): editor_set_breakpoint,
