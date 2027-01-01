@@ -2222,7 +2222,7 @@ def _add_child_box(sizer, child, container_kind, spacing):
         _log.warning("layout add: %s", e)
 
 
-def _install_page_fill(scroll):
+def _install_page_fill(scroll, tab=None):
     """Let fill-by-default children use the full page height when the content
     fits: ScrolledPanel caps the virtual size at the content's best size,
     which otherwise strands the rest of the page as empty space.  Bound after
@@ -2234,7 +2234,14 @@ def _install_page_fill(scroll):
             cw, ch = sc.GetClientSize()
             w = max(best.width if best is not None else 0, cw)
             h = max(best.height if best is not None else 0, ch)
-            sc.SetVirtualSize((w, h))
+            cur = sc.GetVirtualSize()
+            if (int(cur.width), int(cur.height)) != (w, h):
+                sc.SetVirtualSize((w, h))
+            if sizer is not None:
+                # Layout the sizer over the chosen area explicitly: scrolled
+                # windows do not reliably stretch proportion-1 children to the
+                # client size on their own when the content min-size is smaller.
+                sizer.SetDimension(0, 0, w, h)
         except (RuntimeError, Exception):
             pass
         if evt is not None:
@@ -2244,7 +2251,19 @@ def _install_page_fill(scroll):
                 pass
     _safe(scroll.Bind, wx.EVT_SIZE, _fix_virtual)
     _safe(scroll.Bind, wx.EVT_CHILD_FOCUS, _fix_virtual)
-    _fix_virtual()
+    nb = tab._props.get("_NOTEBOOK") if tab is not None else None
+    if nb is not None:
+        def _page_changed(e, f=_fix_virtual):
+            try:
+                wx.CallAfter(f)
+            except Exception:
+                pass
+            e.Skip()
+        _safe(nb.Bind, wx.EVT_NOTEBOOK_PAGE_CHANGED, _page_changed)
+    try:
+        wx.CallAfter(_fix_virtual)
+    except Exception:
+        _fix_virtual()
 
 
 def _build_container_sizer(container):
@@ -2283,7 +2302,7 @@ def _build_container_sizer(container):
             else:
                 _safe(scroll.SetScrollRate, 5, 5)
             _safe(scroll.FitInside)
-            _install_page_fill(scroll)
+            _install_page_fill(scroll, container)
         page_sizer = wx.BoxSizer(wx.VERTICAL)
         _safe(container._tk.SetSizer, page_sizer)
         try:
