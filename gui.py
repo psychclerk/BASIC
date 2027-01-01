@@ -9520,10 +9520,16 @@ def run_file(path):
 
 def main():
     _enable_dpi_awareness()
-    if len(sys.argv) < 2:
-        print("Usage: python gui.py <script.pyb>", file=sys.stderr)
+    args = list(sys.argv[1:])
+    jit_requested = "--jit" in args
+    args = [a for a in args if a != "--jit"]
+    if not args:
+        print("Usage: python gui.py [--jit] <script.pyb>", file=sys.stderr)
         sys.exit(2)
-    path = sys.argv[1]
+    if jit_requested:
+        print("note: --jit does not apply to GUI-dialect scripts; running interpreted",
+              file=sys.stderr)
+    path = args[0]
     try:
         source = open(path, "r", encoding="utf-8").read()
     except OSError as e:

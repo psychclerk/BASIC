@@ -1230,15 +1230,19 @@ FUNCTION launch_run(jit)
         MSG("Could not locate basic.py / gui.py next to this IDE.", "Run")
         RETURN FALSE
     END IF
+    used_jit = FALSE
     cmd = [sys.executable, runner]
-    IF jit THEN
+    IF jit AND runner.find("basic.py") > -1 THEN
         cmd = cmd + ["--jit"]
+        used_jit = TRUE
     END IF
     cmd = cmd + [S["cur_path"]]
     TRY
         subprocess.Popen(cmd)
-        IF jit THEN
+        IF used_jit THEN
             set_status("Launched (jit): " + S["cur_path"])
+        ELSEIF jit THEN
+            set_status("Launched (GUI scripts run interpreted): " + S["cur_path"])
         ELSE
             set_status("Launched: " + S["cur_path"])
         END IF
