@@ -26,6 +26,7 @@
 IMPORT basic
 IMPORT gui
 IMPORT subprocess
+IMPORT sys
 
 S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "outline": [], "help_titles": [], "help_bodies": [],
@@ -664,7 +665,7 @@ SUB do_run()
         RETURN
     END IF
     TRY
-        subprocess.Popen(["python3", runner, S["cur_path"]])
+        subprocess.Popen([sys.executable, runner, S["cur_path"]])
         set_status("Launched: " + S["cur_path"])
     CATCH Exception AS e
         ERROR("Run failed", str(e))
