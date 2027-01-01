@@ -2169,6 +2169,11 @@ def _child_flags(child, container_kind):
     if expand:
         flag |= wx.EXPAND
     proportion = weight if weight > 0 else (1 if expand else 0)
+    # FILL along the sizer's main direction claims a share of the extra space:
+    # "y"/"both" in a vertical stack, "x"/"both" in a horizontal one.
+    fills_main = (fill in ("y", "both") and vert) or (fill in ("x", "both") and horiz)
+    if fills_main and proportion == 0:
+        proportion = 1
     if vert and child._kind in _SHORT_LEAF_KINDS:
         # Buttons and single-line edit controls expand horizontally but keep
         # their natural height inside a vertical stack.
