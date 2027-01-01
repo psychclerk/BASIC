@@ -4930,7 +4930,9 @@ def _toolbar_default_bitmap(size=16):
 
 
 _ICON_COLORS = {
-    "stroke": (64, 64, 64),
+    # Line-drawn glyphs: a blue that stays visible on both dark and light
+    # toolbars (the old dark gray vanished on dark toolbar backgrounds).
+    "stroke": (86, 122, 190),
     "fill": (250, 250, 250),
     "paper": (255, 255, 255),
     "folder": (238, 204, 110),
@@ -4938,16 +4940,21 @@ _ICON_COLORS = {
     "run": (64, 156, 72),
     "check": (64, 156, 72),
     "stop": (200, 72, 64),
+    "warning": (232, 176, 36),
+    "info": (66, 133, 244),
+    "error": (200, 72, 64),
 }
 
 
 def _toolbar_icon_bitmap(name, size=16):
     """Draw a small named glyph for toolbar buttons.
 
-    Supports the standard editor verbs (new, open, save, find, goto, refresh,
-    check, run, stop, help, undo, back, forward, home, plus, minus).  Falls
-    back to the neutral placeholder bitmap for unknown names or when drawing
-    is unavailable.
+    Comprehensive set: new, open, save, find, goto, refresh, check, run, stop,
+    help, undo, redo, back, forward, home, plus, minus, info, warning, error,
+    print, copy, cut, paste, up, down, left, right, exit, wrap.  Aliases:
+    rescan -> refresh, search -> find, contents -> home.  Falls back to the
+    neutral placeholder bitmap for unknown names or when drawing is
+    unavailable.
     """
     try:
         s = _scale(size)
@@ -5020,9 +5027,14 @@ def _toolbar_icon_bitmap(name, size=16):
             mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
             mdc.DrawRectangle(x0, y0, x1 - x0, y1 - y0)
         elif key == "help":
+            rr, gg, bb = _ICON_COLORS["info"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.DrawEllipse(x0, y0, x1 - x0, y1 - y0)
+            mdc.SetTextForeground(wx.Colour(255, 255, 255))
             mdc.SetFont(wx.Font(_scale(9), wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL,
                                 wx.FONTWEIGHT_BOLD))
-            mdc.DrawText("?", x0 + 1, y0 - 1)
+            mdc.DrawText("?", x0 + (x1 - x0) // 3, y0 - 1)
         elif key == "undo":
             mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
             cx, cy = half_x(x0, x1), half_y(y0, y1)
@@ -5045,6 +5057,84 @@ def _toolbar_icon_bitmap(name, size=16):
             mdc.DrawLine(x0, half_y(y0, y1), x1, half_y(y0, y1))
         elif key == "minus":
             mdc.DrawLine(x0, half_y(y0, y1), x1, half_y(y0, y1))
+        elif key == "info":
+            rr, gg, bb = _ICON_COLORS["info"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.DrawEllipse(x0, y0, x1 - x0, y1 - y0)
+            mdc.SetTextForeground(wx.Colour(255, 255, 255))
+            mdc.SetFont(wx.Font(_scale(9), wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL,
+                                wx.FONTWEIGHT_BOLD))
+            mdc.DrawText("i", x0 + (x1 - x0) // 2 - 1, y0 - 1)
+        elif key == "warning":
+            rr, gg, bb = _ICON_COLORS["warning"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.DrawPolygon([wx.Point(half_x(x0, x1), y0), wx.Point(x1, y1),
+                             wx.Point(x0, y1)])
+            mdc.SetTextForeground(wx.Colour(0, 0, 0))
+            mdc.SetFont(wx.Font(_scale(8), wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL,
+                                wx.FONTWEIGHT_BOLD))
+            mdc.DrawText("!", half_x(x0, x1) - 2, y0 + 2)
+        elif key == "error":
+            rr, gg, bb = _ICON_COLORS["error"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.DrawEllipse(x0, y0, x1 - x0, y1 - y0)
+            mdc.SetPen(wx.Pen(wx.Colour(255, 255, 255), max(2, s // 8)))
+            mdc.DrawLine(x0 + 3, y0 + 3, x1 - 3, y1 - 3)
+            mdc.DrawLine(x1 - 3, y0 + 3, x0 + 3, y1 - 3)
+        elif key == "print":
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["paper"])))
+            mdc.DrawRectangle(x0 + 2, y0, x1 - x0 - 4, (y1 - y0) // 2)
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["disk"])))
+            mdc.DrawRectangle(x0, y0 + (y1 - y0) // 3, x1 - x0, (y1 - y0) // 2)
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["paper"])))
+            mdc.DrawRectangle(x0 + 2, y0 + (y1 - y0) * 2 // 3, x1 - x0 - 4, (y1 - y0) // 3)
+        elif key == "copy":
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            mdc.DrawRectangle(x0, y0, (x1 - x0) * 2 // 3, (y1 - y0) * 2 // 3)
+            mdc.DrawRectangle(x0 + (x1 - x0) // 3, y0 + (y1 - y0) // 3,
+                              (x1 - x0) * 2 // 3, (y1 - y0) * 2 // 3)
+        elif key == "cut":
+            mdc.DrawLine(x0 + 2, y0, x1 - 2, y1 - 4)
+            mdc.DrawLine(x1 - 2, y0, x0 + 2, y1 - 4)
+            mdc.DrawEllipse(x0, y1 - 5, 5, 5)
+            mdc.DrawEllipse(x1 - 5, y1 - 5, 5, 5)
+        elif key == "paste":
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["paper"])))
+            mdc.DrawRectangle(x0 + 1, y0 + 2, x1 - x0 - 2, y1 - y0 - 2)
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["disk"])))
+            mdc.DrawRectangle(half_x(x0, x1) - 3, y0, 7, 4)
+        elif key == "redo":
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            cx, cy = half_x(x0, x1), half_y(y0, y1)
+            rr = min(x1 - x0, y1 - y0) // 2
+            mdc.DrawArc(cx - rr, cy + rr // 2, cx + rr, cy + rr // 2, cx, cy + rr // 2)
+            mdc.DrawPolygon([wx.Point(cx + rr - 2, cy - 2), wx.Point(cx + rr + 2, cy - 5),
+                             wx.Point(cx + rr + 2, cy + 3)])
+        elif key in ("up", "down", "left", "right"):
+            cx, cy = half_x(x0, x1), half_y(y0, y1)
+            if key == "up":
+                mdc.DrawPolygon([wx.Point(cx - 4, cy + 3), wx.Point(cx + 4, cy + 3), wx.Point(cx, y0)])
+            elif key == "down":
+                mdc.DrawPolygon([wx.Point(cx - 4, cy - 3), wx.Point(cx + 4, cy - 3), wx.Point(cx, y1)])
+            elif key == "left":
+                mdc.DrawPolygon([wx.Point(cx + 3, cy - 4), wx.Point(cx + 3, cy + 4), wx.Point(x0, cy)])
+            else:
+                mdc.DrawPolygon([wx.Point(cx - 3, cy - 4), wx.Point(cx - 3, cy + 4), wx.Point(x1, cy)])
+        elif key == "exit":
+            cy = half_y(y0, y1)
+            mdc.DrawLine(x0 + 2, y0, x0 + 2, y1)
+            mdc.DrawLine(x0 + 4, y0, x0 + 8, y0)
+            mdc.DrawLine(x0 + 4, y1, x0 + 8, y1)
+            mdc.DrawLine(x0 + 5, cy, x1 - 2, cy)
+            mdc.DrawPolygon([wx.Point(x1 - 4, cy - 3), wx.Point(x1, cy), wx.Point(x1 - 4, cy + 3)])
+        elif key == "wrap":
+            mdc.DrawLine(x0, y0 + 2, x1 - 4, y0 + 2)
+            mdc.DrawLine(x0, y1 - 2, x1 - 4, y1 - 2)
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            mdc.DrawArc(x1 - 2, y0 + 2, x1 - 2, y1 - 2, x1 - 2, half_y(y0, y1))
         else:
             return _toolbar_default_bitmap(size)
         mdc.SelectObject(wx.NullBitmap)

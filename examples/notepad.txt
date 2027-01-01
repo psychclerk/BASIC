@@ -299,7 +299,7 @@ CREATE WINDOW ui
         END CREATE
         CREATE BUTTON tb_wrap
             TEXT = "Word wrap"
-            ICON = "refresh"
+            ICON = "wrap"
             ON CLICK DO
                 fmt_word_wrap()
             END ON

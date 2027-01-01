@@ -3753,8 +3753,14 @@ SYNTAX
     toolbar_add_control(h, widget)
     toolbar_add_separator(h)
     toolbar_add_toggle(h, label, [callback = None], [icon = None])
-    toolbar_icon(name, [size = 16])       ' A small named toolbar glyph (see _toolbar_icon_bitmap)
+    toolbar_icon(name, [size = 16])       ' A small named toolbar glyph (see the icon catalog below)
 
+ICON NAMES (declarative ICON = "name", or gui.toolbar_icon(name); catalog in assets/ICONS.md)
+    new, open, save, find, goto, refresh, check, run, stop, help,
+    undo, redo, back, forward, home, plus, minus, info, warning, error,
+    print, copy, cut, paste, up, down, left, right, exit, wrap
+    aliases: rescan -> refresh, search -> find, contents -> home
+    unknown names fall back to a neutral placeholder glyph
 
 EXAMPLE
     tb = gui.toolbar(win)
