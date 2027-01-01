@@ -7180,28 +7180,49 @@ def _wv_alive(h):
     return _is_alive(wv) and isinstance(wv, _wx_html2.WebView) if _HAS_WEBVIEW else False
 
 
+def _wv_pumped():
+    """True when a wx event loop is running."""
+    try:
+        return wx.EventLoopBase.GetActive() is not None
+    except (RuntimeError, Exception):
+        return False
+
+
+def _wv_act(wv, method, *args):
+    """Call a WebView action method.
+
+    On MSW (IE / WebView2 backends) several WebView actions wait on or pump
+    the message loop and deadlock when no loop is running (tests, scripts
+    that drive the browser before RUN).  Without an active loop the call is
+    deferred via wx.CallAfter instead - it runs as soon as a loop starts,
+    and is simply dropped when the process exits first.
+    """
+    if not _wv_alive(wv) or not hasattr(wv, method):
+        return
+    fn = getattr(wv, method)
+    if _wv_pumped():
+        _safe(fn, *args)
+        return
+    try:
+        wx.CallAfter(_safe, fn, *args)
+    except (RuntimeError, Exception):
+        pass
+
+
 def webview_back(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "GoBack"):
-        _safe(wv.GoBack)
+    _wv_act(_wxof(h), "GoBack")
 
 
 def webview_forward(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "GoForward"):
-        _safe(wv.GoForward)
+    _wv_act(_wxof(h), "GoForward")
 
 
 def webview_reload(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "Reload"):
-        _safe(wv.Reload)
+    _wv_act(_wxof(h), "Reload")
 
 
 def webview_stop(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "Stop"):
-        _safe(wv.Stop)
+    _wv_act(_wxof(h), "Stop")
 
 
 def webview_can_go_back(h):
@@ -7220,18 +7241,24 @@ def webview_set_zoom(h, zoom):
         return
     try:
         z = float(zoom)
-        if hasattr(wv, "SetZoomFactor"):
-            wv.SetZoomFactor(z)
-        elif hasattr(wv, "SetZoom"):
-            wv.SetZoom(int(round(z)))
-    except (RuntimeError, TypeError, ValueError):
+    except (TypeError, ValueError):
+        return
+    try:
+        wv._pylua_zoom = z
+    except (RuntimeError, Exception):
         pass
+    if hasattr(wv, "SetZoomFactor"):
+        _wv_act(wv, "SetZoomFactor", z)
+    elif hasattr(wv, "SetZoom"):
+        _wv_act(wv, "SetZoom", int(round(z)))
 
 
 def webview_get_zoom(h):
     wv = _wxof(h)
     if not _wv_alive(wv):
         return 1.0
+    if not _wv_pumped():
+        return float(getattr(wv, "_pylua_zoom", 1.0) or 1.0)
     if hasattr(wv, "GetZoom"):
         z = _safe(wv.GetZoom)
         return float(z) if z else 1.0
@@ -7242,21 +7269,15 @@ def webview_get_zoom(h):
 
 
 def webview_find(h, text, flags=0):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "Find"):
-        _safe(wv.Find, str(text), _safe_int(flags, 0))
+    _wv_act(_wxof(h), "Find", str(text), _safe_int(flags, 0))
 
 
 def webview_print(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "Print"):
-        _safe(wv.Print)
+    _wv_act(_wxof(h), "Print")
 
 
 def webview_set_user_agent(h, user_agent):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "SetUserAgent"):
-        _safe(wv.SetUserAgent, str(user_agent))
+    _wv_act(_wxof(h), "SetUserAgent", str(user_agent))
 
 
 def webview_run_script_async(h, script, callback=None):
@@ -7273,9 +7294,7 @@ def webview_run_script_async(h, script, callback=None):
 
 
 def webview_set_editable(h, flag=True):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "SetEditable"):
-        _safe(wv.SetEditable, bool(flag))
+    _wv_act(_wxof(h), "SetEditable", bool(flag))
 
 
 def webview_is_editable(h):
@@ -7298,9 +7317,7 @@ def webview_get_status(h):
 
 
 def webview_clear_cache(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "ClearCache"):
-        _safe(wv.ClearCache)
+    _wv_act(_wxof(h), "ClearCache")
 
 
 def _wv_event(h, binder_attr, cb, extract):
