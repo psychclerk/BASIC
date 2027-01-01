@@ -1,5 +1,20 @@
 # PyBASIC Examples
 
+## Headless testing without wxPython
+
+`tools/mockwx.py` is a small wx mock so GUI scripts can run with no display
+and no wxPython installed (CI, sandboxes):
+
+```python
+import sys
+sys.path.insert(0, "tools")   # before importing gui
+import mockwx, gui
+gui.run_gui(open("examples/test.bas").read(), filename="examples/test.bas")
+```
+
+It is stateful where it matters (text, selections, items, trees, grids,
+splitters, toolbars) and degrades every unknown call to a no-op.
+
 ## Windows quick start
 
 - Double-click `ide.bat` to open the IDE, or from a command prompt:

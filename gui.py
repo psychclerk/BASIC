@@ -1917,6 +1917,10 @@ def _ADD(parent_id, child_id):
             parent._props.setdefault("CHILDREN", []).append(child)
             return
         if parent._kind in ("MENUBAR", "MENU", "TOOLBAR"):
+            if parent._kind == "TOOLBAR" and child_kind not in ("BUTTON", "SEPARATOR"):
+                # A declared non-button child of a toolbar (e.g. a search
+                # ENTRY) embeds itself as a toolbar control.
+                toolbar_add_control(parent._tk, child._tk)
             parent._props.setdefault("CHILDREN", []).append(child)
             return
         parent._props.setdefault("CHILDREN", []).append(child)
@@ -8352,6 +8356,9 @@ _HANDLE_METHODS = {
     ("MENU", "ITEM_ID"): menu_item_id,
     ("MENU", "REMOVE"): menu_remove,
     ("MENU", "CLEAR"): menu_clear,
+    ("MENU", "ADD"): menu_add,
+    ("MENU", "ADD_SEPARATOR"): menu_add_separator,
+    ("MENU", "ADD_SUBMENU"): menu_add_submenu,
     ("MENUBAR", "REMOVE"): menubar_remove,
     ("MENUBAR", "CLEAR"): menubar_clear,
     ("MENUBAR", "ENABLE"): menubar_enable,
@@ -8411,6 +8418,17 @@ _HANDLE_METHODS = {
     ("EDITOR", "SET_EOL_MODE"): editor_set_eol_mode,
     ("EDITOR", "CONVERT_EOLS"): editor_convert_eols,
     ("EDITOR", "SET_LANGUAGE"): editor_set_language,
+    ("EDITOR", "GOTO_LINE"): editor_goto_line,
+    ("EDITOR", "SET_FONT"): editor_set_font,
+    ("EDITOR", "SELECT_ALL"): editor_select_all,
+    ("EDITOR", "UNDO"): editor_undo,
+    ("EDITOR", "REDO"): editor_redo,
+    ("EDITOR", "CUT"): editor_cut,
+    ("EDITOR", "COPY"): editor_copy,
+    ("EDITOR", "PASTE"): editor_paste,
+    ("EDITOR", "ON_CURSOR"): editor_on_cursor,
+    ("EDITOR", "ON_CHANGE"): editor_on_change,
+    ("EDITOR", "INSERT_TEXT"): editor_insert_text,
     ("EDITOR", "MARK_ALL"): editor_mark_all,
     ("EDITOR", "CLEAR_MARKS"): editor_clear_marks,
     ("EDITOR", "SET_CARET"): editor_set_caret_style,
@@ -8424,6 +8442,10 @@ _HANDLE_METHODS = {
     ("EDITOR", "SET_AUTOCOMPLETE"): editor_set_autocomplete,
     ("EDITOR", "RESET_COLORS"): editor_reset_colors,
     ("WEBVIEW", "BACK"): webview_back,
+    ("WEBVIEW", "LOAD_HTML"): webview_load_html,
+    ("WEBVIEW", "LOAD_URL"): webview_load_url,
+    ("WEBVIEW", "GET_URL"): webview_get_url,
+    ("WEBVIEW", "ROUTE_SCHEME"): webview_route_scheme,
     ("WEBVIEW", "FORWARD"): webview_forward,
     ("WEBVIEW", "RELOAD"): webview_reload,
     ("WEBVIEW", "STOP"): webview_stop,
@@ -8564,6 +8586,10 @@ class _GuiModule:
         self.INPUT = _INPUT
         self.AWAIT = _AWAIT
         self.FOCUS = _FOCUS
+        self.OPENFILE = openfile
+        self.SAVEFILE = savefile
+        self.ASK_INPUT = ask_input
+        self.COLOR_DIALOG = COLOR_DIALOG
         self.CANVAS_LINE = _CANVAS_LINE
         self.CANVAS_RECT = _CANVAS_RECT
         self.CANVAS_OVAL = _CANVAS_OVAL
@@ -8813,7 +8839,8 @@ def run_gui(source, filename="<gui>"):
     _evaluator.global_env.variables["gui"] = _gui_instance
     # Expose the common action helpers as no-prefix builtins so event handlers
     # can write MSG(...) / ASK(...) / CLOSE(win) instead of gui.MSG(...) etc.
-    for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR", "HOTKEY"):
+    for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR", "HOTKEY",
+                  "OPENFILE", "SAVEFILE", "ASK_INPUT", "COLOR_DIALOG"):
         _evaluator.global_env.variables[_name] = getattr(_gui_instance, _name)
 
     # 4. Preprocess the source (CREATE -> _CREATE calls).
