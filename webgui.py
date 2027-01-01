@@ -98,8 +98,10 @@ class WebBackend:
         out = {}
         for k, v in props.items():
             if k == "items" and isinstance(v, list):
-                out[k] = [[it[0]] if isinstance(it, (list, tuple)) else [str(it)]
-                          for it in v]
+                out[k] = [
+                    [it[0], bool(it[3]) if len(it) > 3 else False]
+                    if isinstance(it, (list, tuple)) else [str(it), False]
+                    for it in v]
             elif callable(v):
                 out[k] = "<fn>"
             else:
@@ -272,6 +274,16 @@ class WebBackend:
         event = str(event).upper()
         node = self.nodes.get(wid)
         if event == "CHANGE":
+            if node is not None and node["kind"] == "NOTEBOOK":
+                if "index" in payload:
+                    node["props"]["selected"] = int(payload["index"])
+                cb = self.handlers.get((wid, "CHANGE"))
+                if cb is not None:
+                    try:
+                        cb()
+                    except Exception as e:
+                        self._fail(e)
+                return {"ok": True}
             if node is not None:
                 if "text" in payload:
                     node["text"] = payload["text"]
@@ -594,6 +606,139 @@ class WebBackend:
             self.bump()
             return None
 
+        # ---- menus ----
+        if kind == "MENU" and up == "ADD_SEPARATOR":
+            node["props"].setdefault("items", []).append(["-", None, None])
+            self.bump()
+            return None
+        if kind == "MENU" and up in ("ITEM_DISABLE", "ITEM_ENABLE"):
+            items = node["props"].get("items") or []
+            idx = int(arg(0, -1))
+            if 0 <= idx < len(items) and isinstance(items[idx], list):
+                while len(items[idx]) < 4:
+                    items[idx].append(False)
+                items[idx][3] = (up == "ITEM_DISABLE")
+            self.bump()
+            return None
+        if kind == "MENU" and up in ("ITEM_REMOVE", "REMOVE"):
+            items = node["props"].get("items") or []
+            idx = int(arg(0, -1))
+            if 0 <= idx < len(items):
+                items.pop(idx)
+            self.bump()
+            return None
+        if kind == "MENU" and up == "CLEAR":
+            node["props"]["items"] = []
+            self.bump()
+            return None
+        if kind == "MENU" and up in ("ADD", "MENU_ADD"):
+            node["props"].setdefault("items", []).append(
+                [str(arg(0, "")), arg(1), arg(2)])
+            self.bump()
+            return None
+        if kind == "MENUBAR" and up in ("ADD", "MENUBAR_ADD"):
+            self.add(self._pid(arg(1)) if len(a) > 1 else None, node["id"])
+            return None
+
+        # ---- notebook (tabs) ----
+        if kind == "NOTEBOOK":
+            pages = [self.nodes[c] for c in node["children"] if c in self.nodes]
+            if up == "ADD_EDITOR":
+                title = str(arg(0, "page"))
+                pid = node["id"] + "_page%d" % len(pages)
+                eid = node["id"] + "_ed%d" % len(pages)
+                with self.cond:
+                    self.register("PAGE", pid, node["id"])
+                    self.nodes[pid]["text"] = title
+                    self.register("EDITOR", eid, pid)
+                    self.bump()
+                return W(self, eid)
+            if up == "ADD":
+                title = str(arg(0, "page"))
+                pid = node["id"] + "_page%d" % len(pages)
+                with self.cond:
+                    self.register("PAGE", pid, node["id"])
+                    self.nodes[pid]["text"] = title
+                    self.bump()
+                return W(self, pid)
+            if up == "SELECT" or up == "TABS_SELECT":
+                idx = int(arg(0, 0))
+                def do():
+                    node["props"]["selected"] = idx
+                self.with_cond(do)
+                return None
+            if up == "SELECTED" or up == "TABS_SELECTED":
+                return int(node["props"].get("selected", 0))
+            if up == "COUNT" or up == "TABS_COUNT":
+                return len(pages)
+            if up == "REMOVE" or up == "TABS_REMOVE":
+                idx = int(arg(0, 0))
+                if 0 <= idx < len(pages):
+                    self.destroy(pages[idx]["id"])
+                return None
+            if up == "SET_TITLE" or up == "TABS_SET_TITLE":
+                idx = int(arg(0, 0))
+                if 0 <= idx < len(pages):
+                    def do():
+                        pages[idx]["text"] = str(arg(1, ""))
+                    self.with_cond(do)
+                return None
+
+        # ---- webview ----
+        if kind == "WEBVIEW":
+            if up == "LOAD_HTML":
+                def do():
+                    node["props"]["html"] = str(arg(0, ""))
+                self.with_cond(do)
+                return None
+            if up == "LOAD_URL":
+                def do():
+                    node["props"]["url"] = str(arg(0, ""))
+                self.with_cond(do)
+                return None
+            if up == "GET_URL":
+                return node["props"].get("url", "")
+            if up == "ROUTE_SCHEME":
+                return None
+            if up in ("RELOAD", "STOP", "BACK", "FORWARD", "PRINT", "FIND",
+                      "SET_USER_AGENT", "SET_EDITABLE", "CLEAR_CACHE",
+                      "CLEAR_HISTORY"):
+                return None
+            if up == "SET_ZOOM":
+                node["props"]["zoom"] = float(arg(0, 1.0))
+                return None
+            if up == "GET_ZOOM":
+                return float(node["props"].get("zoom", 1.0))
+            if up in ("CAN_GO_BACK", "CAN_GO_FORWARD"):
+                return False
+            if up == "RUN_SCRIPT":
+                return ""
+
+        # ---- editor marks / caret ----
+        if kind in ("EDITOR", "TEXTAREA"):
+            if up == "SET_BOOKMARK":
+                node["props"].setdefault("bookmarks", set()).add(int(arg(0, 0)))
+                self.bump()
+                return None
+            if up in ("CLEAR_BOOKMARKS", "CLEAR_MARKS"):
+                node["props"].pop("bookmarks", None)
+                node["props"].pop("marks", None)
+                self.bump()
+                return None
+            if up == "SET_CARET":
+                val = arg(0, "LINE")
+                node["props"]["CARET"] = str(val) if not str(val).lstrip("-").isdigit() else int(val)
+                self.bump()
+                return None
+            if up == "SET_CURRENT_LINE":
+                ln = int(arg(0, 1))
+                pos = sum(len(l) + 1 for l in node["text"].split("\n")[:ln - 1])
+                node["sel"] = [pos, pos]
+                node["sel_cmd"] = [pos, pos]
+                node["focus_cmd"] = True
+                self.bump()
+                return None
+
         # ---- generic ----
         if up in ("SET_TEXT", "SET_LABEL", "LABEL_TEXT"):
             node["text"] = str(arg(0, ""))
@@ -880,6 +1025,7 @@ function renderNode(n){
       for(const it of (c.props.items||[])){
         if(it[0] === "-"){ dd.appendChild(el("div","sep")); continue; }
         const item = el("div","itm"); item.textContent = it[0];
+        if(it[1]){ item.style.opacity = ".45"; item.style.pointerEvents = "none"; }
         item.onclick = (ev)=>{ ev.stopPropagation();
           rpc({op:"event", wid:c.id, event:"MENUITEM", payload:{label:it[0]}});
           m.classList.remove("open"); };
@@ -966,6 +1112,26 @@ function renderNode(n){
     },150);
     for(const evn of ["keyup","click","select"]) t.addEventListener(evn, cur);
     return t;
+  }
+  if(k === "NOTEBOOK"){
+    const d = el("div","vbox", n.id);
+    const pages = n.children;
+    const selIdx = Math.min(n.props.selected || 0, pages.length - 1);
+    const bar = el("div","toolbar");
+    pages.forEach((p, i) => {
+      const t = el("button","pbtn", p.id);
+      t.textContent = p.text || ("tab " + (i+1));
+      if(i === selIdx) t.style.background = "var(--accent)";
+      t.onclick = () => rpc({op:"event", wid:n.id, event:"CHANGE",
+        payload:{index:i}});
+      bar.appendChild(t);
+    });
+    d.appendChild(bar);
+    const page = pages[selIdx];
+    if(page){ const pc = el("div","vbox");
+      for(const c of page.children) pc.appendChild(renderNode(c));
+      d.appendChild(pc); }
+    return d;
   }
   if(k === "SEPARATOR"){ return el("div","sep", n.id); }
   if(k === "SPACER"){ return el("div","spacer", n.id); }
@@ -1339,6 +1505,44 @@ def _api_bind_right_click(be, w, cb):
     _bind(be, w, "RIGHT_CLICK", cb)
 
 
+# -- toolbar factories (imperative toolbar building) ------------------------
+@_api("toolbar_add_button")
+def _api_toolbar_add_button(be, h, label, callback=None, bitmap=None, icon=None):
+    tb = _node_of(be, h)
+    if tb is None:
+        return None
+    wid = "%s_btn%d" % (tb["id"], len(tb["children"]))
+    with be.cond:
+        be.register("BUTTON", wid, tb["id"])
+        be.nodes[wid]["text"] = str(label)
+        if icon:
+            be.nodes[wid]["props"]["ICON"] = str(icon)
+        be.bump()
+    if callback:
+        be.handlers[(wid, "CLICK")] = callback
+    return wid
+
+
+@_api("toolbar_add_separator")
+def _api_toolbar_add_separator(be, h):
+    tb = _node_of(be, h)
+    if tb is None:
+        return None
+    wid = "%s_sep%d" % (tb["id"], len(tb["children"]))
+    with be.cond:
+        be.register("SEPARATOR", wid, tb["id"])
+        be.bump()
+    return wid
+
+
+@_api("toolbar_add_toggle")
+def _api_toolbar_add_toggle(be, h, label, callback=None, icon=None):
+    wid = _api_toolbar_add_button(be, h, label, callback, None, icon)
+    if wid is not None:
+        be.handlers[(wid, "TOGGLE")] = callback
+    return wid
+
+
 # -- timers / app control ---------------------------------------------------
 @_api("call_after")
 def _api_call_after(be, fn, *args, **kwargs):
@@ -1473,7 +1677,8 @@ def install_web_module_proxy(backend):
     resolve WEB_API entries first, then fall back to the real module."""
     import sys as _sys
     import types as _types
-    real = _sys.modules["gui"]
+    current = _sys.modules.get("gui")
+    real = getattr(current, "_webgui_real_module", current)
     _ACTIVE_BACKEND[0] = backend
     proxy = _types.ModuleType("gui")
     proxy.__doc__ = real.__doc__
@@ -1487,6 +1692,7 @@ def install_web_module_proxy(backend):
             return fn
         return getattr(real, name)
     proxy.__dict__["__getattr__"] = _mod_getattr
+    proxy.__dict__["_webgui_real_module"] = real
     _sys.modules["gui"] = proxy
     return real
 
@@ -1581,14 +1787,15 @@ def run_web_gui(source, filename="<gui>", open_browser=True, block=True):
     block=False makes this embeddable/testable: RUN() becomes a no-op and the
     function returns the backend (with .url/.srv) for driving /rpc directly.
     """
-    import gui
+    import gui as _maybe_proxy
     import basic
 
+    real = getattr(_maybe_proxy, "_webgui_real_module", _maybe_proxy)
     basic._chdir_to_script(filename)
     be = WebBackend()
     be.block_run = bool(block)
     be.open_browser = bool(open_browser)
-    gui._WEB = be
+    real._WEB = be
     real_mod = install_web_module_proxy(be)
     try:
         srv, url = start_server(be)
@@ -1596,11 +1803,11 @@ def run_web_gui(source, filename="<gui>", open_browser=True, block=True):
         print("PyBASIC web UI: %s  (backend=web, script=%s)" % (url, filename))
         if open_browser:
             threading.Timer(0.5, lambda: webbrowser.open(url)).start()
-        gui._run_gui_common(source, filename)
+        real._run_gui_common(source, filename)
     finally:
         if block:
-            gui._WEB = None
-            restore_gui_module(real_mod)
+            real._WEB = None
+            restore_gui_module(real)
             if be.srv is not None:
                 be.srv.shutdown()
     return be
