@@ -2491,6 +2491,20 @@ SYNTAX
 DESCRIPTION
     Newer gui.py surface, usable from the declarative dialect:
 
+    RESIZE RULES (window resize / dynamic layout):
+    - Single-line controls (BUTTON, ENTRY, SEARCH, CHECKBOX, RADIO,
+      COMBOBOX, CHOICE, SPINBOX, SLIDER, PROGRESS, HYPERLINK,
+      DATEPICKER, SEPARATOR, STATUS_BAR) expand in width with
+      EXPAND = TRUE or WEIGHT but never grow in height inside a
+      vertical stack (VBOX / TAB / GROUPBOX / FRAME).
+    - Tall content widgets grow in height to use the remaining page
+      space: WEBVIEW, EDITOR, TEXTAREA, RICHTEXT, CANVAS, IMAGE,
+      TABLE, DATAGRID, LISTBOX, TREEVIEW, FILETREE.
+    - SPACER still absorbs free space (that is its purpose); container
+      rows (VBOX/HBOX) keep their natural height in a vertical stack.
+    - Notebook TAB pages stretch their content to the full page when it
+      fits and scroll only when it is taller than the page.
+
     - FOCUS property: setting FOCUS = TRUE on any widget gives it the
       keyboard focus (calls SetFocus).
     - ON DROP: window-level file drag & drop. When files are dropped on

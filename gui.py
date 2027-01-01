@@ -207,6 +207,15 @@ _LEAF_KINDS = {"LABEL", "BUTTON", "ENTRY", "TEXTAREA", "CHECKBOX", "RADIO",
                "RICHTEXT", "EDITOR", "DATAGRID", "TABLE", "FILETREE",
                "WEBVIEW", "DATEPICKER", "SPACER", "HYPERLINK", "SEARCH"}
 
+# Widgets whose content is taller than one line: inside a vertical stack these
+# take a share of the extra height (the browser, editors, grids, trees ...).
+_TALL_KINDS = {"TABLE", "TREEVIEW", "FILETREE", "LISTBOX", "DATAGRID",
+               "TEXTAREA", "RICHTEXT", "EDITOR", "IMAGE", "HTML",
+               "WEBVIEW", "CANVAS"}
+# Single-line controls: they may widen with EXPAND/WEIGHT but must never grow
+# in height in a VBOX (SPACER is exempt — absorbing space is its purpose).
+_SHORT_LEAF_KINDS = _LEAF_KINDS - _TALL_KINDS - {"SPACER"}
+
 
 # ==================== THEME ====================
 # wx resolves SystemSettings colours to the native platform theme, so we keep
@@ -2154,6 +2163,10 @@ def _child_flags(child, container_kind):
     if expand:
         flag |= wx.EXPAND
     proportion = weight if weight > 0 else (1 if expand else 0)
+    if vert and child._kind in _SHORT_LEAF_KINDS:
+        # Buttons and single-line edit controls expand horizontally but keep
+        # their natural height inside a vertical stack.
+        proportion = 0
     return proportion, flag
 
 
@@ -2209,6 +2222,31 @@ def _add_child_box(sizer, child, container_kind, spacing):
         _log.warning("layout add: %s", e)
 
 
+def _install_page_fill(scroll):
+    """Let fill-by-default children use the full page height when the content
+    fits: ScrolledPanel caps the virtual size at the content's best size,
+    which otherwise strands the rest of the page as empty space.  Bound after
+    SetupScrolling so this handler runs last and takes the max."""
+    def _fix_virtual(evt=None, sc=scroll):
+        try:
+            sizer = sc.GetSizer()
+            best = sizer.GetMinSize() if sizer is not None else None
+            cw, ch = sc.GetClientSize()
+            w = max(best.width if best is not None else 0, cw)
+            h = max(best.height if best is not None else 0, ch)
+            sc.SetVirtualSize((w, h))
+        except (RuntimeError, Exception):
+            pass
+        if evt is not None:
+            try:
+                evt.Skip()
+            except Exception:
+                pass
+    _safe(scroll.Bind, wx.EVT_SIZE, _fix_virtual)
+    _safe(scroll.Bind, wx.EVT_CHILD_FOCUS, _fix_virtual)
+    _fix_virtual()
+
+
 def _build_container_sizer(container):
     """Recursively build the sizer for a container and set it on its window.
 
@@ -2245,6 +2283,7 @@ def _build_container_sizer(container):
             else:
                 _safe(scroll.SetScrollRate, 5, 5)
             _safe(scroll.FitInside)
+            _install_page_fill(scroll)
         page_sizer = wx.BoxSizer(wx.VERTICAL)
         _safe(container._tk.SetSizer, page_sizer)
         try:
@@ -2305,6 +2344,7 @@ def _build_container_sizer(container):
                 win.SetSizer(sizer)
                 if _scrolledpanel is not None and isinstance(win, _scrolledpanel.ScrolledPanel):
                     win.SetupScrolling(scroll_x=False, scroll_y=True, scrollToTop=True)
+                    _install_page_fill(win)
                 else:
                     win.FitInside()
                 win.Layout()
