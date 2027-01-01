@@ -1,5 +1,16 @@
 # PyBASIC Examples
 
+## Windows quick start
+
+- Double-click `ide.bat` to open the IDE, or from a command prompt:
+  `basic.bat examples\ide.txt` (any options pass through, e.g. `--jit`).
+- `basic.bat` locates Python exactly the way the `.py` file association
+  does — `py` launcher first, then `python` — so it works even on a fresh
+  machine where `python` is not on PATH and only the Microsoft Store stub
+  answers.
+
+## Running the examples
+
 Run each example from the repository root (relative paths — e.g. `notes.json`
 in the Notes example — are resolved next to the script's own directory).
 
