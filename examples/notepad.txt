@@ -1,0 +1,283 @@
+# notepad.txt — a classic Notepad clone in PyBASIC.
+#
+#     python basic.py examples/notepad.txt
+#
+# Demonstrates: menu bar with accelerators, a plain-text EDITOR filling the
+# window, dirty tracking in the title, open/save/save-as, word-wrap toggle,
+# font picker, time/date stamp (F5), cursor position in the status bar, and
+# a close veto when there are unsaved changes.
+
+IMPORT gui
+IMPORT time AS tm
+IMPORT os
+
+S = {"path": "", "dirty": FALSE, "wrap": TRUE, "cursor": "Ln 1, Col 1"}
+
+# ---------------------------------------------------------------- helpers
+SUB base_name_of(path)
+    p = REPLACE(path, "\\", "/")
+    parts = SPLIT(p, "/")
+    RETURN parts[LEN(parts) - 1]
+END SUB
+
+SUB read_text_file(path)
+    f = OPEN(path, "r")
+    text = f.read()
+    f.close()
+    RETURN text
+END SUB
+
+SUB write_text_file(path, text)
+    f = OPEN(path, "w")
+    f.write(text)
+    f.close()
+END SUB
+
+SUB file_label()
+    IF S["path"] == "" THEN
+        RETURN "Untitled"
+    END IF
+    RETURN base_name_of(S["path"])
+END SUB
+
+SUB set_title()
+    cap = file_label()
+    IF S["dirty"] THEN
+        cap = cap + " *"
+    END IF
+    ui.TITLE = cap + " - PyBASIC Notepad"
+END SUB
+
+SUB set_status(left_text)
+    sb.TEXT = left_text + "   |   " + S["cursor"]
+END SUB
+
+SUB mark_dirty()
+    IF NOT S["dirty"] THEN
+        S["dirty"] = TRUE
+        set_title()
+    END IF
+END SUB
+
+SUB mark_clean()
+    S["dirty"] = FALSE
+    set_title()
+END SUB
+
+# ---------------------------------------------------------------- file ops
+FUNCTION do_save()
+    IF S["path"] == "" THEN
+        RETURN do_save_as()
+    END IF
+    TRY
+        write_text_file(S["path"], ed.VALUE)
+        mark_clean()
+        set_status("Saved " + S["path"])
+        RETURN TRUE
+    CATCH Exception AS e
+        ERROR("Could not save " + S["path"], "Save")
+        RETURN FALSE
+    END TRY
+END FUNCTION
+
+FUNCTION do_save_as()
+    p = SAVEFILE("Save As", "Text files|*.txt|All files|*.*")
+    IF p == "" THEN
+        RETURN FALSE
+    END IF
+    TRY
+        write_text_file(p, ed.VALUE)
+        S["path"] = p
+        mark_clean()
+        set_status("Saved " + p)
+        RETURN TRUE
+    CATCH Exception AS e
+        ERROR("Could not save " + p, "Save As")
+        RETURN FALSE
+    END TRY
+END FUNCTION
+
+FUNCTION confirm_discard()
+    IF NOT S["dirty"] THEN
+        RETURN TRUE
+    END IF
+    a = YES_NO("Notepad", "Save changes to " + file_label() + "?")
+    IF a == "cancel" THEN
+        RETURN FALSE
+    END IF
+    IF a == "no" THEN
+        RETURN TRUE
+    END IF
+    RETURN do_save()
+END FUNCTION
+
+SUB do_new()
+    IF NOT confirm_discard() THEN
+        RETURN
+    END IF
+    ed.VALUE = ""
+    S["path"] = ""
+    mark_clean()
+    set_status("New file")
+END SUB
+
+SUB do_open()
+    IF NOT confirm_discard() THEN
+        RETURN
+    END IF
+    p = OPENFILE("Open", "Text files|*.txt|All files|*.*")
+    IF p == "" THEN
+        RETURN
+    END IF
+    TRY
+        ed.VALUE = read_text_file(p)
+        S["path"] = p
+        mark_clean()
+        set_status("Opened " + p)
+    CATCH Exception AS e
+        ERROR("Could not open " + p, "Open")
+    END TRY
+END SUB
+
+SUB m_exit()
+    IF confirm_discard() THEN
+        CLOSE(ui)
+    END IF
+END SUB
+
+# ---------------------------------------------------------------- edit ops
+SUB edit_undo()
+    ed.UNDO()
+END SUB
+
+SUB edit_cut()
+    ed.CUT()
+END SUB
+
+SUB edit_copy()
+    ed.COPY()
+END SUB
+
+SUB edit_paste()
+    ed.PASTE()
+END SUB
+
+SUB edit_delete()
+    ed.CLEAR_SELECTION()
+END SUB
+
+SUB edit_select_all()
+    ed.SELECT_ALL()
+END SUB
+
+SUB edit_time_date()
+    sel = ed.GET_SEL_RANGE()
+    stamp = tm.strftime("%H:%M %d-%m-%Y")
+    ed.INSERT_TEXT(sel[0], stamp)
+END SUB
+
+SUB edit_find()
+    needle = ASK_INPUT("Find", "Search for:")
+    IF needle == "" THEN
+        RETURN
+    END IF
+    found = ed.FIND(needle, FALSE)
+    IF found THEN
+        n = ed.MARK_ALL(needle)
+        set_status(str(n) + " match(es) marked")
+    ELSE
+        set_status("Not found: " + needle)
+    END IF
+END SUB
+
+# ---------------------------------------------------------------- format ops
+SUB fmt_word_wrap()
+    S["wrap"] = NOT S["wrap"]
+    ed.SET_WRAP(S["wrap"])
+    IF S["wrap"] THEN
+        set_status("Word wrap on")
+    ELSE
+        set_status("Word wrap off")
+    END IF
+END SUB
+
+SUB fmt_font()
+    fd = FONT_DIALOG("Font", "Courier New,10")
+    IF fd == NULL THEN
+        RETURN
+    END IF
+    ed.SET_FONT(fd["name"], fd["size"])
+    set_status("Font: " + fd["name"] + " " + str(fd["size"]))
+END SUB
+
+# ---------------------------------------------------------------- events
+SUB on_change()
+    mark_dirty()
+END SUB
+
+SUB on_cursor(line, col)
+    S["cursor"] = "Ln " + str(line) + ", Col " + str(col)
+    nchars = LEN(ed.VALUE)
+    sb.TEXT = file_label() + "   |   " + S["cursor"] + "   |   " + str(nchars) + " chars"
+END SUB
+
+SUB on_about()
+    MSG("PyBASIC Notepad\n\nA Notepad clone written in PyBASIC.\nF5 inserts the time/date.", "About")
+END SUB
+
+# ---------------------------------------------------------------- GUI
+CREATE WINDOW ui
+    TITLE = "Untitled - PyBASIC Notepad"
+    WIDTH = 900
+    HEIGHT = 650
+    CENTER = TRUE
+    ON CLOSE DO
+        IF confirm_discard() THEN
+            RETURN
+        END IF
+        RETURN FALSE
+    END ON
+
+    CREATE MENUBAR menus
+        CREATE MENU mfile
+            TITLE = "File"
+            ITEMS = [["New", do_new, "CTRL+N"], ["Open...", do_open, "CTRL+O"], ["Save", do_save, "CTRL+S"], ["Save As...", do_save_as], ["Exit", m_exit]]
+        END CREATE
+        CREATE MENU medit
+            TITLE = "Edit"
+            ITEMS = [["Undo", edit_undo, "CTRL+Z"], ["Cut", edit_cut, "CTRL+X"], ["Copy", edit_copy, "CTRL+C"], ["Paste", edit_paste, "CTRL+V"], ["Delete", edit_delete], ["Select All", edit_select_all, "CTRL+A"], ["Find...", edit_find, "CTRL+F"], ["Time/Date", edit_time_date, "F5"]]
+        END CREATE
+        CREATE MENU mformat
+            TITLE = "Format"
+            ITEMS = [["Word Wrap", fmt_word_wrap], ["Font...", fmt_font]]
+        END CREATE
+        CREATE MENU mhelp
+            TITLE = "Help"
+            ITEMS = [["About Notepad", on_about]]
+        END CREATE
+    END CREATE
+
+    CREATE VBOX root
+        PADDING = 0
+        SPACING = 0
+        CREATE EDITOR ed
+            FILL = "both"
+        END CREATE
+    END CREATE
+
+    CREATE STATUS_BAR sb
+        TEXT = "Untitled   |   Ln 1, Col 1   |   0 chars"
+    END CREATE
+END CREATE
+
+# ---------------------------------------------------------------- start
+ed.SET_LANGUAGE("none")
+ed.SET_WRAP(TRUE)
+ed.SET_FONT("Courier New", 10)
+ed.ON_CHANGE(on_change)
+ed.ON_CURSOR(on_cursor)
+HOTKEY("F5", edit_time_date)
+
+SHOW ui
+set_status("Ready")
+RUN
