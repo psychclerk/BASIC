@@ -32,7 +32,8 @@ S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "outline": [], "help_titles": [], "help_bodies": [],
      "help_all_titles": [], "help_all_bodies": [], "help_from": "",
      "cursor": "Ln 1, Col 1", "status_left": "Ready",
-     "help_routed": FALSE, "help_hist": [], "help_pos": -1}
+     "help_routed": FALSE, "help_hist": [], "help_pos": -1,
+     "recent": []}
 
 # ---------------------------------------------------------------- help pages
 welcome_page = """
@@ -267,6 +268,9 @@ CREATE WINDOW ui
             TITLE = "File"
             ITEMS = [["New", m_new], ["Open...", m_open], ["Save", m_save, "CTRL+S"], ["Save As...", m_saveas], ["Quit", m_exit]]
         END CREATE
+        CREATE MENU mrecent
+            TITLE = "Recent"
+        END CREATE
         CREATE MENU medit
             TITLE = "Edit"
             ITEMS = [["Undo", edit_undo], ["Select All", edit_select_all], ["Find...", m_find, "CTRL+F"], ["Find Next", on_find_next], ["Go to line...", do_goto]]
@@ -361,9 +365,11 @@ gui.toolbar_add_separator(htoolb)
 gui.toolbar_add_control(htoolb, help_search_box)
 gui.toolbar_add_button(htoolb, "Search", help_do_search, gui.toolbar_icon("find"))
 
-# editor look & feel: Courier New 10, code folding margin between the line
+load_recents()
+
+# editor look & feel: Courier New 8, code folding margin between the line
 # numbers and the code, ABASIC-style block caret + current-line highlight
-gui.editor_set_font(ed, "Courier New", 10)
+gui.editor_set_font(ed, "Courier New", 8)
 gui.editor_set_folding(ed, TRUE)
 gui.editor_set_caret_style(ed, "BLOCK")
 gui.editor_set_current_line(ed, TRUE)
@@ -562,6 +568,7 @@ SUB load_file(path)
     mark_clean()
     scan_outline()
     jump_to_line(1)
+    remember_recent(path)
 END SUB
 
 SUB do_new()
@@ -588,6 +595,7 @@ SUB do_save()
     write_text_file(S["cur_path"], ed.VALUE)
     mark_clean()
     set_status("Saved " + S["cur_path"])
+    remember_recent(S["cur_path"])
 END SUB
 
 SUB do_save_as()
@@ -598,6 +606,82 @@ SUB do_save_as()
     S["cur_path"] = path
     write_text_file(path, ed.VALUE)
     mark_clean()
+    remember_recent(path)
+END SUB
+
+# ---------------------------------------------------------------- recent files
+SUB load_recents()
+    TRY
+        CONFIG_USE("pybasic-ide")
+        r = CONFIG_GET("recent")
+        IF r != NULL THEN
+            S["recent"] = r
+        END IF
+    CATCH Exception AS e
+        S["recent"] = []
+    END TRY
+    rebuild_recents()
+END SUB
+
+SUB save_recents()
+    TRY
+        CONFIG_SET("recent", S["recent"])
+    CATCH Exception AS e
+        set_status("Could not save recent list: " + str(e))
+    END TRY
+END SUB
+
+SUB remember_recent(path)
+    IF path == "" THEN
+        RETURN
+    END IF
+    out = [path]
+    FOR p IN S["recent"] DO
+        IF p != path THEN
+            out.append(p)
+        END IF
+    END FOR
+    IF LEN(out) > 8 THEN
+        out = out[:8]
+    END IF
+    S["recent"] = out
+    save_recents()
+    rebuild_recents()
+END SUB
+
+SUB rebuild_recents()
+    gui.menu_clear(mrecent)
+    IF LEN(S["recent"]) == 0 THEN
+        gui.menu_add(mrecent, "(no recent files)")
+        gui.menu_item_disable(mrecent, 0)
+    ELSE
+        FOR p IN S["recent"] DO
+            gui.menu_add(mrecent, p, make_recent_opener(p))
+        END FOR
+        gui.menu_add_separator(mrecent)
+        gui.menu_add(mrecent, "Clear Recent List", on_clear_recents)
+    END IF
+END SUB
+
+FUNCTION make_recent_opener(path)
+    RETURN LAMBDA: open_recent(path)
+END FUNCTION
+
+SUB open_recent(path)
+    IF FILE_EXISTS(path) THEN
+        load_file(path)
+        set_title()
+        set_status("Opened " + path)
+    ELSE
+        MSG("File not found: " + path, "Open Recent")
+    END IF
+END SUB
+
+SUB on_clear_recents()
+    S["recent"] = []
+    save_recents()
+    rebuild_recents()
+    set_status("Recent list cleared")
 END SUB
 
 # ---------------------------------------------------------------- syntax check

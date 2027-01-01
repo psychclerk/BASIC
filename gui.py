@@ -192,7 +192,8 @@ _FILL_BY_DEFAULT = {"VBOX", "HBOX", "GRID", "FORM", "FRAME", "GROUPBOX",
                     "NOTEBOOK", "TAB", "SCROLLFRAME", "SCROLLAREA", "PANEL",
                     "SPLITTER",
                     "TABLE", "TREEVIEW", "FILETREE", "LISTBOX", "DATAGRID",
-                    "TEXTAREA", "RICHTEXT", "EDITOR", "IMAGE", "HTML"}
+                    "TEXTAREA", "RICHTEXT", "EDITOR", "IMAGE", "HTML",
+                    "WEBVIEW"}
 # Frame chrome attaches to the top-level frame directly (SetMenuBar /
 # CreateStatusBar / CreateToolBar) and must NEVER enter a container's
 # CHILDREN list — otherwise the layout engine may try to sizer-manage it,
