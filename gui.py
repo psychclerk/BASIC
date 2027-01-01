@@ -928,6 +928,14 @@ def kind_matches(handle, kinds):
 # called as a method on a handle -- ed.editor_set_font("Courier New", 8) is
 # exactly gui.editor_set_font(ed, "Courier New", 8).  Programs therefore
 # never need the gui.<function>(handle, ...) prefix form.
+_factory_count = [0]
+
+
+def _factory_seq():
+    _factory_count[0] += 1
+    return _factory_count[0]
+
+
 _HANDLE_PARAM_NAMES = {"h", "w", "win", "handle", "owner", "parent", "widget"}
 _handle_fn_cache = {}
 
@@ -1102,7 +1110,12 @@ class _WidgetHandle:
         except Exception as e:
             _log.error("read error %s.%s: %s", kind, name_up, e)
             return None
-        return props.get(name_up)
+        if name_up in props:
+            return props[name_up]
+        raw_attr = getattr(wx_w, name, None)
+        if raw_attr is not None:
+            return raw_attr
+        return None
 
     # --- property writes ---
     def __setattr__(self, name, value):
@@ -4357,7 +4370,8 @@ def menubar_add(h, menu, title):
 
 
 def menu():
-    return wx.Menu()
+    m = wx.Menu()
+    return _WidgetHandle(m, "MENU", "menu#%d" % _factory_seq())
 
 
 def menu_add(h, label, callback=None, id=None, accel=None):
@@ -4438,10 +4452,11 @@ def toolbar(owner):
     if isinstance(top, wx.Frame) and _is_alive(top):
         try:
             tb = top.GetToolBar() or top.CreateToolBar()
-            return tb
+            return _WidgetHandle(tb, "TOOLBAR", "toolbar#%d" % _factory_seq())
         except RuntimeError:
             pass
-    return wx.ToolBar(_wxof(owner))
+    tb = wx.ToolBar(_wxof(owner))
+    return _WidgetHandle(tb, "TOOLBAR", "toolbar#%d" % _factory_seq())
 
 
 def _toolbar_default_bitmap(size=16):
@@ -4668,7 +4683,7 @@ def splitter(parent, orientation="horizontal"):
                         else wx.SP_HORIZONTAL)
     w = wx.SplitterWindow(_wxof(parent), style=style)
     _registry.register("splitter", w)
-    return w
+    return _WidgetHandle(w, "SPLITTER", "splitter#%d" % _factory_seq())
 
 
 def _splitter_adopt(sp, widget):
@@ -4836,7 +4851,7 @@ def scroll_page(parent, header_widget=None):
 # ==================== WEBVIEW ====================
 def webview(parent, url=""):
     if not _HAS_WEBVIEW:
-        return wx.StaticText(_wxof(parent), label="[webview unavailable]")
+        return _WidgetHandle(wx.StaticText(_wxof(parent), label="[webview unavailable]"), "WEBVIEW", "webview#%d" % _factory_seq())
     try:
         wv = _wx_html2.WebView.New(_wxof(parent))
         _registry.register("webview", wv)
@@ -4857,9 +4872,9 @@ def webview(parent, url=""):
             _safe(wv.Bind, sb_binder, _store_status)
         if url:
             webview_load_url(wv, url)
-        return wv
+        return _WidgetHandle(wv, "WEBVIEW", "webview#%d" % _factory_seq())
     except Exception:
-        return wx.StaticText(_wxof(parent), label="[webview init failed]")
+        return _WidgetHandle(wx.StaticText(_wxof(parent), label="[webview init failed]"), "WEBVIEW", "webview#%d" % _factory_seq())
 
 
 def webview_load_url(h, url):

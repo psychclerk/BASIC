@@ -161,10 +161,10 @@ IF LEN(notes) == 0 THEN
     notes = [{"title": "Welcome", "body": "This is your first note. Edit it, add more, or clear the list."}]
 END IF
 
-gui.SHOW(main)
+SHOW(main)
 on_load()
 
-gui.RUN()
+RUN()
 
 # ---------- Persistence helpers and handlers (hoisted) ----------
 
@@ -189,9 +189,9 @@ SUB save_notes()
         f = OPEN(SAVE_FILE, "w")
         f.write(text)
         f.close()
-        gui.MSG("Saved " + STR(LEN(notes)) + " note(s)", "Saved")
+        MSG("Saved " + STR(LEN(notes)) + " note(s)", "Saved")
     CATCH Exception AS e
-        gui.ERROR("Save failed: " + STR(e), "Save Error")
+        ERROR("Save failed: " + STR(e), "Save Error")
     END TRY
 END SUB
 
@@ -260,10 +260,10 @@ END SUB
 
 SUB on_delete()
     IF current_idx < 0 OR current_idx >= LEN(notes) THEN
-        gui.MSG("No note selected", "Delete")
+        MSG("No note selected", "Delete")
         RETURN
     END IF
-    ok = gui.ASK("Delete '" + notes[current_idx]["title"] + "'?", "Confirm Delete")
+    ok = ASK("Delete '" + notes[current_idx]["title"] + "'?", "Confirm Delete")
     IF NOT ok THEN
         RETURN
     END IF
@@ -303,7 +303,7 @@ SUB on_load()
 END SUB
 
 SUB on_about()
-    gui.MSG("PyBASIC Notes\n\nA demo of the gui.py dialect.\n\nFeatures:\n- Multi-container layout\n- List selection + editing\n- JSON persistence\n- Canvas drawing", "About Notes")
+    MSG("PyBASIC Notes\n\nA demo of the gui.py dialect.\n\nFeatures:\n- Multi-container layout\n- List selection + editing\n- JSON persistence\n- Canvas drawing", "About Notes")
 END SUB
 
 SUB on_search()

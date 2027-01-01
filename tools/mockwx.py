@@ -476,6 +476,7 @@ class ScrolledWindow(Window):
     def SetScrollRate(self, *a): pass
     def SetScrollbars(self, *a): pass
     def Scroll(self, *a): pass
+    def SetupScrolling(self, scroll_x=True, scroll_y=True, **k): pass
 
 class SplitterWindow(Window):
     def SplitVertically(self, l, r, pos=0):
@@ -873,6 +874,27 @@ class GridCellCoords(Auto):
 class Grid(Window):
     def __init__(self, *a, **k):
         self.__dict__.update({"_rows": 0, "_cols": [], "_labels": [], "_cells": {}})
+
+    def __getattr__(self, name):
+        # Tolerant fallback: styling/selection calls real wx.Grid has but the
+        # mock does not implement become no-ops.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        d = object.__getattribute__(self, "__dict__")
+        if name in d:
+            return d[name]
+        def _noop(*a, **k):
+            return None
+        return _noop
+    def SetGridLineColour(self, *a): pass
+    def SetCellBackgroundColour(self, *a): pass
+    def SetCellTextColour(self, *a): pass
+    def SetDefaultCellBackgroundColour(self, *a): pass
+    def SetDefaultCellTextColour(self, *a): pass
+    def SetLabelBackgroundColour(self, *a): pass
+    def SetLabelFont(self, *a): pass
+    def SetColSize(self, *a): pass
+    def SetColSize(self, *a): pass
     def CreateGrid(self, r, c, *a):
         self.__dict__["_rows"] = int(r)
         self.__dict__["_ncols"] = int(c)
