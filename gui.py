@@ -1224,8 +1224,14 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         if kind == "TOOLBUTTON":
             mid = props.get("_TOOL_ID")
             if not props.get("_SEPARATOR") and mid is not None:
-                if not _safe(wx_w.SetToolLongLabel, mid, str(value)):
-                    _safe(wx_w.SetToolLabel, mid, str(value))
+                label = str(value)
+                setter = getattr(wx_w, "SetToolLongLabel", None) or getattr(wx_w, "SetToolShortLabel", None)
+                if setter is not None:
+                    _safe(setter, mid, label)
+                else:
+                    ctrl = _safe(wx_w.FindControl, mid)
+                    if ctrl is not None:
+                        _safe(ctrl.SetLabel, label)
             return
         if kind == "ENTRY":
             _safe(wx_w.ChangeValue, str(value))
@@ -1970,7 +1976,7 @@ def _ADD(parent_id, child_id):
             parent._props.setdefault("CHILDREN", []).append(child)
             return
         if parent._kind in ("MENUBAR", "MENU", "TOOLBAR"):
-            if parent._kind == "TOOLBAR" and child_kind not in ("BUTTON", "SEPARATOR"):
+            if parent._kind == "TOOLBAR" and child._kind not in ("TOOLBUTTON",):
                 # A declared non-button child of a toolbar (e.g. a search
                 # ENTRY) embeds itself as a toolbar control.
                 toolbar_add_control(parent._tk, child._tk)
@@ -4653,6 +4659,8 @@ def toolbar_add_control(h, widget):
     w = _wxof(widget)
     if _is_alive(tb) and isinstance(w, wx.Window):
         try:
+            if w.GetParent() is not tb:
+                w.Reparent(tb)
             _safe(tb.AddControl, w)
         except (RuntimeError, Exception) as e:
             _log.warning("toolbar add control: %s", e)
