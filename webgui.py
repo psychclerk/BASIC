@@ -332,7 +332,10 @@ class WebBackend:
             return {"ok": True, "veto": False}
         result = None
         try:
-            result = cb()
+            if isinstance(cb, tuple) and len(cb) == 2 and cb[0] == "bind":
+                result = cb[1](W(self, wid), payload)
+            else:
+                result = cb()
         except Exception as e:
             self._fail(e)
         if event == "CLOSE":
@@ -353,6 +356,30 @@ class WebBackend:
             node["visible"] = False
         if not any(self.nodes[w]["visible"] for w in self.win_order):
             self.quit = True
+        self.bump()
+
+    def destroy(self, wid):
+        """Remove a node (and its subtree) from the tree."""
+        node = self.nodes.pop(wid, None)
+        if node is None:
+            return
+        def rec(nid):
+            n = self.nodes.pop(nid, None)
+            if n is None:
+                return
+            for c in list(n["children"]):
+                rec(c)
+        for c in list(node["children"]):
+            rec(c)
+        parent = node["parent"]
+        if parent and parent in self.nodes:
+            ch = self.nodes[parent]["children"]
+            if wid in ch:
+                ch.remove(wid)
+        if wid in self.win_order:
+            self.win_order.remove(wid)
+        for key in [k for k in self.handlers if k[0] == wid]:
+            del self.handlers[key]
         self.bump()
 
     def wait_quit(self, timeout=3600.0):
@@ -658,6 +685,9 @@ class W:
             if items and isinstance(items[0], (list, tuple)):
                 return [it[0] for it in items]
             return list(items)
+        api_fn = WEB_API.get(name)
+        if api_fn is not None:
+            return lambda *a, **k: api_fn(be, self, *a, **k)
         return lambda *a, **k: be.method(wid, up, a, k)
 
     def __setattr__(self, name, value):
@@ -803,6 +833,12 @@ function renderAll(j){
 function renderWindow(w){
   const win = el("div","win"); win.id = "win-"+w.id;
   win.dataset.wid = w.id;
+  if (w.props.THEME) {
+    win.style.background = w.props.THEME[1];
+    win.style.color = w.props.THEME[2];
+    win.style.setProperty("--panel", w.props.THEME[1]);
+    win.style.setProperty("--fg", w.props.THEME[2]);
+  }
   win.style.width = (w.props.WIDTH||640)+"px";
   win.style.height = (w.props.HEIGHT||480)+"px";
   const tb = el("div","titlebar");
@@ -1006,9 +1042,459 @@ document.addEventListener("keydown", (e)=>{
   }
 });
 
+// ---- delegated low-level events (bind_event family) ----
+function closestWid(node){
+  while (node && node !== document.body){
+    if (node.dataset && node.dataset.wid) return node.dataset.wid;
+    node = node.parentNode;
+  }
+  return null;
+}
+function sendBind(event, e){
+  const wid = closestWid(e.target);
+  if (!wid) return;
+  const payload = {x: e.clientX || 0, y: e.clientY || 0,
+      delta: e.deltaY || 0, button: e.button};
+  rpc({op:"event", wid:wid, event:event, payload:payload});
+}
+document.addEventListener("contextmenu", e => { if (closestWid(e.target)){ e.preventDefault(); sendBind("RIGHT_CLICK", e); }});
+document.addEventListener("dblclick", e => sendBind("DOUBLE_CLICK", e));
+document.addEventListener("auxclick", e => { if (e.button === 1) sendBind("MIDDLE_CLICK", e); });
+document.addEventListener("wheel", e => sendBind("WHEEL", e), {passive:true});
+document.addEventListener("mousemove", debounce(e => sendBind("MOTION", e), 250));
+document.addEventListener("focusin", e => sendBind("ENTER", e));
+document.addEventListener("focusout", e => sendBind("LEAVE", e));
+
 poll();
-</script></body></html>
+</script></body></html></body></html>
 """
+
+
+
+# ----------------------------------------------------------------------------
+# App / generic-widget API (help section 12.2) for the web backend.
+# Every entry is handle-first: WEB_API["widget_enable"](be, h, ...) and is
+# reachable both as gui.widget_enable(h, ...) (via the module proxy installed
+# for web runs) and as h.widget_enable(...) (W.__getattr__ consults WEB_API).
+
+WEB_API = {}
+
+
+def _api(name):
+    def deco(fn):
+        WEB_API[name] = fn
+        return fn
+    return deco
+
+
+def _wid_of(h):
+    return h if isinstance(h, str) else getattr(h, "_wid", str(h))
+
+
+def _node_of(be, h):
+    return be.nodes.get(_wid_of(h))
+
+
+def _w(be, wid):
+    return W(be, wid)
+
+
+def _setprop_locked(be, h, prop, value):
+    n = _node_of(be, h)
+    if n is not None:
+        be.set_prop(n, str(prop).upper(), value)
+        be.bump()
+
+
+# -- enable / show / focus --------------------------------------------------
+@_api("widget_enable")
+def _api_widget_enable(be, h, flag=True):
+    with be.cond:
+        _setprop_locked(be, h, "DISABLED", not bool(flag))
+
+
+@_api("widget_disable")
+def _api_widget_disable(be, h):
+    with be.cond:
+        _setprop_locked(be, h, "DISABLED", True)
+
+
+@_api("widget_is_enabled")
+def _api_widget_is_enabled(be, h):
+    n = _node_of(be, h)
+    return bool(n is not None and not n["props"].get("DISABLED"))
+
+
+@_api("widget_show")
+def _api_widget_show(be, h):
+    with be.cond:
+        n = _node_of(be, h)
+        if n is not None:
+            n["visible"] = True
+
+
+@_api("widget_hide")
+def _api_widget_hide(be, h):
+    with be.cond:
+        n = _node_of(be, h)
+        if n is not None:
+            n["visible"] = False
+
+
+@_api("widget_is_visible")
+def _api_widget_is_visible(be, h):
+    n = _node_of(be, h)
+    return bool(n is not None and n["visible"] and n["kind"] != "WINDOW"
+                or (n is not None and n["kind"] == "WINDOW" and n["visible"]))
+
+
+@_api("widget_focus")
+def _api_widget_focus(be, h):
+    be.method(_wid_of(h), "WIDGET_FOCUS", (), {})
+
+
+# -- appearance -------------------------------------------------------------
+@_api("widget_tooltip")
+def _api_widget_tooltip(be, h, text):
+    with be.cond:
+        _setprop_locked(be, h, "TOOLTIP", text)
+
+
+@_api("widget_bgcolor")
+def _api_widget_bgcolor(be, h, color):
+    with be.cond:
+        _setprop_locked(be, h, "BG", color)
+
+
+@_api("widget_fgcolor")
+def _api_widget_fgcolor(be, h, color):
+    with be.cond:
+        _setprop_locked(be, h, "FG", color)
+
+
+@_api("widget_font")
+def _api_widget_font(be, h, name, size):
+    with be.cond:
+        _setprop_locked(be, h, "FONT", [str(name), int(size)])
+
+
+@_api("widget_refresh")
+def _api_widget_refresh(be, h):
+    be.with_cond(None)
+
+
+@_api("widget_freeze")
+def _api_widget_freeze(be, h):
+    be.with_cond(None)
+
+
+@_api("widget_thaw")
+def _api_widget_thaw(be, h):
+    be.with_cond(None)
+
+
+@_api("widget_size")
+def _api_widget_size(be, h, width=None, height=None):
+    n = _node_of(be, h)
+    if n is None:
+        return (0, 0)
+    if width is not None or height is not None:
+        with be.cond:
+            if width is not None:
+                n["props"]["WIDTH"] = int(width)
+            if height is not None:
+                n["props"]["HEIGHT"] = int(height)
+            be.bump()
+    return (int(n["props"].get("WIDTH", 0)), int(n["props"].get("HEIGHT", 0)))
+
+
+@_api("widget_position")
+def _api_widget_position(be, h, x=None, y=None):
+    return (0, 0)
+
+
+@_api("widget_center_on_parent")
+def _api_widget_center_on_parent(be, h):
+    return None
+
+
+@_api("widget_reparent")
+def _api_widget_reparent(be, h, new_parent):
+    be.add(new_parent, h)
+    return None
+
+
+@_api("widget_destroy")
+def _api_widget_destroy(be, h):
+    with be.cond:
+        be.destroy(_wid_of(h))
+
+
+@_api("widget_set_drop_target")
+def _api_widget_set_drop_target(be, h, target):
+    with be.cond:
+        _setprop_locked(be, h, "DROP_TARGET", True)
+
+
+@_api("widget_get_drop_target")
+def _api_widget_get_drop_target(be, h):
+    n = _node_of(be, h)
+    return None if n is None else n["props"].get("DROP_TARGET")
+
+
+# -- tree queries -----------------------------------------------------------
+@_api("kind_matches")
+def _api_kind_matches(be, h, kinds):
+    n = _node_of(be, h)
+    if n is None:
+        return False
+    if isinstance(kinds, str):
+        kinds = [kinds]
+    return n["kind"] in {str(k).upper() for k in kinds}
+
+
+@_api("walk_widgets")
+def _api_walk_widgets(be, h):
+    out = []
+
+    def rec(n):
+        out.append(_w(be, n["id"]))
+        for c in n["children"]:
+            cn = be.nodes.get(c)
+            if cn is not None:
+                rec(cn)
+    n = _node_of(be, h)
+    if n is not None:
+        rec(n)
+    return out
+
+
+@_api("find_widgets")
+def _api_find_widgets(be, h, kind):
+    kind = str(kind).upper()
+    return [w for w in _api_walk_widgets(be, h)
+            if w._node is not None and w._node["kind"] == kind]
+
+
+@_api("widget_count")
+def _api_widget_count(be, kind=None):
+    if kind is None:
+        return len(be.nodes)
+    kind = str(kind).upper()
+    return sum(1 for n in be.nodes.values() if n["kind"] == kind)
+
+
+@_api("widget_kinds")
+def _api_widget_kinds(be):
+    return sorted({n["kind"] for n in be.nodes.values()})
+
+
+# -- app ----------------------------------------------------------------
+@_api("busy_cursor")
+def _api_busy_cursor(be, on=True):
+    return None
+
+
+def _bind(be, h, event, cb):
+    be.handlers[(_wid_of(h), str(event).upper())] = ("bind", cb)
+
+
+@_api("bind_event")
+def _api_bind_event(be, widget, event_name, callback):
+    _bind(be, widget, event_name, callback)
+
+
+@_api("unbind_event")
+def _api_unbind_event(be, widget, event_name):
+    be.handlers.pop((_wid_of(widget), str(event_name).upper()), None)
+
+
+@_api("bind_enter")
+def _api_bind_enter(be, w, cb):
+    _bind(be, w, "ENTER", cb)
+
+
+@_api("bind_leave")
+def _api_bind_leave(be, w, cb):
+    _bind(be, w, "LEAVE", cb)
+
+
+@_api("bind_middle_click")
+def _api_bind_middle_click(be, w, cb):
+    _bind(be, w, "MIDDLE_CLICK", cb)
+
+
+@_api("bind_motion")
+def _api_bind_motion(be, w, cb):
+    _bind(be, w, "MOTION", cb)
+
+
+@_api("bind_mouse_wheel")
+def _api_bind_mouse_wheel(be, w, cb):
+    _bind(be, w, "WHEEL", cb)
+
+
+@_api("bind_right_click")
+def _api_bind_right_click(be, w, cb):
+    _bind(be, w, "RIGHT_CLICK", cb)
+
+
+# -- timers / app control ---------------------------------------------------
+@_api("call_after")
+def _api_call_after(be, fn, *args, **kwargs):
+    return fn(*args, **kwargs)
+
+
+@_api("call_later")
+def _api_call_later(be, delay_ms, fn, *args, **kwargs):
+    def fire():
+        with be.cond:
+            if be.quit:
+                return
+            try:
+                fn(*args, **kwargs)
+            except Exception as e:
+                be._fail(e)
+            be.bump()
+    t = threading.Timer(max(0, int(delay_ms)) / 1000.0, fire)
+    t.daemon = True
+    t.start()
+    return t
+
+
+@_api("call_later_cancel")
+def _api_call_later_cancel(be, timer):
+    if timer is not None:
+        timer.cancel()
+    return None
+
+
+@_api("run_on_idle")
+def _api_run_on_idle(be, fn, *args, **kwargs):
+    return _api_call_later(be, 0, fn, *args, **kwargs)
+
+
+@_api("gui_yield")
+def _api_gui_yield(be):
+    return None
+
+
+@_api("quit")
+def _api_quit(be):
+    be.with_cond(lambda: setattr(be, "quit", True))
+
+
+@_api("bell")
+def _api_bell(be):
+    return None
+
+
+@_api("cursor_position")
+def _api_cursor_position(be):
+    return (0, 0)
+
+
+@_api("cursor_set")
+def _api_cursor_set(be, x, y):
+    return None
+
+
+@_api("dpi_scale")
+def _api_dpi_scale(be):
+    return 1.0
+
+
+@_api("scale")
+def _api_scale(be, value):
+    return value
+
+
+@_api("screen_size")
+def _api_screen_size(be):
+    return (1920, 1080)
+
+
+@_api("screen_work_area")
+def _api_screen_work_area(be):
+    return (0, 0, 1920, 1040)
+
+
+@_api("theme_apply_dark")
+def _api_theme_apply_dark(be, h=None, bg="#1e1e1e", fg="#d4d4d4"):
+    with be.cond:
+        _setprop_locked(be, h, "THEME", ["dark", bg, fg]) if h is not None else None
+
+
+@_api("theme_apply_light")
+def _api_theme_apply_light(be, h=None, bg="#ffffff", fg="#000000"):
+    with be.cond:
+        _setprop_locked(be, h, "THEME", ["light", bg, fg]) if h is not None else None
+
+
+@_api("log_debug")
+def _api_log_debug(be, msg, *a):
+    print("[debug]", msg, *a)
+
+
+@_api("log_info")
+def _api_log_info(be, msg, *a):
+    print("[info]", msg, *a)
+
+
+@_api("log_warning")
+def _api_log_warning(be, msg, *a):
+    print("[warning]", msg, *a)
+
+
+@_api("log_error")
+def _api_log_error(be, msg, *a):
+    print("[error]", msg, *a)
+
+
+def _api_lookup(name):
+    """Return the WEB_API function wrapped to inject the active backend, or None."""
+    fn = WEB_API.get(name)
+    if fn is None:
+        return None
+    be = _ACTIVE_BACKEND[0]
+    if be is None:
+        return None
+
+    def call(*args, **kwargs):
+        return fn(be, *args, **kwargs)
+    return call
+
+
+_ACTIVE_BACKEND = [None]
+
+
+def install_web_module_proxy(backend):
+    """Replace sys.modules["gui"] with a proxy so `IMPORT gui` and gui.<name>
+    resolve WEB_API entries first, then fall back to the real module."""
+    import sys as _sys
+    import types as _types
+    real = _sys.modules["gui"]
+    _ACTIVE_BACKEND[0] = backend
+    proxy = _types.ModuleType("gui")
+    proxy.__doc__ = real.__doc__
+    proxy.__package__ = "gui"
+    proxy.__loader__ = getattr(real, "__loader__", None)
+    proxy.__spec__ = getattr(real, "__spec__", None)
+
+    def _mod_getattr(name):
+        fn = _api_lookup(name)
+        if fn is not None:
+            return fn
+        return getattr(real, name)
+    proxy.__dict__["__getattr__"] = _mod_getattr
+    _sys.modules["gui"] = proxy
+    return real
+
+
+def restore_gui_module(real):
+    import sys as _sys
+    _sys.modules["gui"] = real
+    _ACTIVE_BACKEND[0] = None
 
 
 # ----------------------------------------------------------------------------
@@ -1103,6 +1589,7 @@ def run_web_gui(source, filename="<gui>", open_browser=True, block=True):
     be.block_run = bool(block)
     be.open_browser = bool(open_browser)
     gui._WEB = be
+    real_mod = install_web_module_proxy(be)
     try:
         srv, url = start_server(be)
         be.srv, be.url = srv, url
@@ -1113,6 +1600,7 @@ def run_web_gui(source, filename="<gui>", open_browser=True, block=True):
     finally:
         if block:
             gui._WEB = None
+            restore_gui_module(real_mod)
             if be.srv is not None:
                 be.srv.shutdown()
     return be
