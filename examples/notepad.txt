@@ -216,7 +216,7 @@ SUB find_from(start_pos)
     ln = LEN(SPLIT(text[:pos], "\n"))
     ed.SELECT_POS(pos, LEN(needle))
     S["find_pos"] = pos + LEN(needle)
-    set_status("Found at line " + str(ln + 1))
+    set_status("Found at line " + str(ln))
 END SUB
 
 SUB fr_find_next()
