@@ -64,6 +64,7 @@ Run directly:
 import os
 import re
 import sys
+import inspect
 import traceback
 import logging
 import threading
@@ -922,6 +923,37 @@ def kind_matches(handle, kinds):
 
 
 # ==================== WIDGET HANDLES ====================
+# Style-3 fallback: any module-level function whose first parameter takes a
+# handle ("h", "w", "win", "handle", "owner", "parent", "widget") can be
+# called as a method on a handle -- ed.editor_set_font("Courier New", 8) is
+# exactly gui.editor_set_font(ed, "Courier New", 8).  Programs therefore
+# never need the gui.<function>(handle, ...) prefix form.
+_HANDLE_PARAM_NAMES = {"h", "w", "win", "handle", "owner", "parent", "widget"}
+_handle_fn_cache = {}
+
+
+def _handle_module_fn(name):
+    """Module function taking a handle first, for `handle.fn(...)` access."""
+    mod = sys.modules.get(__name__)
+    if mod is None:
+        return None
+    fn = getattr(mod, name, None)
+    if fn is None:
+        fn = getattr(mod, name.lower(), None)
+    if fn is None or not callable(fn) or isinstance(fn, type):
+        return None
+    key = getattr(fn, "__name__", name)
+    ok = _handle_fn_cache.get(key)
+    if ok is None:
+        try:
+            params = list(inspect.signature(fn).parameters)
+            ok = bool(params) and params[0] in _HANDLE_PARAM_NAMES
+        except (TypeError, ValueError):
+            ok = False
+        _handle_fn_cache[key] = ok
+    return fn if ok else None
+
+
 class _WidgetHandle:
     """Proxy for a created widget.  Attribute get/set maps to widget properties.
 
@@ -1062,6 +1094,11 @@ class _WidgetHandle:
             fn = _HANDLE_METHODS.get((kind, name_up))
             if fn is not None:
                 return lambda *a, **k: fn(self, *a, **k)
+            # Style-3 fallback: any module function taking a handle first
+            # is callable as a method (see _handle_module_fn above).
+            mfn = _handle_module_fn(name)
+            if mfn is not None:
+                return lambda *a, **k: mfn(self, *a, **k)
         except Exception as e:
             _log.error("read error %s.%s: %s", kind, name_up, e)
             return None
@@ -1109,6 +1146,9 @@ class _WindowHandle:
             return _safe(wx_w.GetSize).height
         if name_up == "DROPPED_FILES":
             return props.get("_DROPPED_FILES", [])
+        mfn = _handle_module_fn(name)
+        if mfn is not None:
+            return lambda *a, **k: mfn(self, *a, **k)
         return props.get(name_up)
 
     def __setattr__(self, name, value):
@@ -8359,6 +8399,10 @@ _HANDLE_METHODS = {
     ("MENU", "ADD"): menu_add,
     ("MENU", "ADD_SEPARATOR"): menu_add_separator,
     ("MENU", "ADD_SUBMENU"): menu_add_submenu,
+    ("TOOLBAR", "ADD"): toolbar_add_button,
+    ("TOOLBAR", "ADD_TOGGLE"): toolbar_add_toggle,
+    ("TOOLBAR", "ADD_SEPARATOR"): toolbar_add_separator,
+    ("TOOLBAR", "ADD_CONTROL"): toolbar_add_control,
     ("MENUBAR", "REMOVE"): menubar_remove,
     ("MENUBAR", "CLEAR"): menubar_clear,
     ("MENUBAR", "ENABLE"): menubar_enable,

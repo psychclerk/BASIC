@@ -1958,18 +1958,18 @@ n = PRINT_PDFSAVE("report.pdf", "Q1")</pre>
       </div>
 
       <div class="entry" id="xb2-hotkey">
-        <h2>hotkey / editor marks <span class="badge alias">HOTKEY gui.editor_mark_all</span></h2>
-        <p class="desc">HOTKEY("CTRL+S", sub) registers an application-wide keyboard shortcut (combos of CTRL/ALT/SHIFT with a letter, digit, F-key or named key such as ESC, DEL, HOME). Menu item declarations accept an optional third element as accelerator: ITEMS = [["Save", sub, "CTRL+S"]]. In gui.py, gui.editor_mark_all(editor, pattern, caseInsensitive) highlights every match in a Scintilla EDITOR and returns the count, gui.editor_clear_marks removes highlights and gui.editor_set_caret_style(editor, "BLOCK") switches the caret style. gui.editor_set_folding(editor, TRUE) adds a code-folding margin between the line numbers and the code, gui.editor_set_current_line(editor) highlights the caret line and gui.editor_set_font(editor, "Courier New", 10) changes the font.</p>
+        <h2>hotkey / editor marks <span class="badge alias">HOTKEY ed.MARK_ALL</span></h2>
+        <p class="desc">HOTKEY("CTRL+S", sub) registers an application-wide keyboard shortcut (combos of CTRL/ALT/SHIFT with a letter, digit, F-key or named key such as ESC, DEL, HOME). Menu item declarations accept an optional third element as accelerator: ITEMS = [["Save", sub, "CTRL+S"]]. Handle methods on the EDITOR handle: ed.MARK_ALL(pattern [, caseInsensitive]) highlights every match in a Scintilla EDITOR and returns the count, ed.CLEAR_MARKS() removes highlights, ed.SET_CARET_STYLE("BLOCK") switches the caret style, ed.SET_FOLDING(TRUE) adds a code-folding margin between the line numbers and the code, ed.SET_CURRENT_LINE(TRUE) highlights the caret line and ed.SET_FONT("Courier New", 10) changes the font. (Any gui.* function whose first argument is a handle can also be called as a method on that handle, so the gui.* spellings are never required.)</p>
         <pre class="example">HOTKEY("F5", do_run)
-n = gui.editor_mark_all(ed, "TODO")
-gui.editor_set_caret_style(ed, "BLOCK")
-gui.editor_set_folding(ed, TRUE)
-gui.editor_set_current_line(ed, TRUE)</pre>
+n = ed.MARK_ALL("TODO")
+ed.SET_CARET_STYLE("BLOCK")
+ed.SET_FOLDING(TRUE)
+ed.SET_CURRENT_LINE(TRUE)</pre>
       </div>
 
       <div class="entry" id="xb2-gui-dialect">
         <h2>gui dialect additions <span class="badge alias">SPLITTER TOOLBAR ON DROP</span></h2>
-        <p class="desc">Newer gui.py surface: FOCUS = TRUE gives a widget the keyboard focus. ON DROP on a WINDOW receives file drops; read the paths as a LIST via win.DROPPED_FILES. gui.COLOR_DIALOG([title] [, default]) opens a native colour picker and returns "#rrggbb" or NULL. gui.MARKDOWN_HTML(text) converts a Markdown subset to HTML for a WEBVIEW. A declarative SPLITTER makes its first two children dynamically resizable panes divided by a draggable sash: SPLIT = "horizontal" (side by side) or "vertical" (stacked), SASH = initial position in pixels, GRAVITY decides which pane keeps its size when the window resizes (0.0 pins pane 1, default from the children's WEIGHT), MIN_PANE is the smallest pane size. At runtime: gui.splitter_set_sash(sp, px), gui.splitter_get_position(sp), gui.splitter_is_split(sp), gui.splitter_sash_gravity(sp, g), gui.splitter_on_sash_change(sp, cb). Toolbars: gui.toolbar_icon(name) draws a built-in glyph (new, open, save, find, goto, refresh, check, run, stop, help, undo, back, forward, home, plus, minus), gui.toolbar_add_button(tb, label, cb [, bitmap] [, icon]) attaches it, gui.toolbar_add_toggle and gui.toolbar_add_separator work as expected and gui.toolbar_add_control(tb, widget) embeds an existing widget such as a search ENTRY on the toolbar. Buttons and separators can also be declared right inside the toolbar with the same CREATE shape as every other widget — CREATE BUTTON (TEXT, ICON, ON CLICK) and CREATE SEPARATOR children of CREATE TOOLBAR become toolbar tools automatically, so no toolbar_add_* calls are needed for a static toolbar.</p>
+        <p class="desc">Newer gui.py surface: FOCUS = TRUE gives a widget the keyboard focus. ON DROP on a WINDOW receives file drops; read the paths as a LIST via win.DROPPED_FILES. COLOR_DIALOG([title] [, default]) opens a native colour picker and returns "#rrggbb" or NULL. MARKDOWN_HTML(text) converts a Markdown subset to HTML for a WEBVIEW. A declarative SPLITTER makes its first two children dynamically resizable panes divided by a draggable sash: SPLIT = "horizontal" (side by side) or "vertical" (stacked), SASH = initial position in pixels, GRAVITY decides which pane keeps its size when the window resizes (0.0 pins pane 1, default from the children's WEIGHT), MIN_PANE is the smallest pane size. At runtime use handle methods: sp.SET_SASH(px), sp.GET_POSITION(), sp.IS_SPLIT(), sp.SASH_GRAVITY(g), sp.ON_SASH_CHANGE(cb). (Any gui.* function whose first argument is a handle can also be called as a method on that handle, so the gui.* spellings are never required.) Toolbars: toolbar_icon(name) draws a built-in glyph (new, open, save, find, goto, refresh, check, run, stop, help, undo, back, forward, home, plus, minus), tb.ADD(label, cb [, bitmap [, icon]]) attaches it, tb.ADD_TOGGLE(label [, cb]) and tb.ADD_SEPARATOR() add more tools, and tb.ADD_CONTROL(widget) embeds an existing widget such as a search ENTRY on the toolbar. Buttons and separators can also be declared right inside the toolbar with the same CREATE shape as every other widget — CREATE BUTTON (TEXT, ICON, ON CLICK) and CREATE SEPARATOR children of CREATE TOOLBAR become toolbar tools automatically, so no ADD* calls are needed for a static toolbar.</p>
         <pre class="example">CREATE WINDOW main
     CREATE TOOLBAR bar
         CREATE BUTTON b_open
@@ -2003,9 +2003,9 @@ gui.editor_set_current_line(ed, TRUE)</pre>
         END CREATE
     END CREATE
 END CREATE
-gui.toolbar_add_button(bar, "Open", do_open, gui.toolbar_icon("open"))
-gui.toolbar_add_button(bar, "Save", do_save, gui.toolbar_icon("save"))
-gui.splitter_set_sash(sp, 200)</pre>
+bar.ADD("Open", do_open, toolbar_icon("open"))
+bar.ADD("Save", do_save, toolbar_icon("save"))
+sp.SET_SASH(200)</pre>
       </div>
 
     </section>
