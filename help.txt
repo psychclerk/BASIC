@@ -1,88 +1,5 @@
-================================================================================
-PyBASIC KEYWORD REFERENCE
-================================================================================
-
-Every PyBASIC keyword is written in ALL CAPS. Lowercase words are identifiers
-(variable/function names), NOT keywords. If you write `if x > 0 then` in
-lowercase, PyBASIC sees the identifier `if` followed by `x`, then `>`, then
-`0`, then `then` — and reports "undefined variable: if".
-
-This file documents every keyword in the dialect. Each entry has:
-
-    SYNTAX       the canonical form
-    DESCRIPTION  what the keyword does
-    EXAMPLE      runnable snippet
-    NOTES        gotchas, dialect quirks, related keywords
-
-Top-level SUB / FUNCTION / CLASS definitions are HOISTED: they execute
-before all other top-level statements, so a program can put its GUI (or
-any start-up code) first and define its helper routines afterwards.
-See §9.1.
-
 --------------------------------------------------------------------------------
-TABLE OF CONTENTS
 --------------------------------------------------------------------------------
- 1. CONTROL FLOW
-    1.1  IF / THEN / ELSEIF / ELSE / END IF
-    1.2  WHILE / DO / END WHILE
-    1.3  FOR (numeric) / DO / END FOR
-    1.4  FOR (collection) / DO / END FOR
-    1.5  BREAK
-    1.6  CONTINUE
-    1.7  EXIT (EXIT FOR, EXIT WHILE, EXIT DO, EXIT SUB, EXIT FUNCTION)
-    1.8  RETURN
-    1.9  SWITCH / CASE / DEFAULT / END SWITCH
-    1.10 SELECT CASE (alias for SWITCH)
-    1.11 END (generic block terminator)
- 2. CALLABLES
-    2.1  SUB ... END SUB
-    2.2  FUNCTION ... END FUNCTION
-    2.3  LAMBDA
- 3. CLASSES
-    3.1  CLASS ... END CLASS
-    3.2  EXTENDS
-    3.3  INHERITS (alias for EXTENDS)
-    3.4  SUPER / MYBASE / PARENT
- 4. EXCEPTIONS
-    4.1  TRY / CATCH / FINALLY / END TRY
-    4.2  RAISE
-    4.3  THROW (alias for RAISE)
- 5. IMPORTS
-    5.1  IMPORT
-    5.2  FROM ... IMPORT
-    5.3  AS
- 6. LITERALS AND CONSTANTS
-    6.1  TRUE / FALSE
-    6.2  NULL / NOTHING
- 7. OPERATORS
-    7.1  AND / OR / NOT
-    7.2  IN / NOT IN
-    7.3  IS / IS NOT
-    7.4  Arithmetic (+ - * / // % **)
-    7.5  Bitwise (|)
-    7.6  Matrix multiply (@)
-    7.7  Comparison (== != < <= > >=)
-    7.8  Range (..)
-    7.9  String interpolation (${...})
- 8. MISC KEYWORDS
-    8.1  ASYNC
-    8.2  AWAIT
-    8.3  ASSERT
-    8.4  PASS
- 9. PROGRAM STRUCTURE
-    9.1  Hoisting (SUB / FUNCTION / CLASS)
-    9.2  Comments (# / REM / ')
-10. EXTENDED BUILTINS
-    10.1 Database (SQLite)
-    10.2 Files and directories
-    10.3 Strings and collections
-    10.4 Dates and times
-    10.5 GUI dialect additions (gui.py)
-
-================================================================================
-1. CONTROL FLOW
-================================================================================
-
 --------------------------------------------------------------------------------
 1.1  IF / THEN / ELSEIF / ELSE / END IF
 --------------------------------------------------------------------------------
@@ -3104,6 +3021,8 @@ injected automatically when a script IMPORTs gui.
 --------------------------------------------------------------------------------
 
 SYNTAX
+    (declarative)  CENTER = TRUE             ' center the window on screen when shown
+    (declarative)  AUTOFIT = TRUE            ' grow the window if it is too small for its widgets
     window_always_on_top(w, [on = True])
     window_center(w)
     window_client_size(w)
@@ -3138,6 +3057,17 @@ SYNTAX
     window_title(w, [title = None])
     window_title_set(w, title)
 
+
+EXAMPLE
+    CREATE WINDOW w
+        TITLE = "My App"
+        WIDTH = 640
+        HEIGHT = 480
+        CENTER = TRUE
+    END CREATE
+    SHOW w
+    w.window_min_size(400, 300)
+    RUN
 --------------------------------------------------------------------------------
 12.2  Generic widgets & app
 --------------------------------------------------------------------------------
@@ -3207,6 +3137,15 @@ SYNTAX
     MARKDOWN_HTML(text)                   ' Convert a Markdown subset (headings, bold/italic, code, links,
     COLOR_DIALOG([title = "Choose a colour"], [default = "#ffffff"]) ' Open a colour picker; returns '#rrggbb' or NULL on cancel
 
+
+EXAMPLE
+    btn.widget_disable()
+    btn.widget_tooltip("Click me")
+    lbl.widget_bgcolor("#eeeeee")
+    lbl.widget_font("Segoe UI", 12)
+    gui.bind_event(btn, "right_click", LAMBDA e: MSG("right click"))
+    HOTKEY("CTRL+G", LAMBDA: MSG("go"))
+    t = gui.call_later(1000, LAMBDA: gui.bell())
 --------------------------------------------------------------------------------
 12.3  Imperative layout
 --------------------------------------------------------------------------------
@@ -3232,6 +3171,16 @@ SYNTAX
     layout_swap(sizer, i, j)
     layout_vertical([parent = None])
 
+
+EXAMPLE
+    v = gui.layout_vertical(win)
+    row = gui.layout_horizontal()
+    gui.layout_add(v, lbl)
+    gui.layout_add(row, btn_ok)
+    gui.layout_add(row, btn_cancel)
+    gui.layout_add(v, row)
+    gui.layout_stretch_spacer(v, 1)
+    gui.layout_apply(win)
 --------------------------------------------------------------------------------
 12.4  Dialogs & prompts
 --------------------------------------------------------------------------------
@@ -3251,6 +3200,16 @@ SYNTAX
     ask_font([title = "Font"])
     dialog_fit(h)
 
+
+EXAMPLE
+    path = OPENFILE("Open image", "Images|*.png;*.jpg|All files|*.*")
+    IF path != "" THEN
+        MSG("You chose: " + path)
+    END IF
+    IF ask_yesno("Confirm", "Delete the file?") == "yes" THEN
+        DELETE_FILE(path)
+    END IF
+    n = ask_number("How many copies?", "Count:", 1, 1, 99)
 --------------------------------------------------------------------------------
 12.5  Editor (Scintilla)
 --------------------------------------------------------------------------------
@@ -3329,6 +3288,18 @@ SYNTAX
     editor_unfold_all(h)
     editor_unindent(h, [width = 4])
 
+
+EXAMPLE
+    CREATE EDITOR ed
+        TEXT = "PRINT \"hello\"\nFOR i = 1, 3 DO\n    PRINT i\nEND FOR\n"
+        ROWS = 12
+    END CREATE
+    ed.SET_FONT("Courier New", 10)
+    ed.SET_LINE_NUMBERS(TRUE)
+    ed.SET_FOLDING(TRUE)
+    ed.SET_WRAP(FALSE)
+    n = ed.MARK_ALL("PRINT")
+    MSG(str(n) + " occurrences marked")
 --------------------------------------------------------------------------------
 12.6  Entry
 --------------------------------------------------------------------------------
@@ -3342,6 +3313,16 @@ SYNTAX
     entry_on_enter(h, cb)
     entry_set(h, val)
 
+
+EXAMPLE
+    CREATE ENTRY name_box
+        PLACEHOLDER = "your name"
+        ON CHANGE DO
+            sb.TEXT = "typing: " + name_box.VALUE
+        END ON
+    END CREATE
+    name_box.entry_set("Ada")
+    MSG("Hello, " + name_box.entry_get())
 --------------------------------------------------------------------------------
 12.7  Textarea
 --------------------------------------------------------------------------------
@@ -3355,6 +3336,14 @@ SYNTAX
     textarea_on_focus(h, cb)
     textarea_set(h, val)
 
+
+EXAMPLE
+    CREATE TEXTAREA out
+        ROWS = 8
+    END CREATE
+    out.textarea_set("Log started\n")
+    out.textarea_append("line 2\n")
+    MSG(out.textarea_get())
 --------------------------------------------------------------------------------
 12.8  Richtext
 --------------------------------------------------------------------------------
@@ -3376,6 +3365,14 @@ SYNTAX
     richtext_set_text(h, val)
     richtext_underline(h)
 
+
+EXAMPLE
+    CREATE RICHTEXT rtf
+        VALUE = "Hello"
+    END CREATE
+    rtf.richtext_append(" world")
+    rtf.richtext_bold()
+    rtf.richtext_color("#cc0000")
 --------------------------------------------------------------------------------
 12.9  Label
 --------------------------------------------------------------------------------
@@ -3389,6 +3386,15 @@ SYNTAX
     label_on_focus(h, cb)
     label_text(h, text)
 
+
+EXAMPLE
+    CREATE STATUS_LBL lbl
+        TEXT = "Ready"
+    END CREATE
+    lbl.label_text("Working...")
+    lbl.label_font("Segoe UI", 12)
+    lbl.label_bold(TRUE)
+    lbl.label_on_click(LAMBDA e: MSG("label clicked"))
 --------------------------------------------------------------------------------
 12.10  Buttons & checkboxes
 --------------------------------------------------------------------------------
@@ -3403,6 +3409,21 @@ SYNTAX
     radio_set(h, val)
     radio_on_click(h, cb)
 
+
+EXAMPLE
+    CREATE BUTTON go_btn
+        TEXT = "Go"
+        ON CLICK DO
+            MSG("Go clicked")
+        END ON
+    END CREATE
+    CREATE CHECKBOX opt
+        TEXT = "Enable extras"
+    END CREATE
+    opt.checkbox_set(TRUE)
+    IF opt.checkbox_get() THEN
+        MSG("extras enabled")
+    END IF
 --------------------------------------------------------------------------------
 12.11  Choice & dropdown
 --------------------------------------------------------------------------------
@@ -3421,6 +3442,17 @@ SYNTAX
     dropdown_select_index(h, idx)
     dropdown_on_select(h, cb)
 
+
+EXAMPLE
+    CREATE CHOICE shape_sel
+        ITEMS = ["circle", "square", "triangle"]
+    END CREATE
+    shape_sel.choice_select_index(1)
+    MSG(shape_sel.choice_get())
+
+    d = gui.dropdown(win, ["one", "two"])
+    d.dropdown_add("three")
+    d.dropdown_on_select(LAMBDA e: 0)
 --------------------------------------------------------------------------------
 12.12  Listbox
 --------------------------------------------------------------------------------
@@ -3433,6 +3465,12 @@ SYNTAX
     listbox_on_double_click(h, cb)
     listbox_on_select(h, cb)
 
+
+EXAMPLE
+    lb.listbox_add("first")
+    lb.listbox_add("second")
+    lb.listbox_on_select(LAMBDA e: MSG("picked: " + lb.listbox_get()))
+    lb.listbox_on_double_click(LAMBDA e: 0)
 --------------------------------------------------------------------------------
 12.13  Spinbox, slider, progress
 --------------------------------------------------------------------------------
@@ -3460,6 +3498,15 @@ SYNTAX
     progress_indeterminate(h, [on = True])
     progress_orientation(h, [vertical = True]) ' Recreate the gauge with the other orientation (wx.Gauge style is fixed
 
+
+EXAMPLE
+    sp.spinbox_set(7)
+    sp.spinbox_max(20)
+    sp.spinbox_on_change(LAMBDA e: 0)
+    sl.slider_set(60)
+    pg.progress_set(80)
+    pg.progress_start_pulse(200)
+    pg.progress_stop_pulse()
 --------------------------------------------------------------------------------
 12.14  Canvas
 --------------------------------------------------------------------------------
@@ -3482,6 +3529,13 @@ SYNTAX
     canvas_rect(h, x, y, w_, h_, [color = "#000000"])
     canvas_text(h, x, y, text, [color = "#000000"])
 
+
+EXAMPLE
+    cv.canvas_bgcolor("#ffffff")
+    cv.canvas_rect(10, 10, 100, 60, "#4477aa")
+    cv.canvas_circle(140, 40, 20, "#aa4444")
+    cv.canvas_line(10, 10, 110, 70, "#222222")
+    cv.canvas_text(14, 90, "drawn on the canvas", "#444444")
 --------------------------------------------------------------------------------
 12.15  Image
 --------------------------------------------------------------------------------
@@ -3502,6 +3556,12 @@ SYNTAX
     image_size(h)
     image_width(h)
 
+
+EXAMPLE
+    img.image_load("photo.png", 200, 150)
+    img.image_rotate(90)
+    img.image_fit()
+    img.image_save("photo_rot.png")
 --------------------------------------------------------------------------------
 12.16  Table (ListCtrl)
 --------------------------------------------------------------------------------
@@ -3533,6 +3593,14 @@ SYNTAX
     table_sort(h, col, [descending = False])
     table_update_row(h, row, values)
 
+
+EXAMPLE
+    tb.table_columns(["Name", "Age"])
+    tb.table_add_row(["Ada", 36])
+    tb.table_add_row(["Alan", 41])
+    tb.table_autosize()
+    tb.table_on_select(LAMBDA e: 0)
+    MSG(tb.table_get(0, 0))
 --------------------------------------------------------------------------------
 12.17  Tree & file tree
 --------------------------------------------------------------------------------
@@ -3564,6 +3632,15 @@ SYNTAX
     file_tree_populate(h, root_path)
     file_tree_get_path(h, item)
 
+
+EXAMPLE
+    root = tr.tree_add("Root")
+    kid = tr.tree_add("Child", root)
+    tr.tree_expand(root)
+    tr.tree_on_select(LAMBDA e: 0)
+
+    ft = gui.file_tree(win)
+    ft.file_tree_populate(".")
 --------------------------------------------------------------------------------
 12.18  Datagrid
 --------------------------------------------------------------------------------
@@ -3590,6 +3667,15 @@ SYNTAX
     datagrid_set_formula(h, row, col, formula)
     datagrid_set_row_count(h, count)
 
+
+EXAMPLE
+    dg.datagrid_set_col_count(2)
+    dg.datagrid_set_col_label(0, "Name")
+    dg.datagrid_set_col_label(1, "Age")
+    dg.datagrid_set_cell(1, 0, "Ada")
+    dg.datagrid_set_cell(1, 1, 36)
+    dg.datagrid_on_cell_change(LAMBDA e: 0)
+    dg.datagrid_save_csv("people.csv")
 --------------------------------------------------------------------------------
 12.19  Notebook tabs
 --------------------------------------------------------------------------------
@@ -3615,6 +3701,13 @@ SYNTAX
     tabs_selected(h)
     tabs_set_title(h, idx, title)
 
+
+EXAMPLE
+    nb.tabs_add("Info")
+    nb.tabs_add_editor("Notes")
+    nb.tabs_select_title("Settings")
+    MSG(str(nb.tabs_count()) + " pages")
+    nb.tabs_on_change(LAMBDA idx: 0)
 --------------------------------------------------------------------------------
 12.20  Menus
 --------------------------------------------------------------------------------
@@ -3643,6 +3736,14 @@ SYNTAX
     menu_remove(h, item)
     menu_clear(h)
 
+
+EXAMPLE
+    mb = gui.menubar(win)
+    mfile = gui.menu()
+    gui.menu_add(mfile, "Open", do_open, "CTRL+O")
+    gui.menu_add_separator(mfile)
+    gui.menu_add(mfile, "Quit", LAMBDA: gui.quit())
+    gui.menubar_add(mb, mfile, "File")
 --------------------------------------------------------------------------------
 12.21  Toolbar
 --------------------------------------------------------------------------------
@@ -3654,6 +3755,12 @@ SYNTAX
     toolbar_add_toggle(h, label, [callback = None], [icon = None])
     toolbar_icon(name, [size = 16])       ' A small named toolbar glyph (see _toolbar_icon_bitmap)
 
+
+EXAMPLE
+    tb = gui.toolbar(win)
+    tb.toolbar_add_button("New", do_new, gui.toolbar_icon("new"))
+    tb.toolbar_add_toggle("Bold", LAMBDA: 0)
+    tb.toolbar_add_separator()
 --------------------------------------------------------------------------------
 12.22  Status bar
 --------------------------------------------------------------------------------
@@ -3670,6 +3777,12 @@ SYNTAX
     statusbar_set_text_color(h, color, [field = 0])
     statusbar_set_widths(h, widths)
 
+
+EXAMPLE
+    sb = gui.statusbar(win, 2)
+    sb.statusbar_set_text("Ready", 0)
+    sb.statusbar_set_text("Ln 1, Col 1", 1)
+    sb.statusbar_set_widths([-1, 120])
 --------------------------------------------------------------------------------
 12.23  Splitter
 --------------------------------------------------------------------------------
@@ -3687,6 +3800,14 @@ SYNTAX
     splitter_split_vertical(h, top_widget, bottom_widget, [sash = 0])
     splitter_unsplit(h)
 
+
+EXAMPLE
+    sp = gui.splitter(win, "horizontal")
+    left = gui.panel(sp)
+    right = gui.panel(sp)
+    sp.splitter_split_horizontal(left, right, 200)
+    sp.splitter_sash_gravity(0.3)
+    MSG(str(sp.splitter_get_position()))
 --------------------------------------------------------------------------------
 12.24  Scrolling
 --------------------------------------------------------------------------------
@@ -3713,6 +3834,12 @@ SYNTAX
     scrollpanel_scroll_to_widget(h, child)
     scroll_page(parent, [header_widget = None]) ' Build a browser-style fixed-header + scroll body.  Returns a dict
 
+
+EXAMPLE
+    sa = gui.scrollarea(win, TRUE, TRUE)
+    gui.label(sa, "lots of content here")
+    sa.scrollarea_set_virtual_size(600, 1200)
+    sa.scrollarea_scroll_top()
 --------------------------------------------------------------------------------
 12.25  Webview
 --------------------------------------------------------------------------------
@@ -3749,6 +3876,12 @@ SYNTAX
     webview_set_zoom(h, zoom)
     webview_stop(h)
 
+
+EXAMPLE
+    wv.webview_load_html("<h1>Hello</h1>")
+    wv.webview_load_url("https://example.com")
+    wv.webview_set_zoom(1.25)
+    MSG(wv.webview_get_url())
 --------------------------------------------------------------------------------
 12.26  Clipboard
 --------------------------------------------------------------------------------
@@ -3758,6 +3891,10 @@ SYNTAX
     clipboard_get_text()
     clipboard_set_text(text)
 
+
+EXAMPLE
+    gui.clipboard_set_text("copied!")
+    MSG(gui.clipboard_get_text())
 --------------------------------------------------------------------------------
 12.27  Message boxes
 --------------------------------------------------------------------------------
@@ -3778,6 +3915,16 @@ SYNTAX
     app_about()
     message_custom(title, text, [buttons = None], [icon = "info"]) ' Message box with custom buttons; returns the index of the pressed button
 
+
+EXAMPLE
+    MSG("Saved!", "Info")
+    IF ASK("Overwrite the file?") THEN
+        SAVEFILE("Save as")
+    END IF
+    name = INPUT("File name:", "Save")
+    IF name != "" THEN
+        ERROR("Could not open " + name)
+    END IF
 --------------------------------------------------------------------------------
 12.28  Pickers: date, time, calendar & toggle button
 --------------------------------------------------------------------------------
@@ -3801,6 +3948,20 @@ NOTES
     If the running wx build lacks wx.adv.TimePickerCtrl, TIMEPICKER falls back
     to a plain text entry (the VALUE stays a "HH:MM" string).
 
+
+EXAMPLE
+    CREATE TIMEPICKER wake
+        VALUE = "07:30"
+    END CREATE
+    CREATE CALENDAR cal
+        VALUE = "2026-01-15"
+    END CREATE
+    CREATE TOGGLEBUTTON tog
+        TEXT = "Enabled"
+    END CREATE
+    SHOW w
+    RUN
+    MSG(wake.VALUE + " on " + cal.VALUE)
 --------------------------------------------------------------------------------
 12.29  Common dialogs
 --------------------------------------------------------------------------------
@@ -3827,6 +3988,16 @@ NOTES
     dialog.  Cancel returns the documented empty value ("" / NULL / "cancel").
     FONT_DIALOG's result is a dict with the keys name, size, bold, italic and
     underline; DIR_DIALOG accepts an optional starting folder.
+
+EXAMPLE
+    folder_path = DIR_DIALOG("Choose project folder")
+    fd = FONT_DIALOG("Editor font", "Consolas,12")
+    IF fd != NULL THEN
+        MSG(fd["name"] + " at " + str(fd["size"]))
+    END IF
+    IF YES_NO("Confirm", "Save changes?") == "yes" THEN
+        SAVEFILE("Save as")
+    END IF
 
 ================================================================================
 END OF REFERENCE

@@ -1230,8 +1230,67 @@ def _apply_window_prop(handle, wx_w, props, name_up, value):
     if name_up == "MODAL":
         props["MODAL"] = bool(value)
         return
+    if name_up == "CENTER":
+        props["CENTER"] = bool(value)
+        try:
+            if isinstance(wx_w, wx.Dialog):
+                _safe(wx_w.CenterOnParent)
+            else:
+                _safe(wx_w.CenterOnScreen)
+        except Exception:
+            pass
+        return
+    if name_up == "AUTOFIT":
+        props["AUTOFIT"] = bool(value)
+        if bool(value):
+            panel = props.get("_CONTENT_PANEL")
+            _window_autofit(wx_w, panel if _is_alive(panel) else None)
+        return
     if name_up == "TOPLEVEL":
         return
+
+
+def _window_autofit(frame, panel):
+    """Grow a frame if its content needs more room than the frame provides.
+
+    Never shrinks: a window already large enough keeps its size, and the
+    result is capped at the work area of the primary display.
+    """
+    try:
+        target = panel if (panel is not None and _is_alive(panel)) else frame
+        need = None
+        for getter in ("GetEffectiveMinSize", "GetBestSize"):
+            fn = getattr(target, getter, None)
+            if fn is None:
+                continue
+            try:
+                cand = fn()
+            except Exception:
+                cand = None
+            if cand is not None and hasattr(cand, "width"):
+                need = cand
+                break
+        if need is None or not hasattr(need, "width"):
+            sizer = getattr(target, "GetSizer", None)
+            if sizer is None:
+                return
+            need = sizer().GetMinSize()
+            if not hasattr(need, "width"):
+                return
+        cur = frame.GetClientSize()
+        w2 = max(cur.width, _scale(_safe_int(need.width)))
+        h2 = max(cur.height, _scale(_safe_int(need.height)))
+        try:
+            wa = wx.ClientDisplayRect()
+            w2 = min(w2, _safe_int(wa[2]))
+            h2 = min(h2, _safe_int(wa[3]))
+        except Exception:
+            pass
+        if w2 > cur.width or h2 > cur.height:
+            frame.SetClientSize(wx.Size(w2, h2))
+            frame.Layout()
+    except Exception as e:
+        _log.warning("_window_autofit: %s", e)
 
 
 def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
@@ -2931,6 +2990,17 @@ def _SHOW(wid):
             panel.Layout()
     except Exception as e:
         _log.warning("_SHOW geometry: %s", e)
+
+    if win._props.get("AUTOFIT"):
+        _window_autofit(frame, panel)
+    if win._props.get("CENTER"):
+        try:
+            if isinstance(frame, wx.Dialog):
+                _safe(frame.CenterOnParent)
+            else:
+                _safe(frame.CenterOnScreen)
+        except Exception:
+            pass
 
     # Show (modal dialogs block here, matching the wx modal contract).
     try:

@@ -270,8 +270,8 @@ GETATTR, ID, HASH, REPR, ANY, ALL, OPEN, FORMAT, CLS, LOCATE.
 # ---------------------------------------------------------------- window tree
 CREATE WINDOW ui
     TITLE = "PyBASIC IDE - untitled.txt"
-    WIDTH = 1180
-    HEIGHT = 680
+    WIDTH = 1024
+    HEIGHT = 840
     ON KEYDOWN DO
         on_key(key)
     END ON
@@ -463,6 +463,7 @@ CREATE WINDOW frwin
             END CREATE
             CREATE ENTRY fr_find_box
                 ON CHANGE DO
+                    S["find_last"] = fr_find_box.VALUE
                     S["find_pos"] = 0
                 END ON
             END CREATE
@@ -819,13 +820,29 @@ SUB find_from(start_pos)
 END SUB
 
 SUB hide_find_panel()
+    TRY
+        CONFIG_SET("find_last", S["find_last"])
+        CONFIG_SET("find_case", S["find_case"])
+    CATCH Exception AS e
+        err = str(e)
+    END TRY
     frwin.widget_hide()
+END SUB
+
+SUB save_find_prefs()
+    TRY
+        CONFIG_SET("find_last", S["find_last"])
+        CONFIG_SET("find_case", S["find_case"])
+    CATCH Exception AS e
+        err = str(e)
+    END TRY
 END SUB
 
 SUB on_find()
     IF S["find_last"] != "" THEN
         fr_find_box.VALUE = S["find_last"]
     END IF
+    fr_case.CHECKED = S["find_case"]
     S["find_pos"] = 0
     frwin.widget_show()
     fr_find_box.widget_focus()
@@ -838,6 +855,7 @@ SUB fr_find_next()
     END IF
     S["find_last"] = needle
     S["find_case"] = fr_case.CHECKED
+    save_find_prefs()
     cur_ed().MARK_ALL(needle)
     find_from(S["find_pos"])
 END SUB
@@ -1064,6 +1082,15 @@ SUB load_recents()
         IF r != NULL THEN
             S["recent"] = r
         END IF
+        fl = CONFIG_GET("find_last")
+        IF fl != NULL THEN
+            S["find_last"] = fl
+        END IF
+        fc = CONFIG_GET("find_case")
+        IF fc != NULL THEN
+            S["find_case"] = fc
+        END IF
+        S["find_pos"] = 0
     CATCH Exception AS e
         S["recent"] = []
     END TRY
@@ -1541,6 +1568,7 @@ SUB m_run()
 END SUB
 
 SUB m_exit()
+    save_find_prefs()
     CLOSE(ui)
 END SUB
 
