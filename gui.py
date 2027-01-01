@@ -2802,6 +2802,7 @@ def _editor_init(e):
         e.SetMarginWidth(2, 0)
         e.StyleClearAll()
         _editor_apply_theme(e, "dark", "Consolas", 12)
+        _rebuild_keywords(e)
     except Exception:
         _log.exception("editor init")
 
@@ -5481,10 +5482,11 @@ def _builtin_api_words():
     words = set()
     try:
         ev = globals().get("_evaluator")
-        env_vars = getattr(getattr(ev, "global_env", None), "variables", None)
-        if isinstance(env_vars, dict):
-            words |= {str(k) for k in env_vars.keys()
-                      if str(k).isidentifier() and not str(k).startswith("_")}
+        for env in (getattr(ev, "global_env", None), getattr(ev, "_script_env", None)):
+            env_vars = getattr(env, "variables", None)
+            if isinstance(env_vars, dict):
+                words |= {str(k) for k in env_vars.keys()
+                          if str(k).isidentifier() and not str(k).startswith("_")}
     except Exception:
         pass
     try:
@@ -5497,13 +5499,20 @@ def _builtin_api_words():
     return words
 
 
+# PyBASIC language keywords: always styled as keywords (set 0 -> STC_P_WORD).
+_BASIC_KEYWORDS = ("SUB FUNCTION END IF THEN ELSEIF ELSE FOR TO STEP IN WHILE DO "
+                   "BREAK CONTINUE RETURN CLASS EXTENDS NEW IMPORT AS TRY CATCH "
+                   "FINALLY RAISE THROW SWITCH CASE SELECT TRUE FALSE NULL AND OR "
+                   "NOT GLOBAL EXIT PASS ENUM")
+
+
 def _rebuild_keywords(e):
     if not _editor_alive(e):
         return
     try:
         extras = set(getattr(e, "_sc_extra_words", set())) | _builtin_api_words()
-        base = "def class return if elif else for while break continue import as from pass None True False "
-        e.SetKeyWords(1, base + " ".join(sorted(extras)))
+        e.SetKeyWords(0, _BASIC_KEYWORDS)
+        e.SetKeyWords(1, " ".join(sorted(extras)))
         e.Colourise(0, -1)
     except RuntimeError:
         pass
@@ -5514,8 +5523,7 @@ def editor_show_autocomplete(h):
     if not _editor_alive(e):
         return
     try:
-        base = "def class return if elif else for while break continue import as from pass None True False"
-        words = sorted(set(base.split()) | getattr(e, "_sc_extra_words", set())
+        words = sorted(set(_BASIC_KEYWORDS.split()) | getattr(e, "_sc_extra_words", set())
                        | _builtin_api_words())
         pos = e.GetCurrentPos()
         word_start = e.WordStartPosition(pos, True)
