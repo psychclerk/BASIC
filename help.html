@@ -432,6 +432,42 @@
         <li><a href="#xb2-print-pdf">print &rarr; pdf</a></li>
         <li><a href="#xb2-hotkey">hotkey / marks</a></li>
         <li><a href="#xb2-gui-dialect">gui dialect additions</a></li>
+        <li><a href="#xb2-misc-builtins">misc builtins</a></li>
+      </ul>
+    </div>
+
+    <div class="nav-section">
+      <h3 class="nav-title" onclick="toggleSection('nav-gapi')">GUI API Reference <span class="count">29</span></h3>
+      <ul id="nav-gapi" class="nav-list">
+<li><a href="#gapi-windows">Windows</a></li>
+<li><a href="#gapi-generic-widgets-app">Generic widgets & app</a></li>
+<li><a href="#gapi-imperative-layout">Imperative layout</a></li>
+<li><a href="#gapi-dialogs-prompts">Dialogs & prompts</a></li>
+<li><a href="#gapi-editor-scintilla">Editor (Scintilla)</a></li>
+<li><a href="#gapi-entry">Entry</a></li>
+<li><a href="#gapi-textarea">Textarea</a></li>
+<li><a href="#gapi-richtext">Richtext</a></li>
+<li><a href="#gapi-label">Label</a></li>
+<li><a href="#gapi-buttons-checkboxes">Buttons & checkboxes</a></li>
+<li><a href="#gapi-choice-dropdown">Choice & dropdown</a></li>
+<li><a href="#gapi-listbox">Listbox</a></li>
+<li><a href="#gapi-spinbox-slider-progress">Spinbox, slider, progress</a></li>
+<li><a href="#gapi-canvas">Canvas</a></li>
+<li><a href="#gapi-image">Image</a></li>
+<li><a href="#gapi-table-listctrl">Table (ListCtrl)</a></li>
+<li><a href="#gapi-tree-file-tree">Tree & file tree</a></li>
+<li><a href="#gapi-datagrid">Datagrid</a></li>
+<li><a href="#gapi-notebook-tabs">Notebook tabs</a></li>
+<li><a href="#gapi-menus">Menus</a></li>
+<li><a href="#gapi-toolbar">Toolbar</a></li>
+<li><a href="#gapi-status-bar">Status bar</a></li>
+<li><a href="#gapi-splitter">Splitter</a></li>
+<li><a href="#gapi-scrolling">Scrolling</a></li>
+<li><a href="#gapi-webview">Webview</a></li>
+<li><a href="#gapi-clipboard">Clipboard</a></li>
+<li><a href="#gapi-message-boxes">Message boxes</a></li>
+<li><a href="#gapi-low-level-widget-factories">Low-level widget factories</a></li>
+<li><a href="#gapi-interop-internals">Interop & internals</a></li>
       </ul>
     </div>
 
@@ -2529,7 +2565,756 @@ basic.set_error_display_mode('cli')  ' terminal stderr</pre>
         <li><b>4</b>CLI modes (interpreter / --jit / --compile / --build)</li>
       </ul>
     </section>
-  </main>
+  
+      <div class="entry" id="xb2-misc-builtins">
+        <h2>misc core builtins</h2>
+        <pre class="code">
+          CHR(n)   HEX(x)   REPR(x)
+          MIN(a, b, ...)   MAX(a, b, ...)
+          REVERSED(iterable)   GETATTR(x, name [, default])
+          HASATTR(x, name)   ISSUBCLASS(a, b)
+          CLS()   LOCATE(row, col)
+        </pre>
+      </div>
+      <div class="entry" id="gapi-windows">
+        <h2>1 Windows</h2>
+        <pre class="code">
+          window_always_on_top(w, [on = True])
+          window_center(w)
+          window_client_size(w)
+          window_close(w)
+          window_fit(w)
+          window_focus(w)
+          window_fullscreen(w, [on = True])
+          window_get_position(w)
+          window_get_size(w)
+          window_icon(w, path)
+          window_is_always_on_top(w)
+          window_is_fullscreen(w)
+          window_is_maximized(w)
+          window_is_minimized(w)
+          window_is_open(w)
+          window_is_resizable(w)
+          window_is_visible(w)
+          window_lower(w)
+          window_maximize(w)
+          window_min_size(w, width, height)
+          window_minimize(w)
+          window_on_activate(w, cb)
+          window_on_close(w, cb)
+          window_on_close_veto(w, cb)           ' cb runs on close attempt; returning False vetoes the close
+          window_on_key(w, cb)
+          window_on_move(w, cb)
+          window_on_resize(w, cb)
+          window_raise(w)
+          window_request_user_attention(w)
+          window_restore(w)
+          window_set_icon(w, path)
+          window_title(w, [title = None])
+          window_title_set(w, title)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-generic-widgets-app">
+        <h2>2 Generic widgets & app</h2>
+        <pre class="code">
+          widget_enable(h, [flag = True])
+          widget_disable(h)
+          widget_is_enabled(h)
+          widget_show(h)
+          widget_hide(h)
+          widget_is_visible(h)
+          widget_focus(h)
+          widget_tooltip(h, text)
+          widget_bgcolor(h, color)
+          widget_fgcolor(h, color)
+          widget_font(h, name, size)
+          widget_refresh(h)
+          widget_freeze(h)
+          widget_thaw(h)
+          widget_size(h, [width = None], [height = None])
+          widget_position(h, [x = None], [y = None])
+          widget_center_on_parent(h)
+          widget_reparent(h, new_parent)
+          widget_destroy(h)
+          widget_set_drop_target(h, target)
+          widget_get_drop_target(h)
+          kind_matches(handle, kinds)
+          walk_widgets(h)
+          find_widgets(h, kind)
+          widget_count([kind = None])
+          widget_kinds()
+          busy_cursor([on = True])
+          bind_enter(w, cb)
+          bind_event(widget, event_name, callback) ' Bind a generic low-level event by name.  callback receives (widget, evt)
+          bind_leave(w, cb)
+          bind_middle_click(w, cb)
+          bind_motion(w, cb)
+          bind_mouse_wheel(w, cb)
+          bind_right_click(w, cb)
+          unbind_event(widget, event_name)
+          call_after(fn, ...)                   ' Thread-safe: run fn(*args, **kwargs) on the GUI thread
+          call_later(delay_ms, fn)              ' Run fn once after delay_ms milliseconds.  Returns the wx.CallLater
+          call_later_cancel(timer)
+          run_on_idle(fn)
+          gui_yield()                           ' Process pending GUI events once (the wx equivalent of tk update)
+          quit()
+          bell()
+          cursor_position()
+          cursor_set(x, y)
+          dpi_scale()
+          scale(value)
+          half_x(x0, x1)
+          half_y(y0, y1)
+          screen_size()
+          screen_work_area()
+          theme_apply_dark([h = None], [bg = "#1e1e1e"], [fg = "#d4d4d4"])
+          theme_apply_light([h = None], [bg = "#ffffff"], [fg = "#000000"])
+          log_debug(msg, ...)
+          log_info(msg, ...)
+          log_warning(msg, ...)
+          log_error(msg, ...)
+          set_log_level(level)
+          destroy_all_children(h)
+          DROPPED_FILES(wid)                    ' Files dropped on a window since its last ON DROP firing
+          FOCUS(wid)
+          HOTKEY(combo, callback)               ' Register an application-wide keyboard shortcut, e.g. HOTKEY("CTRL+S", sub)
+          MARKDOWN_HTML(text)                   ' Convert a Markdown subset (headings, bold/italic, code, links,
+          COLOR_DIALOG([title = "Choose a colour"], [default = "#ffffff"]) ' Open a colour picker; returns '#rrggbb' or NULL on cancel
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-imperative-layout">
+        <h2>3 Imperative layout</h2>
+        <pre class="code">
+          layout_add(sizer, widget, [padding = 5], [expand = True], [proportion = 0]) ' Add a widget or sub-sizer to a sizer; never raises on a cross-parent
+          layout_apply(parent)
+          layout_clear(sizer)
+          layout_column([parent = None], ..., [padding = 5], [expand = True])
+          layout_count(sizer)
+          layout_get(sizer, i)
+          layout_grid([parent = None], [rows = 1], [cols = 1])
+          layout_horizontal([parent = None])
+          layout_index_of(sizer, child)
+          layout_insert(sizer, index, child, [padding = 5], [expand = True], [proportion = 0])
+          layout_labeled_row(parent, label_text_, widget, [padding = 5], [expand = False]) ' A horizontal row: static text + widget, appended to parent's sizer
+          layout_remove(sizer, widget)
+          layout_replace(sizer, old, new)
+          layout_row([parent = None], ..., [padding = 5], [expand = False])
+          layout_set_top(parent, sizer)
+          layout_spacer(sizer, size)
+          layout_stretch_spacer(sizer, [proportion = 1])
+          layout_swap(sizer, i, j)
+          layout_vertical([parent = None])
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-dialogs-prompts">
+        <h2>4 Dialogs & prompts</h2>
+        <pre class="code">
+          openfile([title = "Open"], [filter_str = "All files|*.*"])
+          openfiles([title = "Open"], [filter_str = "All files|*.*"]) ' Multi-select file open dialog; returns a list of paths
+          savefile([title = "Save"], [filter_str = "All files|*.*"])
+          ask_input([title = "Input"], [text = ""])
+          ask_multiline([title = "Multiline"], [text = ""], [default = ""])
+          ask_number([title = "Number"], [text = ""], [default = 0], [min_val = None], [max_val = None])
+          ask_password([title = "Password"], [text = ""])
+          ask_yesno([title = "Question"], [text = ""])
+          ask_choice([title = "Choose"], [text = ""], [choices = None])
+          ask_color([title = "Choose Colour"], [default = "#ffffff"])
+          ask_date([title = "Date"])
+          ask_font([title = "Font"])
+          dialog_fit(h)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-editor-scintilla">
+        <h2>5 Editor (Scintilla)</h2>
+        <pre class="code">
+          editor_add_words(h, words)
+          editor_append_text(h, text)
+          editor_can_redo(h)
+          editor_can_undo(h)
+          editor_clear_all(h)
+          editor_clear_bookmarks(h)
+          editor_clear_breakpoints(h)
+          editor_clear_marks(h)
+          editor_convert_eols(h, mode)
+          editor_copy(h)
+          editor_count_matches(h, text, [match_case = False])
+          editor_cut(h)
+          editor_delete(h)                      ' Delete the selection if any, else the character after the cursor
+          editor_delete_line(h)
+          editor_duplicate_line(h)
+          editor_find(h, text, [match_case = False])
+          editor_fold_all(h)
+          editor_get_cursor(h)
+          editor_get_first_visible_line(h)
+          editor_get_keywords(h)
+          editor_get_line(h, line)
+          editor_get_line_count(h)
+          editor_get_modified(h)
+          editor_get_selected_or_word(h)        ' Return the selected text, or the word at the cursor if nothing selected
+          editor_get_selected_text(h)
+          editor_get_selection(h)
+          editor_get_text(h)
+          editor_get_zoom(h)
+          editor_goto_line(h, line)
+          editor_indent(h, [width = 4])
+          editor_insert_text(h, pos, text)
+          editor_mark_all(h, pattern, [case_insensitive = False]) ' Highlight every occurrence of pattern; returns the number marked
+          editor_move_line_down(h)
+          editor_move_line_up(h)
+          editor_on_change(h, cb)
+          editor_on_cursor(h, cb)
+          editor_paste(h)
+          editor_redo(h)
+          editor_replace_all(h, old_text, new_text, [match_case = False])
+          editor_reset_colors(h)
+          editor_scroll_to_line(h, line)
+          editor_select_all(h)
+          editor_select_all_text(h)
+          editor_set_autocomplete(h, words)
+          editor_set_bgcolor(h, color_hex)
+          editor_set_bookmark(h, [line = -1])
+          editor_set_breakpoint(h, [line = -1])
+          editor_set_caret_style(h, [style = "LINE"])
+          editor_set_current_line(h, [flag = True], [color = None]) ' Highlight the line the caret is on (ABASIC-style editing aid)
+          editor_set_eol_mode(h, mode)
+          editor_set_fgcolor(h, color_hex)
+          editor_set_folding(h, [flag = True])  ' Toggle a code-folding margin between the line numbers and the text
+          editor_set_font(h, face, [size = 12])
+          editor_set_keywords(h, keywords)
+          editor_set_language(h, lang)
+          editor_set_line_numbers(h, [flag = True])
+          editor_set_modified(h, [flag = True])
+          editor_set_readonly(h, [flag = True])
+          editor_set_selection(h, start, end)
+          editor_set_tab_width(h, n)
+          editor_set_text(h, text)
+          editor_set_theme(h, theme)
+          editor_set_use_tabs(h, [flag = True])
+          editor_set_wrap(h, [flag = True])
+          editor_set_zoom(h, zoom)
+          editor_show_autocomplete(h)
+          editor_to_lower(h)
+          editor_to_upper(h)
+          editor_toggle_fold(h, [line = None])
+          editor_undo(h)
+          editor_unfold_all(h)
+          editor_unindent(h, [width = 4])
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-entry">
+        <h2>6 Entry</h2>
+        <pre class="code">
+          entry_append(h, val)
+          entry_clear(h)
+          entry_font(h, name, size)
+          entry_get(h)
+          entry_on_change(h, cb)
+          entry_on_enter(h, cb)
+          entry_set(h, val)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-textarea">
+        <h2>7 Textarea</h2>
+        <pre class="code">
+          textarea_append(h, val)
+          textarea_clear(h)
+          textarea_font(h, name, size)
+          textarea_get(h)
+          textarea_on_change(h, cb)
+          textarea_on_focus(h, cb)
+          textarea_set(h, val)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-richtext">
+        <h2>8 Richtext</h2>
+        <pre class="code">
+          richtext_align(h, align)
+          richtext_append(h, val)
+          richtext_bold(h)
+          richtext_clear(h)
+          richtext_clear_formatting(h)
+          richtext_color(h, fg_color, [bg_color = None])
+          richtext_font(h, face, size)
+          richtext_get_cursor(h)
+          richtext_get_text(h)
+          richtext_italic(h)
+          richtext_on_change(h, cb)
+          richtext_select_all(h)
+          richtext_set_cursor(h, pos)
+          richtext_set_text(h, val)
+          richtext_underline(h)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-label">
+        <h2>9 Label</h2>
+        <pre class="code">
+          label_bold(h, [flag = True])
+          label_font(h, name, size)
+          label_italic(h, [flag = True])
+          label_on_click(h, cb)
+          label_on_double_click(h, cb)
+          label_on_focus(h, cb)
+          label_text(h, text)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-buttons-checkboxes">
+        <h2>10 Buttons & checkboxes</h2>
+        <pre class="code">
+          button_on_click(h, cb)
+          button_text(h, text)
+          checkbox_get(h)
+          checkbox_set(h, val)
+          checkbox_on_click(h, cb)
+          radio_get(h)
+          radio_set(h, val)
+          radio_on_click(h, cb)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-choice-dropdown">
+        <h2>11 Choice & dropdown</h2>
+        <pre class="code">
+          choice_get(h)
+          choice_set(h, val)
+          choice_items(h)
+          choice_select_index(h, idx)
+          dropdown(parent, [items = None])
+          dropdown_add(h, item)
+          dropdown_get(h)
+          dropdown_set(h, val)
+          dropdown_items(h)
+          dropdown_selected_index(h)
+          dropdown_select_index(h, idx)
+          dropdown_on_select(h, cb)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-listbox">
+        <h2>12 Listbox</h2>
+        <pre class="code">
+          listbox_add(h, item)
+          listbox_clear(h)
+          listbox_get(h)
+          listbox_items(h)
+          listbox_on_double_click(h, cb)
+          listbox_on_select(h, cb)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-spinbox-slider-progress">
+        <h2>13 Spinbox, slider, progress</h2>
+        <pre class="code">
+          spinbox_get(h)
+          spinbox_set(h, val)
+          spinbox_min(h, val)
+          spinbox_max(h, val)
+          spinbox_step(h, val)
+          spinbox_on_change(h, cb)
+          slider_get(h)
+          slider_set(h, val)
+          slider_min(h, val)
+          slider_max(h, val)
+          slider_on_change(h, cb)
+          progress_get(h)
+          progress_set(h, val)
+          progress_max(h, val)
+          progress_range(h, val)
+          progress_pulse(h)
+          progress_start_pulse(h, [interval_ms = 300])
+          progress_stop_pulse(h)
+          progress_is_indeterminate(h)
+          progress_indeterminate(h, [on = True])
+          progress_orientation(h, [vertical = True]) ' Recreate the gauge with the other orientation (wx.Gauge style is fixed
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-canvas">
+        <h2>14 Canvas</h2>
+        <pre class="code">
+          canvas_bgcolor(h, color)
+          canvas_circle(h, x, y, r, [color = "#000000"])
+          canvas_clear(h)
+          canvas_clear_rect(h, x, y, w_, h_)
+          canvas_font(h, name, size)
+          canvas_image(h, x, y, filepath)
+          canvas_line(h, x1, y1, x2, y2, [color = "#000000"])
+          canvas_line_width(h, width)           ' Set the default pen width used by subsequent canvas draw calls
+          canvas_on_click(h, cb)
+          canvas_on_double_click(h, cb)
+          canvas_on_move(h, cb)
+          canvas_on_right_click(h, cb)
+          canvas_oval(h, x1, y1, x2, y2, [color = "#000000"])
+          canvas_polygon(h, points, [fill = None], [outline = "#000000"])
+          canvas_rect(h, x, y, w_, h_, [color = "#000000"])
+          canvas_text(h, x, y, text, [color = "#000000"])
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-image">
+        <h2>15 Image</h2>
+        <pre class="code">
+          image_clear(h)
+          image_fit(h)                          ' Scale the bitmap to fit the widget's current client size (keep ratio)
+          image_flip_horizontal(h)
+          image_flip_vertical(h)
+          image_height(h)
+          image_load(h, filepath, [width = None], [height = None], [fit = "none"])
+          image_on_click(h, cb)
+          image_rotate(h, degrees)
+          image_save(h, path)
+          image_scale_to_height(h, height)
+          image_scale_to_width(h, width)
+          image_set_opacity(h, alpha)
+          image_size(h)
+          image_width(h)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-table-listctrl">
+        <h2>16 Table (ListCtrl)</h2>
+        <pre class="code">
+          table_add_row(h, values)
+          table_autosize(h)
+          table_clear(h)
+          table_column_count(h)
+          table_column_width(h, col, width)
+          table_columns(h, columns)
+          table_deselect_all(h)
+          table_ensure_visible(h, row)
+          table_get(h, row, col)
+          table_get_row(h, row)
+          table_on_column_click(h, cb)
+          table_on_double_click(h, cb)
+          table_on_right_click(h, cb)
+          table_on_select(h, cb)
+          table_remove_row(h, row)
+          table_row_count(h)
+          table_rows(h)
+          table_select(h, row, [on = True])
+          table_select_all(h)
+          table_selected(h)
+          table_set(h, row, col, value)
+          table_set_row_bg(h, row, color)
+          table_set_row_fg(h, row, color)
+          table_sort(h, col, [descending = False])
+          table_update_row(h, row, values)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-tree-file-tree">
+        <h2>17 Tree & file tree</h2>
+        <pre class="code">
+          tree_add(h, text, [parent_key = None])
+          tree_text(h, key)
+          tree_get_text(h, key)
+          tree_set_data(h, key, data)
+          tree_get_data(h, key)
+          tree_selected(h)
+          tree_select(h, key)
+          tree_select_all(h)
+          tree_expand(h, [key = None])
+          tree_expand_all(h)
+          tree_collapse(h, [key = None])
+          tree_collapse_all(h)
+          tree_remove(h, key)
+          tree_children(h, [key = None])
+          tree_parent(h, key)
+          tree_count(h)
+          tree_ensure_visible(h, key)
+          tree_on_select(h, cb)
+          tree_on_double_click(h, cb)
+          tree_on_right_click(h, cb)
+          tree_on_expand(h, cb)
+          tree_clear(h)
+          file_tree(parent, [callback_on_activate = None])
+          file_tree_populate(h, root_path)
+          file_tree_get_path(h, item)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-datagrid">
+        <h2>18 Datagrid</h2>
+        <pre class="code">
+          datagrid_append_cols(h, [count = 1])
+          datagrid_append_rows(h, [count = 1])
+          datagrid_get_all_data(h)
+          datagrid_get_cell(h, row, col)
+          datagrid_get_col_label(h, col)
+          datagrid_get_formula(h, row, col)
+          datagrid_get_selection(h)
+          datagrid_load_csv(h, filepath, [delimiter = ","], [has_header = True])
+          datagrid_on_cell_change(h, cb)
+          datagrid_on_cell_select(h, cb)
+          datagrid_recalculate(h)
+          datagrid_save_csv(h, filepath, [delimiter = ","], [include_header = True])
+          datagrid_select_cell(h, row, col)
+          datagrid_set_all_data(h, data, [has_header = False])
+          datagrid_set_cell(h, row, col, value)
+          datagrid_set_col_count(h, count)
+          datagrid_set_col_label(h, col, label)
+          datagrid_set_col_width(h, col, width)
+          datagrid_set_formula(h, row, col, formula)
+          datagrid_set_row_count(h, count)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-notebook-tabs">
+        <h2>19 Notebook tabs</h2>
+        <pre class="code">
+          tabs_add(h, title)
+          tabs_add_editor(h, title)             ' Add a NOTEBOOK page holding a full-size EDITOR (Scintilla, or a plain
+          tabs_count(h)
+          tabs_enable_page(h, idx, [flag = True])
+          tabs_find(h, title)
+          tabs_first(h)
+          tabs_last(h)
+          tabs_next(h)
+          tabs_on_change(h, cb)
+          tabs_on_page_close(h, cb)             ' Close-attempt handler.  Plain wx.Notebook has no per-page close, so this
+          tabs_page(h, idx)
+          tabs_page_title(h, idx)
+          tabs_prev(h)
+          tabs_remove(h, idx)
+          tabs_remove_all(h)
+          tabs_select(h, idx)
+          tabs_select_title(h, title)
+          tabs_selected(h)
+          tabs_set_title(h, idx, title)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-menus">
+        <h2>20 Menus</h2>
+        <pre class="code">
+          menubar(owner)
+          menubar_add(h, menu, title)
+          menubar_find(h, title)
+          menubar_enable(h, title, [on = True])
+          menubar_remove(h, title)
+          menubar_clear(h)
+          menu()
+          menu_add(h, label, [callback = None], [id = None], [accel = None])
+          menu_add_separator(h)
+          menu_add_submenu(h, label, submenu)
+          menu_add_checkbox(h, label, [checked = False], [callback = None])
+          menu_add_radio(h, label, [group_items = None], [callback = None])
+          menu_item_check(h, item, [on = True])
+          menu_item_is_checked(h, item)
+          menu_item_enable(h, item, [on = True])
+          menu_item_disable(h, item)
+          menu_item_is_enabled(h, item)
+          menu_item_text(h, item, [text = None])
+          menu_item_get_text(h, item)
+          menu_item_id(h, item)
+          menu_remove(h, item)
+          menu_clear(h)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-toolbar">
+        <h2>21 Toolbar</h2>
+        <pre class="code">
+          toolbar_add_button(h, label, [callback = None], [bitmap = None], [icon = None])
+          toolbar_add_control(h, widget)
+          toolbar_add_separator(h)
+          toolbar_add_toggle(h, label, [callback = None], [icon = None])
+          toolbar_icon(name, [size = 16])       ' A small named toolbar glyph (see _toolbar_icon_bitmap)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-status-bar">
+        <h2>22 Status bar</h2>
+        <pre class="code">
+          statusbar_clear(h)
+          statusbar_get_fields(h)
+          statusbar_get_text(h, [field = 0])
+          statusbar_get_widths(h)
+          statusbar_on_click(h, cb)
+          statusbar_set_fields(h, num)
+          statusbar_set_style(h, styles)
+          statusbar_set_text(h, text, [field = 0])
+          statusbar_set_text_color(h, color, [field = 0])
+          statusbar_set_widths(h, widths)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-splitter">
+        <h2>23 Splitter</h2>
+        <pre class="code">
+          splitter_get_min_size(h)
+          splitter_get_position(h)
+          splitter_get_sash_gravity(h)
+          splitter_is_split(h)
+          splitter_min_size(h, px)
+          splitter_on_sash_change(h, cb)
+          splitter_sash_gravity(h, gravity)
+          splitter_set_sash(h, px)
+          splitter_split_horizontal(h, left_widget, right_widget, [sash = 0])
+          splitter_split_vertical(h, top_widget, bottom_widget, [sash = 0])
+          splitter_unsplit(h)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-scrolling">
+        <h2>24 Scrolling</h2>
+        <pre class="code">
+          scrollarea(parent, [scroll_x = True], [scroll_y = True])
+          scrollarea_vertical(h, [rate = 15])
+          scrollarea_horizontal(h, [rate = 15])
+          scrollarea_fit_inside(h)
+          scrollarea_set_scroll_rate(h, x_rate, y_rate)
+          scrollarea_get_virtual_size(h)
+          scrollarea_set_virtual_size(h, width, height)
+          scrollarea_get_view_start(h)
+          scrollarea_scroll_to(h, x, y)
+          scrollarea_scroll_by(h, dx, dy)
+          scrollarea_scroll_top(h)
+          scrollarea_scroll_bottom(h)
+          scrollpanel(parent, [scroll_x = True], [scroll_y = True])
+          scrollpanel_fit(h)
+          scrollpanel_layout(h, sizer)
+          scrollpanel_scroll_to(h, x, y)
+          scrollpanel_scroll_top(h)
+          scrollpanel_scroll_bottom(h)
+          scrollpanel_scroll_to_widget(h, child)
+          scroll_page(parent, [header_widget = None]) ' Build a browser-style fixed-header + scroll body.  Returns a dict
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-webview">
+        <h2>25 Webview</h2>
+        <pre class="code">
+          webview_available()
+          webview_back(h)
+          webview_can_go_back(h)
+          webview_can_go_forward(h)
+          webview_clear_cache(h)
+          webview_find(h, text, [flags = 0])
+          webview_forward(h)
+          webview_get_status(h)
+          webview_get_title(h)
+          webview_get_url(h)
+          webview_get_zoom(h)
+          webview_is_editable(h)
+          webview_load_html(h, html, [base_url = ""])
+          webview_load_url(h, url)
+          webview_on_error(h, cb)
+          webview_on_loaded(h, cb)
+          webview_on_navigating(h, cb)
+          webview_on_new_window(h, cb)
+          webview_on_script_message(h, cb)
+          webview_on_status(h, cb)
+          webview_on_title(h, cb)
+          webview_print(h)
+          webview_reload(h)
+          webview_route_scheme(h, scheme, cb)   ' Intercept in-page navigations to a custom scheme (e.g. "help://") in
+          webview_run_script(h, script)
+          webview_run_script_async(h, script, [callback = None])
+          webview_set_editable(h, [flag = True])
+          webview_set_user_agent(h, user_agent)
+          webview_set_zoom(h, zoom)
+          webview_stop(h)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-clipboard">
+        <h2>26 Clipboard</h2>
+        <pre class="code">
+          clipboard_clear()
+          clipboard_get_text()
+          clipboard_set_text(text)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-message-boxes">
+        <h2>27 Message boxes</h2>
+        <pre class="code">
+          MSG(text, [title = ""])
+          ASK(text, [title = ""])
+          ERROR(text, [title = ""])
+          INPUT(text, [title = ""], [default = ""])
+          message([title = "Message"], [text = ""])
+          info([title = "Information"], [text = ""])
+          warning([title = "Warning"], [text = ""])
+          error([title = "Error"], [text = ""])
+          confirm([title = "Confirm"], [text = ""])
+          notify(title, [text = ""], [timeout = 5])
+          toast(title, [text = ""], [timeout = 5])
+          folder([title = "Folder"])
+          app_about()
+          message_custom(title, text, [buttons = None], [icon = "info"]) ' Message box with custom buttons; returns the index of the pressed button
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-low-level-widget-factories">
+        <h2>28 Low-level widget factories</h2>
+        <pre class="code">
+          label(parent, text)
+          button(parent, text, [callback = None])
+          checkbox(parent, text, [default_val = False])
+          radio(parent, text, [value = None])
+          choice(parent, [items = None])
+          combobox(parent, [items = None])
+          entry(parent, [default_val = ""])
+          textarea(parent, [default_val = ""])
+          richtext(parent, [default_val = ""])
+          editor(parent, [text = ""], [theme = "dark"], [face = "Consolas"], [size = 12])
+          listbox(parent, [items = None])
+          canvas(parent, [width = 200], [height = 200])
+          image(parent, [filepath = ""])
+          panel(parent)
+          groupbox(parent, [title = ""])
+          frame([parent = None], [title = ""], [width = 400], [height = 300])
+          panel_clear(h)
+          ui_row(parent, ..., [padding = 5], [expand = False]) ' A horizontal row of widgets, appended to parent's sizer
+          toolbar(owner)
+          statusbar(win, [num_fields = 1])
+          table(parent, [columns = None])
+          tabs(parent)
+          tree(parent)
+          webview(parent, [url = ""])
+          splitter(parent, [orientation = "horizontal"])
+          drop_target()                         ' A concrete, standalone wx.FileDropTarget
+          complete(editor_widget)               ' Trigger the completion popup manually
+          attach_completion(editor_widget, [auto_trigger = False], [min_chars = 2]) ' Attach a lightweight autocomplete engine to an EDITOR
+          datagrid(parent, [rows = 10], [cols = 5])
+          progress(parent, [value = 0], [max_val = 100])
+          slider(parent, [min_val = 0], [max_val = 100], [default_val = None])
+          spinbox(parent, [min_val = 0], [max_val = 100], [step = 1], [default_val = None])
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-interop-internals">
+        <h2>29 Interop & internals</h2>
+        <pre class="code">
+          app_get_info()
+          app_set_info([name = None], [version = None], [copyright = None], [description = None], [developer = None])
+          gui_snapshot()
+          run_gui(source, [filename = "&lt;gui>"]) ' Parse + run a PyBASIC GUI script with CREATE preprocessed
+          run_file(path)
+          mainloop()
+          reset_module_state()                  ' Clear all module-level GUI state (called between script runs)
+          preprocess(source, evaluator, env)    ' Transform CREATE blocks in `source` into gui._* calls
+          bind(w, event_name, cb)
+          bind_timer(delay_ms, fn, [one_shot = False]) ' Repeating (or one-shot) timer callback; returns the timer handle
+          hotkey(combo, callback)               ' Register an application-wide keyboard shortcut, e.g. HOTKEY("CTRL+S", sub)
+          CANVAS_LINE(canvas_id, x1, y1, x2, y2, [color = "#d4d4d4"])
+          CANVAS_RECT(canvas_id, x1, y1, x2, y2, [fill = None], [outline = "#d4d4d4"])
+          CANVAS_OVAL(canvas_id, x1, y1, x2, y2, [fill = None], [outline = "#d4d4d4"])
+          CANVAS_TEXT(canvas_id, x, y, text, [color = "#d4d4d4"])
+          CANVAS_CLEAR(canvas_id)
+</pre>
+      </div>
+</main>
 </div>
 
 <script>
