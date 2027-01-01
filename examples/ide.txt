@@ -33,7 +33,7 @@ S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "help_all_titles": [], "help_all_bodies": [], "help_from": "",
      "cursor": "Ln 1, Col 1", "status_left": "Ready",
      "help_routed": FALSE, "help_hist": [], "help_pos": -1,
-     "recent": [], "buffers": [], "cur": 0}
+     "recent": [], "buffers": [], "cur": 0, "closing": FALSE}
 
 # ---------------------------------------------------------------- help pages
 welcome_page = """
@@ -448,11 +448,18 @@ RUN
 
 # ---------------------------------------------------------------- helpers
 FUNCTION cur_buf()
+    IF S["cur"] < 0 OR S["cur"] >= LEN(S["buffers"]) THEN
+        RETURN NULL
+    END IF
     RETURN S["buffers"][S["cur"]]
 END FUNCTION
 
 FUNCTION cur_ed()
-    RETURN S["buffers"][S["cur"]]["ed"]
+    b = cur_buf()
+    IF b == NULL THEN
+        RETURN NULL
+    END IF
+    RETURN b["ed"]
 END FUNCTION
 
 FUNCTION buffer_by_path(path)
@@ -471,7 +478,6 @@ SUB buffer_add(title, path, text)
     ed2.SET_CARET("BLOCK")
     ed2.SET_CURRENT_LINE(TRUE)
     ed2.ON_CURSOR(on_cursor)
-    ed2.ON_CHANGE(on_edit)
     IF text != "" THEN
         ed2.TEXT = text
     END IF
@@ -479,6 +485,7 @@ SUB buffer_add(title, path, text)
     S["buffers"] = S["buffers"] + [buf]
     S["cur"] = LEN(S["buffers"]) - 1
     S["cur_path"] = path
+    ed2.ON_CHANGE(on_edit)
 END SUB
 
 SUB buffer_set_title(idx)
@@ -501,6 +508,10 @@ END SUB
 
 SUB set_title()
     b = cur_buf()
+    IF b == NULL THEN
+        ui.TITLE = "PyBASIC IDE"
+        RETURN
+    END IF
     cap = "PyBASIC IDE - " + b["title"]
     IF b["dirty"] THEN
         cap = cap + " *"
@@ -529,6 +540,9 @@ END SUB
 
 SUB mark_dirty()
     b = cur_buf()
+    IF b == NULL THEN
+        RETURN
+    END IF
     IF NOT b["dirty"] THEN
         b["dirty"] = TRUE
         buffer_set_title(S["cur"])
@@ -538,6 +552,9 @@ END SUB
 
 SUB mark_clean()
     b = cur_buf()
+    IF b == NULL THEN
+        RETURN
+    END IF
     b["dirty"] = FALSE
     buffer_set_title(S["cur"])
     set_title()
@@ -725,6 +742,9 @@ END SUB
 
 SUB do_save()
     b = cur_buf()
+    IF b == NULL THEN
+        RETURN
+    END IF
     IF b["path"] == "" OR b["path"][:1] == "<" THEN
         do_save_as()
         RETURN
@@ -738,6 +758,9 @@ END SUB
 SUB do_save_as()
     path = SAVEFILE("Save PyBASIC program", "PyBASIC (*.txt;*.bas)|*.txt;*.bas|All files|*.*")
     IF path == "" THEN
+        RETURN
+    END IF
+    IF LEN(S["buffers"]) == 0 THEN
         RETURN
     END IF
     b = cur_buf()
@@ -755,17 +778,25 @@ SUB m_close_tab()
         RETURN
     END IF
     b = cur_buf()
+    IF b == NULL THEN
+        RETURN
+    END IF
     IF b["dirty"] THEN
         ok = ASK("Save changes to " + b["title"] + " first?", "Close Tab")
         IF ok AND (b["path"] == "" OR b["path"][:1] == "<") THEN
             do_save_as()
+            IF b["path"] == "" OR b["path"][:1] == "<" THEN
+                RETURN
+            END IF
         ELSEIF ok THEN
             do_save()
         END IF
     END IF
+    S["closing"] = TRUE
     idx = S["cur"]
     docs.REMOVE(idx)
     S["buffers"].pop(idx)
+    S["closing"] = FALSE
     IF LEN(S["buffers"]) == 0 THEN
         do_new()
         RETURN
@@ -781,6 +812,9 @@ SUB m_close_tab()
 END SUB
 
 SUB on_tab_change()
+    IF "closing" IN S AND S["closing"] THEN
+        RETURN
+    END IF
     idx = docs.SELECTED()
     IF idx < 0 OR idx >= LEN(S["buffers"]) THEN
         RETURN
@@ -1289,6 +1323,9 @@ SUB on_key(key)
 END SUB
 
 SUB on_edit()
+    IF S["cur"] < 0 OR S["cur"] >= LEN(S["buffers"]) THEN
+        RETURN
+    END IF
     mark_dirty()
     cur_ed().CLEAR_MARKS()
 END SUB
