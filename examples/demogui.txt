@@ -4,9 +4,22 @@
 # A single-window notebook app written entirely in the declarative GUI
 # dialect: every widget, every piece of data (menu items, table rows, tree
 # nodes, grid cells/formulas) and the lifecycle (SHOW / RUN) is expressed with
-# CREATE / SET / ADD / ON.  There are NO gui.xxx(...) calls anywhere — even the
-# event handlers read and update widgets through the handles themselves
-# (name_box.VALUE, sb.TEXT = ..., cv.CIRCLE(...), people.APPEND(...)).
+# CREATE / SET / ADD / ON.  All access is through the three preferred shapes —
+# handle properties (name_box.VALUE), handle methods (web.LOAD_URL(...)) and
+# no-prefix builtins (MSG, CLOSE, CURRENT_DIRECTORY) — never gui.fn(handle, ...).
+#
+# Widget coverage across the six tabs + chrome:
+#   chrome:   MENUBAR, MENU, TOOLBAR (buttons + separator + SEARCH control)
+#   inputs:   LABEL, ENTRY, TEXTAREA, SPINBOX, SLIDER, PROGRESS, CHECKBOX,
+#             RADIO, COMBOBOX, CHOICE, DATEPICKER, BUTTON
+#   lists:    LISTBOX, TABLE, TREEVIEW
+#   canvas:   CANVAS
+#   rich:     EDITOR (Scintilla), RICHTEXT, DATAGRID (with =SUM formulas)
+#   layout:   SPLITTER, PANEL, GROUPBOX, FORM, GRID, SCROLLFRAME, SEPARATOR,
+#             SPACER, NOTEBOOK + TAB
+#   more:     HYPERLINK, SEARCH, FILETREE, DIALOG, WEBVIEW, IMAGE*
+#   window:   WINDOW, STATUS_BAR
+# (*IMAGE needs an existing picture file; add SOURCE = "path.png" to try it.)
 #
 # Parentage is by NESTING (CREATE blocks nest inside their container).
 #
@@ -33,6 +46,32 @@ CREATE WINDOW main
         CREATE MENU mhelp
             TITLE = "Help"
             ITEMS = [["About", on_about]]
+        END CREATE
+    END CREATE
+
+    # ---- toolbar: declared buttons + separator + a live SEARCH control ----
+    CREATE TOOLBAR tb
+        CREATE BUTTON tb_new
+            ICON = "new"
+            TEXT = "Clear"
+            ON CLICK DO
+                on_clear()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_about
+            ICON = "help"
+            TEXT = "About"
+            ON CLICK DO
+                on_about()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tb_sep
+        END CREATE
+        CREATE SEARCH tb_search
+            WIDTH = 150
+            ON CHANGE DO
+                on_search()
+            END ON
         END CREATE
     END CREATE
 
@@ -296,6 +335,164 @@ CREATE WINDOW main
                 END CREATE
             END CREATE
 
+            # ---- Tab 5: layout containers ----
+            CREATE TAB t_layout
+                TITLE = "Layout"
+                CREATE VBOX v5
+                    PADDING = 8
+                    SPACING = 8
+
+                    CREATE SPLITTER sp
+                        SPLIT = "horizontal"
+                        SASH = 200
+                        GRAVITY = 0.0
+                        CREATE PANEL sp_left
+                            CREATE VBOX spl
+                                CREATE LABEL l_split
+                                    TEXT = "SPLITTER pane 1 (fixed width)"
+                                END CREATE
+                                CREATE LISTBOX split_list
+                                    ITEMS = ["splitter", "groupbox", "form", "grid", "scrollframe"]
+                                END CREATE
+                            END CREATE
+                        END CREATE
+                        CREATE PANEL sp_right
+                            CREATE VBOX spr
+                                CREATE LABEL l_split2
+                                    TEXT = "SPLITTER pane 2 — drag the sash"
+                                END CREATE
+                            END CREATE
+                        END CREATE
+                    END CREATE
+
+                    CREATE GROUPBOX grp
+                        TITLE = "GROUPBOX + FORM (label/field pairs)"
+                        CREATE FORM fm
+                            CREATE LABEL f_user
+                                TEXT = "User:"
+                            END CREATE
+                            CREATE ENTRY f_user_e
+                                TEXT = "ada"
+                            END CREATE
+                            CREATE LABEL f_host
+                                TEXT = "Host:"
+                            END CREATE
+                            CREATE ENTRY f_host_e
+                                TEXT = "localhost"
+                            END CREATE
+                        END CREATE
+                    END CREATE
+
+                    CREATE HBOX r_grid
+                        CREATE GRID gb
+                            SPACING = 6
+                            CREATE BUTTON g_a
+                                TEXT = "1,1"
+                                ROW = 1
+                                COL = 1
+                            END CREATE
+                            CREATE BUTTON g_b
+                                TEXT = "1,2"
+                                ROW = 1
+                                COL = 2
+                            END CREATE
+                            CREATE BUTTON g_c
+                                TEXT = "2,1"
+                                ROW = 2
+                                COL = 1
+                            END CREATE
+                            CREATE BUTTON g_d
+                                TEXT = "2,2 (spans)"
+                                ROW = 2
+                                COL = 2
+                            END CREATE
+                        END CREATE
+                    END CREATE
+
+                    CREATE SCROLLFRAME scroll
+                        HEIGHT = 70
+                        CREATE VBOX scv
+                            CREATE LABEL sc1
+                                TEXT = "SCROLLFRAME line 1 — scroll me"
+                            END CREATE
+                            CREATE LABEL sc2
+                                TEXT = "SCROLLFRAME line 2"
+                            END CREATE
+                            CREATE LABEL sc3
+                                TEXT = "SCROLLFRAME line 3"
+                            END CREATE
+                            CREATE LABEL sc4
+                                TEXT = "SCROLLFRAME line 4"
+                            END CREATE
+                        END CREATE
+                    END CREATE
+
+                    CREATE SEPARATOR sep1
+                    END CREATE
+                    CREATE SPACER space1
+                        HEIGHT = 6
+                    END CREATE
+                END CREATE
+            END CREATE
+
+            # ---- Tab 6: more widgets + web ----
+            CREATE TAB t_more
+                TITLE = "More"
+                CREATE VBOX v6
+                    PADDING = 8
+                    SPACING = 8
+
+                    CREATE HYPERLINK link
+                        TEXT = "mistral.ai"
+                        URL = "https://mistral.ai"
+                    END CREATE
+
+                    CREATE SEARCH search2
+                        TEXT = ""
+                        ON CHANGE DO
+                            on_search()
+                        END ON
+                    END CREATE
+
+                    CREATE FILETREE ft
+                        PATH = CURRENT_DIRECTORY()
+                    END CREATE
+
+                    CREATE BUTTON dlg_btn
+                        TEXT = "Open a DIALOG"
+                        ON CLICK DO
+                            on_dialog()
+                        END ON
+                    END CREATE
+
+                    CREATE LABEL l_web
+                        TEXT = "WEBVIEW (real wxPython only)"
+                    END CREATE
+                    CREATE HBOX r_web
+                        CREATE ENTRY url_box
+                            TEXT = "https://mistral.ai"
+                            WEIGHT = 1
+                        END CREATE
+                        CREATE BUTTON go_btn
+                            TEXT = "Go"
+                            ON CLICK DO
+                                on_web_go()
+                            END ON
+                        END CREATE
+                        CREATE BUTTON home_btn
+                            ICON = "home"
+                            TEXT = "Home"
+                            ON CLICK DO
+                                on_web_home()
+                            END ON
+                        END CREATE
+                    END CREATE
+                    CREATE WEBVIEW web
+                        ROWS = 8
+                    END CREATE
+                END CREATE
+            END CREATE
+
         END CREATE
     END CREATE
 
@@ -402,4 +599,41 @@ END SUB
 SUB on_bold_note()
     note.BOLD()
     sb.TEXT = "Toggled bold"
+END SUB
+
+SUB on_search()
+    sb.TEXT = "Search: " + tb_search.VALUE
+END SUB
+
+SUB on_dialog()
+    CREATE DIALOG dlog
+        TITLE = "Dialog demo"
+        WIDTH = 320
+        HEIGHT = 160
+        CREATE VBOX dv
+            PADDING = 10
+            SPACING = 8
+            CREATE LABEL dl
+                TEXT = "A DIALOG declared inside a SUB — the same CREATE shape as a window."
+            END CREATE
+            CREATE BUTTON dclose
+                TEXT = "Close"
+                ON CLICK DO
+                    CLOSE(dlog)
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+    SHOW dlog
+    sb.TEXT = "Dialog opened"
+END SUB
+
+SUB on_web_go()
+    web.LOAD_URL(url_box.VALUE)
+    sb.TEXT = "Loading " + url_box.VALUE
+END SUB
+
+SUB on_web_home()
+    web.LOAD_HTML("<h2>PyBASIC WEBVIEW</h2><p>Loaded with LOAD_HTML — no URL needed.</p>")
+    sb.TEXT = "Home page loaded"
 END SUB

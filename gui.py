@@ -1343,6 +1343,7 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
             cells = row if isinstance(row, (list, tuple)) else [row]
             for c, v in enumerate(cells):
                 datagrid_set_cell(handle, r, c, v)
+        _grid_autosize(wx_w)
         return
     if name_up == "FORMULAS" and kind == "DATAGRID":
         for spec in (value or []):
@@ -1555,9 +1556,9 @@ def _set_columns(ctrl, kind, value):
                 ctrl.DeleteColumn(0)
             for i, c in enumerate(cols):
                 label = c if isinstance(c, str) else (c[0] if isinstance(c, (list, tuple)) else str(c))
-                w = 100
+                w = 120
                 if isinstance(c, (list, tuple)) and len(c) > 1:
-                    w = _safe_int(c[1], 100)
+                    w = _safe_int(c[1], 120)
                 ctrl.InsertColumn(i, str(label), width=_scale(w))
         except Exception as e:
             _log.warning("set_columns: %s", e)
@@ -2626,13 +2627,13 @@ def _editor_theme_palette(theme):
                 "number": "#09885a", "operator": "#000000", "defname": "#267f99",
                 "classname": "#267f99", "line_fg": "#000000", "line_bg": "#e5e5e5",
                 "caret": "#000000", "sel_bg": "#c9c9c9", "sel_fg": "#000000",
-                "margin_bg": "#e5e5e5"}
+                "margin_bg": "#e5e5e5", "caretline": "#fff3c2"}
     return {"bg": "#1e1e1e", "fg": "#d4d4d4", "keyword": "#569cd6",
             "constant": "#4ec9b0", "string": "#ce9178", "comment": "#6a9955",
             "number": "#b5cea8", "operator": "#d4d4d4", "defname": "#dcdcaa",
             "classname": "#4ec9b0", "line_fg": "#d4d4d4", "line_bg": "#1e1e1e",
             "caret": "#d4d4d4", "sel_bg": "#264f78", "sel_fg": "#ffffff",
-            "margin_bg": "#1e1e1e"}
+            "margin_bg": "#1e1e1e", "caretline": "#3a3d41"}
 
 
 def _editor_apply_theme(e, theme, face="Consolas", size=12):
@@ -2666,6 +2667,9 @@ def _editor_apply_theme(e, theme, face="Consolas", size=12):
         sel_bg = _to_wx_color(pal["sel_bg"])
         if sel_bg:
             e.SetSelBackground(True, sel_bg)
+        cl_bg = _to_wx_color(pal.get("caretline", ""))
+        if cl_bg:
+            e.SetCaretLineBackground(cl_bg)
         sel_fg = _to_wx_color(pal["sel_fg"])
         if sel_fg:
             e.SetSelForeground(True, sel_fg)
@@ -2680,6 +2684,22 @@ def _editor_apply_theme(e, theme, face="Consolas", size=12):
         _log.exception("editor theme")
 
 
+def _grid_autosize(g, min_px=110):
+    """Size each column to its content, never below a usable minimum."""
+    if not _is_alive(g):
+        return
+    try:
+        for c in range(g.GetNumberCols()):
+            try:
+                g.AutoSizeColumn(c, False)
+            except Exception:
+                pass
+            if _safe_int(g.GetColSize(c), 0) < _scale(min_px):
+                g.SetColSize(c, _scale(min_px))
+    except Exception as e:
+        _log.warning("grid autosize: %s", e)
+
+
 def _grid_init(g):
     """Configure a fresh wx.grid.Grid with sane DPI-scaled defaults."""
     if not _is_alive(g):
@@ -2688,7 +2708,7 @@ def _grid_init(g):
         g.CreateGrid(10, 5)
         g.SetColLabelSize(_scale(24))
         g.SetRowLabelSize(_scale(50))
-        g.SetDefaultColSize(_scale(100), resizeExistingCols=True)
+        g.SetDefaultColSize(_scale(120), resizeExistingCols=True)
         g.SetDefaultRowSize(_scale(22), resizeExistingRows=True)
         g.SetGridLineColour(wx.Colour(200, 200, 200))
         g.SetCellHighlightColour(wx.Colour(100, 150, 255))
@@ -5605,6 +5625,7 @@ def datagrid_set_all_data(h, data, has_header=False):
             for c, val in enumerate(row):
                 g.SetCellValue(r, c, str(val))
         _recalc_grid(g)
+        _grid_autosize(g)
     except RuntimeError:
         pass
 
@@ -8388,7 +8409,10 @@ def editor_set_current_line(h, flag=True, color=None):
             if color:
                 _safe(e.SetCaretLineBackground, _to_wx_color(color))
             else:
-                _safe(e.SetCaretLineBackground, wx.Colour(235, 235, 255))
+                pal = getattr(e, "_sc_palette", None) or _editor_theme_palette(
+                    getattr(e, "_sc_theme_name", "dark"))
+                c = _to_wx_color(pal.get("caretline", "#3a3d41"))
+                _safe(e.SetCaretLineBackground, c or wx.Colour(58, 61, 65))
         else:
             _safe(e.SetCaretLineVisible, False)
     except RuntimeError:

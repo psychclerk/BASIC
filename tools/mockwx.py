@@ -466,7 +466,11 @@ class StaticBitmap(Control):
     def GetBitmap(self): return Bitmap()
 
 class StaticLine(Control): pass
-class StaticBox(Window): pass
+class StaticBox(Window):
+    def SetLabel(self, label):
+        self.__dict__["_label"] = str(label)
+    def GetLabel(self):
+        return self.__dict__.get("_label", "")
 class HyperlinkCtrl(Control):
     def SetURL(self, u): self.__dict__["_url"] = str(u)
     def GetURL(self): return self.__dict__.get("_url", "")
