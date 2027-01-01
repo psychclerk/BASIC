@@ -39,6 +39,7 @@ the interpreter hoists to the top automatically.
 | `notes.txt`   | `python gui.py examples/notes.txt`   | wxPython + a display |
 | `ide.txt`     | `python gui.py examples/ide.txt`     | wxPython + a display |
 | `bench.txt`   | `python basic.py examples/bench.txt` | nothing (try `--jit` too) |
+| `benchmark.bas` | `python basic.py examples/benchmark.bas` | nothing (try `--jit` too) |
 
 Also useful:
 - `python basic.py examples/test.bas` — super-comprehensive suite for the whole
@@ -58,6 +59,13 @@ list + editor panes, JSON persistence, canvas doodling and status updates.
 
 `bench.txt` measures interpreter throughput (loops, calls, collections,
 classes, exceptions, string ops) and prints a per-benchmark timing summary.
+
+`benchmark.bas` is the fuller suite: 32 benchmarks over the language core
+(loops, calls, recursion, closures, switch, exceptions), numbers, strings,
+collections, objects **and the extended builtins** — regex, JSON round-trips,
+date helpers, file I/O, SQLite (inserts + parameterised queries) and parallel
+tasks — ending in a summary table (total time, slowest benchmark).  Run it
+plain and with `--jit` to compare the two execution engines.
 
 `ide.txt` is a self-hosted PyBASIC IDE written in the GUI dialect: code
 editor with code-navigation outline, Find with Mark-All highlighting,
