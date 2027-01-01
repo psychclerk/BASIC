@@ -42,6 +42,7 @@ class WebBackend:
         self.hotkeys = {}           # "CTRL+S" -> cb
         self.pending = None         # dialog spec while a dialog is open
         self.dialog_result = None
+        self.dialog_done = False
         self.quit = False
         self.clipboard = ""
         self.undo = {}
@@ -197,21 +198,24 @@ class WebBackend:
     def dialog(self, spec):
         with self.cond:
             self.dialog_result = None
+            self.dialog_done = False
             self.pending = spec
             self.bump()
             try:
-                while self.dialog_result is None and not self.quit:
+                while not self.dialog_done and not self.quit:
                     self.cond.wait(0.5)
             finally:
                 val = self.dialog_result
                 self.pending = None
                 self.dialog_result = None
+                self.dialog_done = False
                 self.bump()
         return val
 
     def resolve_dialog(self, value):
         with self.cond:
             self.dialog_result = value
+            self.dialog_done = True
             self.bump()
 
     # dialog protocol methods (called from gui.py delegates)
@@ -922,6 +926,20 @@ let seq = 0;
 const est = {};            // id -> {rev, text} browser-side value cache
 let hotkeysKnown = [];
 let selFocus = null, selPos = null;
+let openMenuId = null;
+let dragWin = null;
+document.addEventListener("mousedown", (e) => {
+  if (openMenuId && !e.target.closest(".menu")) {
+    openMenuId = null;
+    document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
+  }
+});
+document.addEventListener("mousemove", (e) => {
+  if(!dragWin) return;
+  dragWin.win.style.left = Math.max(0, e.clientX - dragWin.dx) + "px";
+  dragWin.win.style.top = Math.max(0, e.clientY - dragWin.dy) + "px";
+});
+document.addEventListener("mouseup", () => { dragWin = null; });
 
 function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
 function rpc(msg){ return fetch("/rpc",{method:"POST",
@@ -956,7 +974,20 @@ function restoreFocus(){
       try{ el.setSelectionRange(selPos[0], selPos[1]); }catch(e){} }
 }
 
+function harvestValues(){
+  document.querySelectorAll("[data-wid]").forEach(elm => {
+    if (elm.tagName === "INPUT" || elm.tagName === "TEXTAREA"){
+      const wid = elm.dataset.wid;
+      if (!est[wid]) est[wid] = {rev: -1, text: ""};
+      est[wid].text = elm.value;
+    }
+  });
+}
+
+let lastTree = null;
 function renderAll(j){
+  lastTree = j;
+  harvestValues();
   collectFocus();
   if(j.error) console.warn("callback error:", j.error);
   const root = document.getElementById("root");
@@ -964,12 +995,24 @@ function renderAll(j){
   let i = 0;
   for(const w of j.windows){
     const win = renderWindow(w);
-    win.style.left = (30 + i*30) + "px";
-    win.style.top = (30 + i*26) + "px";
+    if (i === 0){
+      win.style.left = "40px"; win.style.top = "40px";
+    } else if (i === 1 && j.windows[0]){
+      const mw = j.windows[0].props.WIDTH || 900;
+      const mh = j.windows[0].props.HEIGHT || 650;
+      const ww = w.props.WIDTH || 460, hh = w.props.HEIGHT || 220;
+      win.style.left = Math.max(10, 40 + mw - ww - 30) + "px";
+      win.style.top = Math.max(10, 40 + mh - hh - 40) + "px";
+    } else {
+      win.style.left = (40 + i*160) + "px";
+      win.style.top = (40 + i*100) + "px";
+    }
     if(w.visible === false) win.classList.add("hidden");
     root.appendChild(win);
     i += 1;
   }
+  const main = j.windows.find(x => x.visible !== false);
+  if (main) document.title = main.props.TITLE || "PyBASIC";
   renderDialog(j.dialog);
   hotkeysKnown = j.hotkeys || [];
   restoreFocus();
@@ -992,6 +1035,11 @@ function renderWindow(w){
   x.onclick = () => rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
      if(!resp.veto) win.remove(); });
   tb.appendChild(t); tb.appendChild(x);
+  tb.addEventListener("mousedown", (e)=>{
+    if(e.target === x) return;
+    dragWin = {win: win, dx: e.clientX - win.offsetLeft, dy: e.clientY - win.offsetTop};
+    e.preventDefault();
+  });
   win.appendChild(tb);
   const body = el("div","wbody");
   for(const c of w.children) body.appendChild(renderNode(c));
@@ -1020,6 +1068,7 @@ function renderNode(n){
     const d = el("div","menubar", n.id);
     for(const c of n.children){
       const m = el("div","menu", c.id);
+      if (openMenuId === c.id) m.classList.add("open");
       const mt = el("span","mt"); mt.textContent = c.text || c.props.TITLE || c.id;
       const dd = el("div","dropdown");
       for(const it of (c.props.items||[])){
@@ -1027,12 +1076,16 @@ function renderNode(n){
         const item = el("div","itm"); item.textContent = it[0];
         if(it[1]){ item.style.opacity = ".45"; item.style.pointerEvents = "none"; }
         item.onclick = (ev)=>{ ev.stopPropagation();
+          openMenuId = null;
           rpc({op:"event", wid:c.id, event:"MENUITEM", payload:{label:it[0]}});
-          m.classList.remove("open"); };
+          renderAll(lastTree); };
         dd.appendChild(item);
       }
       m.appendChild(mt); m.appendChild(dd);
-      mt.onclick = () => m.classList.toggle("open");
+      mt.onclick = () => {
+        openMenuId = (openMenuId === c.id) ? null : c.id;
+        renderAll(lastTree);
+      };
       d.appendChild(m);
     }
     return d;
@@ -1141,10 +1194,32 @@ function renderNode(n){
 }
 
 // ---- dialogs ----
+let dlgKeyHandler = null;
 function renderDialog(d){
   const host = document.getElementById("overlays");
   host.textContent = "";
+  if(dlgKeyHandler){
+    document.removeEventListener("keydown", dlgKeyHandler, true);
+    dlgKeyHandler = null;
+  }
   if(!d) return;
+  dlgKeyHandler = (e)=>{
+    if(!document.getElementById("dlgoverlay")) return;
+    const tag = (e.target && e.target.tagName) || "";
+    if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const btns = [...document.querySelectorAll("#dlgoverlay .dlg .row .pbtn")];
+    if(!btns.length) return;
+    if(e.key === "Enter"){
+      e.preventDefault();
+      (btns.find(b=>b.textContent==="OK") || btns[btns.length-1]).click();
+    } else if(e.key === "Escape"){
+      e.preventDefault();
+      const cancel = btns.find(b=>b.textContent.toUpperCase()==="CANCEL");
+      if(cancel) cancel.click();
+      else rpc({op:"dialog", value:null});
+    }
+  };
+  document.addEventListener("keydown", dlgKeyHandler, true);
   const ov = el("div"); ov.id = "dlgoverlay";
   const box = el("div","dlg"+(d.type==="error"?" err":""));
   const tt = el("div","tt"); tt.textContent = d.title || ""; box.appendChild(tt);
@@ -1191,6 +1266,7 @@ function renderDialog(d){
 
 // hotkeys
 document.addEventListener("keydown", (e)=>{
+  if(e.key === "Escape" && openMenuId){ openMenuId = null; renderAll(lastTree); }
   if(e.key === "F5"){ e.preventDefault(); }
   let combo = null;
   if(e.key.startsWith("F") && e.key.length <= 3 && !e.ctrlKey && !e.altKey
@@ -1297,6 +1373,7 @@ def _api_widget_show(be, h):
         n = _node_of(be, h)
         if n is not None:
             n["visible"] = True
+        be.bump()
 
 
 @_api("widget_hide")
@@ -1305,6 +1382,7 @@ def _api_widget_hide(be, h):
         n = _node_of(be, h)
         if n is not None:
             n["visible"] = False
+        be.bump()
 
 
 @_api("widget_is_visible")
