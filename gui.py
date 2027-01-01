@@ -2697,10 +2697,20 @@ def _grid_init(g):
 # ==================== SHOW / RUN / CLOSE ====================
 def _SHOW(wid):
     """Finalise layout and show a top-level window."""
-    wid = _resolve_id(wid)
-    win = _windows.get(wid)
+    if hasattr(wid, "_tk"):
+        # A live handle was passed: use it directly instead of round-tripping
+        # through the id registry (which a stale/cleared state would break).
+        win = wid
+        try:
+            _windows.setdefault(win._id, win)
+        except Exception:
+            pass
+    else:
+        wid = _resolve_id(wid)
+        win = _windows.get(wid)
     if win is None:
-        _log.warning("_SHOW: unknown window %s", wid)
+        _log.warning("_SHOW: unknown window %s (have: %s)",
+                     wid, ", ".join(map(str, _windows)) or "<none>")
         return
     frame = win._tk
     if not _is_alive(frame):
