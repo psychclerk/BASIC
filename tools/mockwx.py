@@ -288,7 +288,7 @@ class Frame(TopLevelWindow):
     def SetIcon(self, *a): pass
 
 class Dialog(TopLevelWindow):
-    def ShowModal(self): return ID_OK
+    def ShowModal(self): return 5100
     def EndModal(self, *a): pass
 
 class Panel(Window): pass
@@ -298,6 +298,48 @@ class Button(Control):
     def SetLabel(self, t): self.__dict__["_label"] = str(t)
     def GetLabel(self): return self.__dict__.get("_label", "")
     def SetDefault(self): pass
+
+class ToggleButton(Button):
+    def SetValue(self, v): self.__dict__["_checked"] = bool(v)
+    def GetValue(self): return bool(self.__dict__.get("_checked", False))
+
+class MockDateTime:
+    def __init__(self, *a, **k):
+        self.__dict__["_d"] = {"y": 1900, "mo": 0, "d": 1, "h": 0, "mi": 0, "s": 0}
+    def Set(self, day=1, month=0, year=1900, hour=0, minute=0, second=0, *a):
+        self.__dict__["_d"] = {"y": int(year), "mo": int(month), "d": int(day),
+                               "h": int(hour), "mi": int(minute), "s": int(second)}
+        return self
+    @property
+    def Year(self): return self.__dict__["_d"]["y"]
+    @property
+    def Month(self): return self.__dict__["_d"]["mo"]
+    @property
+    def Day(self): return self.__dict__["_d"]["d"]
+    @property
+    def Hour(self): return self.__dict__["_d"]["h"]
+    @property
+    def Minute(self): return self.__dict__["_d"]["mi"]
+    @property
+    def Second(self): return self.__dict__["_d"]["s"]
+    def Format(self, fmt="%c"):
+        d = self.__dict__["_d"]
+        return (fmt.replace("%Y", "%04d" % d["y"]).replace("%m", "%02d" % (d["mo"] + 1))
+                   .replace("%d", "%02d" % d["d"]).replace("%H", "%02d" % d["h"])
+                   .replace("%M", "%02d" % d["mi"]).replace("%S", "%02d" % d["s"]))
+    def __str__(self): return self.Format("%Y-%m-%d %H:%M:%S")
+
+class TimePickerCtrl(Control):
+    def __init__(self, *a, **k): self.__dict__["_t"] = (0, 0, 0)
+    def GetTime(self): return self.__dict__["_t"]
+    def SetTime(self, h, m, s=0): self.__dict__["_t"] = (int(h), int(m), int(s))
+    def GetValue(self): return MockDateTime().Set(1, 0, 1900, *self.__dict__["_t"])
+    def SetValue(self, dt): self.SetTime(dt.Hour, dt.Minute, dt.Second)
+
+class CalendarCtrl(Control):
+    def __init__(self, *a, **k): self.__dict__["_date"] = MockDateTime().Set(1, 0, 1900)
+    def GetDate(self): return self.__dict__["_date"]
+    def SetDate(self, dt): self.__dict__["_date"] = dt
 
 class StaticText(Control):
     def __init__(self, *a, **k): self.__dict__["_label"] = ""
@@ -1198,6 +1240,7 @@ wx = make_mod(
     EvtHandler=EvtHandler, Window=Window, TopLevelWindow=TopLevelWindow,
     Frame=Frame, Dialog=Dialog, Panel=Panel, Control=Control,
     Button=Button, StaticText=StaticText, TextCtrl=TextCtrl,
+    ToggleButton=ToggleButton, DateTime=MockDateTime,
     SearchCtrl=SearchCtrl, CheckBox=CheckBox, RadioButton=RadioButton,
     Choice=Choice, ComboBox=ComboBox, ListBox=ListBox, CheckListBox=CheckListBox,
     SpinCtrl=SpinCtrl, SpinCtrlDouble=SpinCtrlDouble, Slider=Slider, Gauge=Gauge,
@@ -1354,6 +1397,9 @@ _grid = make_mod("wx.grid", Grid=Grid, GridCellCoords=GridCellCoords,
                  GRID_VALUE_NUMBER=3, GRID_VALUE_FLOAT=4)
 
 _adv = make_mod("wx.adv", DatePickerCtrl=Auto, DatePickerEvent=_Evt,
+                TimePickerCtrl=TimePickerCtrl, CalendarCtrl=CalendarCtrl,
+                EVT_TIME_CHANGED=2, EVT_CALENDAR_SEL_CHANGED=3,
+                CalendarEvent=_Evt, TimeEvent=_Evt,
                 BannerWindow=Auto, EditableListBox=Auto, HyperlinkCtrl=HyperlinkCtrl,
                 Sound=Auto, TaskBarIcon=Auto, Wizard=Auto, PseudoDC=Auto,
                 RichToolTip=Auto, EVT_DATE_CHANGED=1, DP_DEFAULT=2, DP_SPIN=3,

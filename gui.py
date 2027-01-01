@@ -207,13 +207,14 @@ _LEAF_KINDS = {"LABEL", "BUTTON", "ENTRY", "TEXTAREA", "CHECKBOX", "RADIO",
                "COMBOBOX", "CHOICE", "LISTBOX", "SPINBOX", "SLIDER", "PROGRESS",
                "TREEVIEW", "CANVAS", "IMAGE", "SEPARATOR", "STATUS_BAR",
                "RICHTEXT", "EDITOR", "DATAGRID", "TABLE", "FILETREE",
-               "WEBVIEW", "DATEPICKER", "SPACER", "HYPERLINK", "SEARCH"}
+               "WEBVIEW", "DATEPICKER", "SPACER", "HYPERLINK", "SEARCH",
+               "TIMEPICKER", "CALENDAR", "TOGGLEBUTTON"}
 
 # Widgets whose content is taller than one line: inside a vertical stack these
 # take a share of the extra height (the browser, editors, grids, trees ...).
 _TALL_KINDS = {"TABLE", "TREEVIEW", "FILETREE", "LISTBOX", "DATAGRID",
                "TEXTAREA", "RICHTEXT", "EDITOR", "IMAGE", "HTML",
-               "WEBVIEW", "CANVAS"}
+               "WEBVIEW", "CANVAS", "CALENDAR"}
 # Single-line controls: they may widen with EXPAND/WEIGHT but must never grow
 # in height in a VBOX (SPACER is exempt — absorbing space is its purpose).
 _SHORT_LEAF_KINDS = _LEAF_KINDS - _TALL_KINDS - {"SPACER"}
@@ -1019,9 +1020,17 @@ class _WidgetHandle:
                 if kind in ("SPINBOX", "SLIDER", "PROGRESS"):
                     return _safe(wx_w.GetValue)
                 if kind == "DATEPICKER":
-                    return _safe(wx_w.GetValue)
+                    return calendar_value(wx_w)
+                if kind == "TIMEPICKER":
+                    return timepicker_value(wx_w)
+                if kind == "CALENDAR":
+                    return calendar_value(wx_w)
+                if kind == "TOGGLEBUTTON":
+                    return bool(_safe(wx_w.GetValue))
             if name_up == "TEXT":
                 if kind in ("LABEL", "BUTTON", "CHECKBOX", "RADIO", "STATUS_BAR", "HYPERLINK"):
+                    return _safe(wx_w.GetLabel) or ""
+                if kind == "TOGGLEBUTTON":
                     return _safe(wx_w.GetLabel) or ""
                 if kind == "WINDOW":
                     return _safe(wx_w.GetTitle) or ""
@@ -1232,6 +1241,9 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         if kind in ("LABEL", "BUTTON", "CHECKBOX", "RADIO", "STATUS_BAR", "HYPERLINK"):
             _safe(wx_w.SetLabel, str(value))
             return
+        if kind == "TOGGLEBUTTON":
+            _safe(wx_w.SetLabel, str(value))
+            return
         if kind == "TOOLBUTTON":
             mid = props.get("_TOOL_ID")
             if not props.get("_SEPARATOR") and mid is not None:
@@ -1322,7 +1334,19 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
             _safe(wx_w.SetValue, _safe_int(value))
             return
         if kind == "DATEPICKER":
-            _safe(wx_w.SetValue, value)
+            if isinstance(value, str):
+                _set_calendar_date(wx_w, value)
+            else:
+                _safe(wx_w.SetValue, value)
+            return
+        if kind == "TIMEPICKER":
+            _set_time_value(wx_w, value)
+            return
+        if kind == "CALENDAR":
+            _set_calendar_date(wx_w, value)
+            return
+        if kind == "TOGGLEBUTTON":
+            _safe(wx_w.SetValue, bool(value))
             return
         if kind == "SEARCH":
             _safe(wx_w.SetValue, str(value))
@@ -1877,6 +1901,24 @@ def _CREATE(kind, wid, parent_id=None):
         return _make_leaf(g, kind, wid)
     if kind == "DATEPICKER":
         w = _adv.DatePickerCtrl(parent_wx)
+        return _make_leaf(w, kind, wid)
+    if kind == "TIMEPICKER":
+        tp_cls = getattr(_adv, "TimePickerCtrl", None)
+        if tp_cls is not None:
+            w = tp_cls(parent_wx)
+        else:
+            w = wx.TextCtrl(parent_wx)
+            w._PYBASIC_TIME_FALLBACK = True
+        return _make_leaf(w, kind, wid)
+    if kind == "CALENDAR":
+        cal_cls = getattr(_adv, "CalendarCtrl", None)
+        if cal_cls is not None:
+            w = cal_cls(parent_wx)
+        else:
+            w = _adv.DatePickerCtrl(parent_wx)
+        return _make_leaf(w, kind, wid)
+    if kind == "TOGGLEBUTTON":
+        w = wx.ToggleButton(parent_wx, label="")
         return _make_leaf(w, kind, wid)
     if kind == "SPACER":
         w = wx.Panel(parent_wx, size=wx.Size(_scale(1), _scale(1)))
@@ -2508,6 +2550,8 @@ def _ON(wid, event, callback):
         if ev == "CLICK":
             if kind == "BUTTON":
                 _bind_safe(w, wx.EVT_BUTTON, callback)
+            elif kind == "TOGGLEBUTTON":
+                _bind_safe(w, wx.EVT_TOGGLEBUTTON, callback)
             elif kind == "TOOLBUTTON":
                 mid = h._props.get("_TOOL_ID")
 
@@ -2570,6 +2614,16 @@ def _ON(wid, event, callback):
                 _bind_safe(w, wx.EVT_NOTEBOOK_PAGE_CHANGED, callback)
             elif kind == "DATEPICKER":
                 _bind_safe(w, _adv.EVT_DATE_CHANGED, callback)
+            elif kind == "TIMEPICKER":
+                evt_time = getattr(_adv, "EVT_TIME_CHANGED", None)
+                if evt_time is not None:
+                    _bind_safe(w, evt_time, callback)
+            elif kind == "CALENDAR":
+                evt_cal = getattr(_adv, "EVT_CALENDAR_SEL_CHANGED", None)
+                if evt_cal is not None:
+                    _bind_safe(w, evt_cal, callback)
+            elif kind == "TOGGLEBUTTON":
+                _bind_safe(w, wx.EVT_TOGGLEBUTTON, callback)
             return
         if ev == "DOUBLE_CLICK":
             if kind == "LISTBOX":
@@ -3228,6 +3282,9 @@ def ask_password(title="Password", text=""):
 
 def ask_choice(title="Choose", text="", choices=None):
     choices = list(choices or [])
+    # Headless opt-out (see ask_color for the rationale): first choice.
+    if os.environ.get("PYLUA_HEADLESS"):
+        return choices[0] if choices else ""
     parent = _safe_parent()
     try:
         dlg = wx.SingleChoiceDialog(parent, str(text), str(title) or "Choose", choices)
@@ -3279,7 +3336,109 @@ def ask_color(title="Choose Colour", default="#ffffff"):
     return ""
 
 
+def _wx_datetime(y, mo, d, h=0, mi=0, s=0):
+    """Build a wx.DateTime from components (month is 1-based here)."""
+    try:
+        dt = wx.DateTime()
+        dt.Set(_safe_int(d), _safe_int(mo) - 1, _safe_int(y),
+               _safe_int(h), _safe_int(mi), _safe_int(s))
+        return dt
+    except Exception:
+        return None
+
+
+def timepicker_value(w):
+    """TIMEPICKER value as 'HH:MM' (or the raw string on the fallback entry)."""
+    gt = _safe(w.GetTime)
+    if isinstance(gt, (tuple, list)) and len(gt) >= 2:
+        return "%02d:%02d" % (_safe_int(gt[0]), _safe_int(gt[1]))
+    v = _safe(w.GetValue)
+    if v is None:
+        return ""
+    if hasattr(v, "Format"):
+        return _safe(v.Format, "%H:%M") or ""
+    return str(v)
+
+
+def _set_time_value(w, value):
+    m = re.match(r"^\s*(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?", str(value))
+    if not m:
+        return
+    h, mi, s = _safe_int(m.group(1)), _safe_int(m.group(2)), _safe_int(m.group(3) or 0)
+    st = getattr(w, "SetTime", None)
+    if st is not None:
+        _safe(st, h, mi, s)
+        return
+    dt = _wx_datetime(1900, 1, 1, h, mi, s)
+    if dt is not None:
+        _safe(w.SetValue, dt)
+
+
+def calendar_value(w):
+    """CALENDAR value as 'YYYY-MM-DD'."""
+    v = _safe(w.GetDate)
+    if v is None:
+        v = _safe(w.GetValue)
+    if v is None:
+        return ""
+    if hasattr(v, "Format"):
+        return _safe(v.Format, "%Y-%m-%d") or ""
+    return str(v)
+
+
+def _set_calendar_date(w, value):
+    m = re.match(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})", str(value))
+    if not m:
+        return
+    dt = _wx_datetime(_safe_int(m.group(1)), _safe_int(m.group(2)), _safe_int(m.group(3)))
+    if dt is not None:
+        _safe(w.SetDate, dt)
+
+
+def font_dialog(title="Font", default=None):
+    """Common font chooser.  Returns a dict on OK, None on cancel.
+
+    ``default`` may be a 'Name,size' string used as the initial font.
+    """
+    if os.environ.get("PYLUA_HEADLESS"):
+        return {"name": "Consolas", "size": 12, "bold": False,
+                "italic": False, "underline": False}
+    parent = _safe_parent()
+    data = wx.FontData()
+    if default is not None:
+        try:
+            name, _, size = str(default).partition(",")
+            pts = _safe_int(size, 12) or 12
+            data.SetInitialFont(wx.Font(pts, wx.FONTFAMILY_DEFAULT,
+                                        wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL,
+                                        False, name))
+        except Exception:
+            pass
+    try:
+        dlg = wx.FontDialog(parent, data)
+    except RuntimeError:
+        dlg = wx.FontDialog(None, data)
+    try:
+        if dlg.ShowModal() == wx.ID_OK:
+            f = dlg.GetFontData().GetChosenFont()
+            return {"name": f.GetFaceName(), "size": f.GetPointSize(),
+                    "bold": f.GetWeight() == wx.FONTWEIGHT_BOLD,
+                    "italic": f.GetStyle() == wx.FONTSTYLE_ITALIC,
+                    "underline": f.GetUnderlined()}
+    except RuntimeError:
+        return None
+    finally:
+        try:
+            dlg.Destroy()
+        except RuntimeError:
+            pass
+    return None
+
+
 def ask_date(title="Date"):
+    # Headless opt-out (see ask_color for the rationale): deterministic empty date.
+    if os.environ.get("PYLUA_HEADLESS"):
+        return ""
     parent = _safe_parent()
     try:
         dlg = wx.Dialog(parent, title=str(title) or "Date")
@@ -3346,12 +3505,15 @@ def savefile(title="Save", filter_str="All files|*.*"):
     return path
 
 
-def folder(title="Folder"):
+def folder(title="Folder", path=""):
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
     parent = _safe_parent()
     try:
-        dlg = wx.DirDialog(parent, str(title))
+        if path:
+            dlg = wx.DirDialog(parent, str(title), defaultPath=str(path))
+        else:
+            dlg = wx.DirDialog(parent, str(title))
         path = dlg.GetPath() if dlg.ShowModal() == wx.ID_OK else ""
     except RuntimeError:
         return ""
@@ -8900,6 +9062,14 @@ class _GuiModule:
         self.SAVEFILE = savefile
         self.ASK_INPUT = ask_input
         self.COLOR_DIALOG = COLOR_DIALOG
+        self.FONT_DIALOG = font_dialog
+        self.DIR_DIALOG = folder
+        self.DATE_DIALOG = ask_date
+        self.YES_NO = ask_yesno
+        self.MULTILINE_INPUT = ask_multiline
+        self.PASSWORD_INPUT = ask_password
+        self.CHOICE_DIALOG = ask_choice
+        self.NUMBER_INPUT = ask_number
         self.CANVAS_LINE = _CANVAS_LINE
         self.CANVAS_RECT = _CANVAS_RECT
         self.CANVAS_OVAL = _CANVAS_OVAL
@@ -8950,6 +9120,16 @@ CANVAS_RECT = _CANVAS_RECT
 CANVAS_OVAL = _CANVAS_OVAL
 CANVAS_TEXT = _CANVAS_TEXT
 CANVAS_CLEAR = _CANVAS_CLEAR
+
+# Common-dialog aliases (same implementations the no-prefix builtins use).
+FONT_DIALOG = font_dialog
+DIR_DIALOG = folder
+DATE_DIALOG = ask_date
+YES_NO = ask_yesno
+MULTILINE_INPUT = ask_multiline
+PASSWORD_INPUT = ask_password
+CHOICE_DIALOG = ask_choice
+NUMBER_INPUT = ask_number
 
 # The internal helpers (_CREATE, _SET, _ADD, _ON) are already module-level
 # functions; the preprocessor's `gui._CREATE(...)` calls resolve to these.
@@ -9150,7 +9330,9 @@ def run_gui(source, filename="<gui>"):
     # Expose the common action helpers as no-prefix builtins so event handlers
     # can write MSG(...) / ASK(...) / CLOSE(win) instead of gui.MSG(...) etc.
     for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR", "HOTKEY",
-                  "OPENFILE", "SAVEFILE", "ASK_INPUT", "COLOR_DIALOG"):
+                  "OPENFILE", "SAVEFILE", "ASK_INPUT", "COLOR_DIALOG",
+                  "FONT_DIALOG", "DIR_DIALOG", "DATE_DIALOG", "YES_NO",
+                  "MULTILINE_INPUT", "PASSWORD_INPUT", "CHOICE_DIALOG", "NUMBER_INPUT"):
         _evaluator.global_env.variables[_name] = getattr(_gui_instance, _name)
 
     # 4. Preprocess the source (CREATE -> _CREATE calls).

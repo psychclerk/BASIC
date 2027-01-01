@@ -186,6 +186,15 @@ CREATE WINDOW main
                         END CREATE
                         CREATE DATEPICKER dob
                         END CREATE
+                        CREATE TIMEPICKER wake
+                            VALUE = "07:30"
+                        END CREATE
+                        CREATE CALENDAR cal
+                            VALUE = "2026-01-15"
+                        END CREATE
+                        CREATE TOGGLEBUTTON tog
+                            TEXT = "Toggle me"
+                        END CREATE
                     END CREATE
 
                     CREATE HBOX r_btns
@@ -528,7 +537,11 @@ SUB on_show_inputs()
     info = info + "Volume: " + str(vol.VALUE) + chr(10)
     info = info + "Bold:   " + str(bold.CHECKED) + chr(10)
     info = info + "Color:  " + pick.VALUE + chr(10)
-    info = info + "Shape:  " + shape_sel.VALUE
+    info = info + "Shape:  " + shape_sel.VALUE + chr(10)
+    info = info + "Date:   " + str(dob.VALUE) + chr(10)
+    info = info + "Time:   " + wake.VALUE + chr(10)
+    info = info + "Day:    " + cal.VALUE + chr(10)
+    info = info + "Toggle: " + str(tog.VALUE)
     MSG(info, "Current input values")
     sb.TEXT = "Showed input values"
 END SUB

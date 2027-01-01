@@ -468,6 +468,8 @@
 <li><a href="#gapi-message-boxes">Message boxes</a></li>
 <li><a href="#gapi-low-level-widget-factories">Low-level widget factories</a></li>
 <li><a href="#gapi-interop-internals">Interop & internals</a></li>
+<li><a href="#gapi-pickers">Pickers & toggle button</a></li>
+<li><a href="#gapi-common-dialogs">Common dialogs</a></li>
       </ul>
     </div>
 
@@ -3312,6 +3314,57 @@ basic.set_error_display_mode('cli')  ' terminal stderr</pre>
           CANVAS_OVAL(canvas_id, x1, y1, x2, y2, [fill = None], [outline = "#d4d4d4"])
           CANVAS_TEXT(canvas_id, x, y, text, [color = "#d4d4d4"])
           CANVAS_CLEAR(canvas_id)
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-pickers">
+        <h2>30 Pickers: date, time, calendar &amp; toggle button</h2>
+        <pre class="code">
+          (declarative)  CREATE DATEPICKER name ... END CREATE
+          (declarative)  CREATE TIMEPICKER name ... END CREATE
+          (declarative)  CREATE CALENDAR name ... END CREATE
+          (declarative)  CREATE TOGGLEBUTTON name ... END CREATE
+          name.VALUE                       ' DATEPICKER: "YYYY-MM-DD" string; TIMEPICKER: "HH:MM" string;
+                                           ' CALENDAR: "YYYY-MM-DD" string; TOGGLEBUTTON: TRUE/FALSE
+          name.TEXT = "label"              ' TOGGLEBUTTON caption (read + write)
+          ON CHANGE DO ... END ON          ' date/time/selection change (TIMEPICKER, CALENDAR, TOGGLEBUTTON)
+          ON CLICK DO ... END ON           ' TOGGLEBUTTON click (also fires CHANGE)
+          gui.bind_event(name, "CHANGE", cb) ' bind from imperative code
+</pre>
+        <pre class="code">
+          TIMEPICKER accepts "HH:MM" or "HH:MM:SS" on set and returns "HH:MM".
+          CALENDAR accepts "YYYY-MM-DD" on set and returns "YYYY-MM-DD".
+          CALENDAR grows with its container (it is a tall widget like LISTBOX).
+          If the running wx build lacks wx.adv.TimePickerCtrl, TIMEPICKER falls
+          back to a plain text entry (the VALUE stays a "HH:MM" string).
+</pre>
+      </div>
+
+      <div class="entry" id="gapi-common-dialogs">
+        <h2>31 Common dialogs</h2>
+        <pre class="code">
+          MSG(text, [title = ""])               ' information box
+          ASK(text, [title = ""])               ' OK / Cancel question box
+          YES_NO(title, text)                   ' returns "yes" / "no" / "cancel"
+          INPUT(text, [title = ""], [default = ""]) ' single-line text entry
+          ASK_INPUT(title, text, [default = ""])
+          MULTILINE_INPUT(title, text, [default = ""])
+          PASSWORD_INPUT(title, text)
+          NUMBER_INPUT(title, text, [default = 0], [min = None], [max = None])
+          CHOICE_DIALOG(title, text, choices)   ' returns the selected string
+          DATE_DIALOG(title)                    ' returns "YYYY-MM-DD" or ""
+          COLOR_DIALOG([title], [default = "#ffffff"]) ' returns "#rrggbb" or ""
+          FONT_DIALOG([title], [default = "Name,size"]) ' returns {name, size, bold, italic, underline} or NULL
+          OPENFILE([title], [filter = "All files|*.*"]) ' returns the chosen path or ""
+          SAVEFILE([title], [filter = "All files|*.*"])
+          DIR_DIALOG(title, [start_path = ""])  ' folder chooser; returns the path or ""
+</pre>
+        <pre class="code">
+          Dialog functions are blocking: they return only after the user closes
+          the dialog. Cancel returns the documented empty value ("" / NULL /
+          "cancel"). FONT_DIALOG's result is a dict with the keys name, size,
+          bold, italic and underline; DIR_DIALOG accepts an optional starting
+          folder.
 </pre>
       </div>
 </main>

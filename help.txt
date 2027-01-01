@@ -3838,6 +3838,56 @@ SYNTAX
     CANVAS_TEXT(canvas_id, x, y, text, [color = "#d4d4d4"])
     CANVAS_CLEAR(canvas_id)
 
+--------------------------------------------------------------------------------
+12.30  Pickers: date, time, calendar & toggle button
+--------------------------------------------------------------------------------
+
+SYNTAX
+    (declarative)  CREATE DATEPICKER name ... END CREATE
+    (declarative)  CREATE TIMEPICKER name ... END CREATE
+    (declarative)  CREATE CALENDAR name ... END CREATE
+    (declarative)  CREATE TOGGLEBUTTON name ... END CREATE
+    name.VALUE                       ' DATEPICKER: "YYYY-MM-DD" string; TIMEPICKER: "HH:MM" string;
+                                     ' CALENDAR: "YYYY-MM-DD" string; TOGGLEBUTTON: TRUE/FALSE
+    name.TEXT = "label"              ' TOGGLEBUTTON caption (read + write)
+    ON CHANGE DO ... END ON          ' fires on date/time/selection change (TIMEPICKER, CALENDAR, TOGGLEBUTTON)
+    ON CLICK DO ... END ON           ' TOGGLEBUTTON click (also fires CHANGE)
+    gui.bind_event(name, "CHANGE", cb) ' bind from imperative code
+
+NOTES
+    TIMEPICKER accepts "HH:MM" or "HH:MM:SS" on set and returns "HH:MM".
+    CALENDAR accepts "YYYY-MM-DD" on set and returns "YYYY-MM-DD".
+    CALENDAR grows with its container (it is a tall widget like LISTBOX).
+    If the running wx build lacks wx.adv.TimePickerCtrl, TIMEPICKER falls back
+    to a plain text entry (the VALUE stays a "HH:MM" string).
+
+--------------------------------------------------------------------------------
+12.31  Common dialogs
+--------------------------------------------------------------------------------
+
+SYNTAX
+    MSG(text, [title = ""])               ' information box
+    ASK(text, [title = ""])               ' OK / Cancel question box
+    YES_NO(title, text)                   ' returns "yes" / "no" / "cancel"
+    INPUT(text, [title = ""], [default = ""]) ' single-line text entry
+    ASK_INPUT(title, text, [default = ""])
+    MULTILINE_INPUT(title, text, [default = ""])
+    PASSWORD_INPUT(title, text)
+    NUMBER_INPUT(title, text, [default = 0], [min = None], [max = None])
+    CHOICE_DIALOG(title, text, choices)   ' returns the selected string
+    DATE_DIALOG(title)                    ' returns "YYYY-MM-DD" or ""
+    COLOR_DIALOG([title], [default = "#ffffff"]) ' returns "#rrggbb" or ""
+    FONT_DIALOG([title], [default = "Name,size"]) ' returns {name, size, bold, italic, underline} or NULL
+    OPENFILE([title], [filter = "All files|*.*"]) ' returns the chosen path or ""
+    SAVEFILE([title], [filter = "All files|*.*"])
+    DIR_DIALOG(title, [start_path = ""])  ' folder chooser; returns the path or ""
+
+NOTES
+    Dialog functions are blocking: they return only after the user closes the
+    dialog.  Cancel returns the documented empty value ("" / NULL / "cancel").
+    FONT_DIALOG's result is a dict with the keys name, size, bold, italic and
+    underline; DIR_DIALOG accepts an optional starting folder.
+
 ================================================================================
 END OF REFERENCE
 ================================================================================

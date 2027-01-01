@@ -20,6 +20,7 @@
 IMPORT gui
 IMPORT time AS tm
 IMPORT sys
+IMPORT os
 
 # ---------------------------------------------------------------
 # Harness
@@ -1015,6 +1016,19 @@ SUB gui_build()
                 END CREATE
             END CREATE
 
+            CREATE HBOX row5
+                CREATE TIMEPICKER tp
+                    VALUE = "08:30"
+                END CREATE
+                CREATE CALENDAR cal
+                    VALUE = "2026-01-15"
+                END CREATE
+                CREATE TOGGLEBUTTON tog
+                    TEXT = "toggle"
+                    VALUE = FALSE
+                END CREATE
+            END CREATE
+
             CREATE NOTEBOOK nb
                 CREATE TAB tab1
                     TITLE = "Tab One"
@@ -1086,6 +1100,9 @@ SUB gui_build()
     S["spb"] = spb
     S["sld"] = sld
     S["prg"] = prg
+    S["tp"] = tp
+    S["cal"] = cal
+    S["tog"] = tog
     S["nb"] = nb
     S["rtf"] = rtf
     S["tree"] = tree
@@ -1637,6 +1654,42 @@ SUB test_gui_splitter_toolbar()
     swin.window_close()
 END SUB
 
+SUB test_gui_pickers()
+    eq(S["tp"].VALUE, "08:30", "timepicker initial")
+    S["tp"].VALUE = "14:05"
+    eq(S["tp"].VALUE, "14:05", "timepicker set/get")
+    ok(LAMBDA: gui.bind_event(S["tp"], "CHANGE", LAMBDA e: 0))
+    eq(S["cal"].VALUE, "2026-01-15", "calendar initial")
+    S["cal"].VALUE = "2026-12-25"
+    eq(S["cal"].VALUE, "2026-12-25", "calendar set/get")
+    ok(LAMBDA: gui.bind_event(S["cal"], "CHANGE", LAMBDA e: 0))
+    eq(S["tog"].VALUE, FALSE, "togglebutton initial")
+    S["tog"].VALUE = TRUE
+    eq(S["tog"].VALUE, TRUE, "togglebutton set/get")
+    eq(S["tog"].TEXT, "toggle", "togglebutton text")
+    S["tog"].TEXT = "switch"
+    eq(S["tog"].TEXT, "switch", "togglebutton text set")
+    ok(LAMBDA: gui.bind_event(S["tog"], "CLICK", LAMBDA e: 0))
+    ok(LAMBDA: gui.bind_event(S["tog"], "CHANGE", LAMBDA e: 0))
+END SUB
+
+SUB test_gui_dialogs()
+    IF os.environ.get("PYLUA_HEADLESS", "") == "" THEN
+        RETURN
+    END IF
+    fd = FONT_DIALOG("Pick a font")
+    eq(fd["name"], "Consolas", "FONT_DIALOG headless default")
+    eq(type(DIR_DIALOG("d")), "str", "DIR_DIALOG returns string")
+    eq(type(DATE_DIALOG("d")), "str", "DATE_DIALOG returns string")
+    is_true(YES_NO("Q", "yes?") IN ["yes", "no", "cancel"], "YES_NO tri-state")
+    eq(type(PASSWORD_INPUT("P")), "str", "PASSWORD_INPUT")
+    eq(type(MULTILINE_INPUT("M")), "str", "MULTILINE_INPUT")
+    eq(CHOICE_DIALOG("C", "pick", ["a", "b"]), "a", "CHOICE_DIALOG headless default")
+    eq(type(NUMBER_INPUT("N")), "int", "NUMBER_INPUT")
+    eq(type(OPENFILE("o")), "str", "OPENFILE returns string")
+    eq(type(SAVEFILE("s")), "str", "SAVEFILE returns string")
+END SUB
+
 SUB gui_teardown()
     w = S["w"]
     w.window_close()
@@ -1711,6 +1764,8 @@ run_test("gui_editor", test_gui_editor)
 run_test("gui_menus", test_gui_menus)
 run_test("gui_statusbar", test_gui_statusbar)
 run_test("gui_webview", test_gui_webview)
+run_test("gui_pickers", test_gui_pickers)
+run_test("gui_dialogs", test_gui_dialogs)
 run_test("gui_layout_helpers", test_gui_layout_helpers)
 run_test("gui_widget_generic", test_gui_widget_generic)
 run_test("gui_misc_helpers", test_gui_misc_helpers)
