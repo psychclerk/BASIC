@@ -645,6 +645,15 @@ class MenuItem(Auto):
     def SetBitmap(self, *a): pass
     def GetBitmap(self): return Bitmap()
 
+class AcceleratorEntry:
+    def __init__(self, *a, **k):
+        self.__dict__["_spec"] = ""
+    def FromString(self, spec):
+        self.__dict__["_spec"] = str(spec)
+        return True
+    def ToString(self):
+        return self.__dict__.get("_spec", "")
+
 class Menu(EvtHandler):
     def __init__(self, *a, **k):
         self.__dict__["_items"] = []
@@ -1253,6 +1262,7 @@ wx = make_mod(
     GridCellCoords=GridCellCoords, FileDropTarget=FileDropTarget,
     App=App, Display=Display, MessageDialog=MessageDialog,
     TextEntryDialog=TextEntryDialog, PasswordEntryDialog=PasswordEntryDialog,
+    AcceleratorEntry=AcceleratorEntry,
     SingleChoiceDialog=SingleChoiceDialog, FileDialog=FileDialog,
     ColourDialog=ColourDialog, ColourData=ColourData, FontDialog=FontDialog,
     FontData=FontData, DirDialog=DirDialog, Clipboard=Clipboard,

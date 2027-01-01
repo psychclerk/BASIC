@@ -3289,7 +3289,7 @@ def _INPUT(text, title="", default=""):
                                  str(default))
     except RuntimeError:
         dlg = wx.TextEntryDialog(None, str(text), str(title) or "Input", str(default))
-    result = dlg.GetValue() if dlg.ShowModal() == wx.ID_OK else None
+    result = dlg.GetValue() if dlg.ShowModal() == wx.ID_OK else ""
     dlg.Destroy()
     return result
 
@@ -4828,6 +4828,13 @@ def menu_add(h, label, callback=None, id=None, accel=None):
         if accel_text:
             text = text + "\t" + accel_text
         item = m.Append(mid, text)
+        if accel_text:
+            try:
+                entry = wx.AcceleratorEntry()
+                if entry.FromString(accel_text):
+                    item.SetAccel(entry)
+            except Exception:
+                pass
         if callback and _wx_app:
             for top in wx.GetTopLevelWindows():
                 if isinstance(top, wx.Frame) and _is_alive(top):
