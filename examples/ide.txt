@@ -10,7 +10,8 @@
 #     Mark All highlighting of every match in the editor; Go to line too
 #   - View menu: toggle line numbers / wrap lines for all editor tabs
 #   - the Code Navigation panel follows tab switches (notebook ON CHANGE)
-#   - Run (F5): saves the file and launches it with basic.py or gui.py
+#   - Run (F5): saves the file and launches it with basic.py or gui.py;
+#     Run JIT (toolbar / Run menu) launches with --jit
 #   - Check Syntax (F6): parses the buffer with the real basic.py lexer +
 #     parser and bookmarks the offending line on a syntax error
 #   - menu accelerators (CTRL+S save, CTRL+F find) and app-wide HOTKEYs
@@ -294,7 +295,7 @@ CREATE WINDOW ui
         END CREATE
         CREATE MENU mrun
             TITLE = "Run"
-            ITEMS = [["Run (F5)", m_run], ["Check Syntax (F6)", m_check]]
+            ITEMS = [["Run (F5)", m_run], ["Run JIT", do_run_jit], ["Check Syntax (F6)", m_check]]
         END CREATE
         CREATE MENU mhelp
             TITLE = "Help"
@@ -361,6 +362,13 @@ CREATE WINDOW ui
             ICON = "run"
             ON CLICK DO
                 do_run()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_runjit
+            TEXT = "Run JIT"
+            ICON = "run"
+            ON CLICK DO
+                do_run_jit()
             END ON
         END CREATE
     END CREATE
@@ -1203,10 +1211,10 @@ SUB find_runner(name)
     RETURN ""
 END SUB
 
-SUB do_run()
+FUNCTION launch_run(jit)
     IF S["cur_path"] == "" THEN
         MSG("Save the file before running it.", "Run")
-        RETURN
+        RETURN FALSE
     END IF
     IF S["dirty"] THEN
         write_text_file(S["cur_path"], cur_ed().VALUE)
@@ -1220,14 +1228,33 @@ SUB do_run()
     END IF
     IF runner == "" THEN
         MSG("Could not locate basic.py / gui.py next to this IDE.", "Run")
-        RETURN
+        RETURN FALSE
     END IF
+    cmd = [sys.executable, runner]
+    IF jit THEN
+        cmd = cmd + ["--jit"]
+    END IF
+    cmd = cmd + [S["cur_path"]]
     TRY
-        subprocess.Popen([sys.executable, runner, S["cur_path"]])
-        set_status("Launched: " + S["cur_path"])
+        subprocess.Popen(cmd)
+        IF jit THEN
+            set_status("Launched (jit): " + S["cur_path"])
+        ELSE
+            set_status("Launched: " + S["cur_path"])
+        END IF
+        RETURN TRUE
     CATCH Exception AS e
         ERROR("Run failed", str(e))
+        RETURN FALSE
     END TRY
+END FUNCTION
+
+SUB do_run()
+    launch_run(FALSE)
+END SUB
+
+SUB do_run_jit()
+    launch_run(TRUE)
 END SUB
 
 # ---------------------------------------------------------------- help system

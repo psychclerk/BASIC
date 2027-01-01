@@ -257,6 +257,62 @@ CREATE WINDOW ui
         END CREATE
     END CREATE
 
+    CREATE TOOLBAR tb
+        CREATE BUTTON tb_new
+            TEXT = "New"
+            ICON = "new"
+            ON CLICK DO
+                do_new()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_open
+            TEXT = "Open"
+            ICON = "open"
+            ON CLICK DO
+                do_open()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_save
+            TEXT = "Save"
+            ICON = "save"
+            ON CLICK DO
+                do_save()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tb_sep1
+        END CREATE
+        CREATE BUTTON tb_find
+            TEXT = "Find"
+            ICON = "find"
+            ON CLICK DO
+                edit_find()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_undo
+            TEXT = "Undo"
+            ICON = "undo"
+            ON CLICK DO
+                edit_undo()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tb_sep2
+        END CREATE
+        CREATE BUTTON tb_wrap
+            TEXT = "Word wrap"
+            ICON = "refresh"
+            ON CLICK DO
+                fmt_word_wrap()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_help
+            TEXT = "About"
+            ICON = "help"
+            ON CLICK DO
+                on_about()
+            END ON
+        END CREATE
+    END CREATE
+
     CREATE VBOX root
         PADDING = 0
         SPACING = 0
