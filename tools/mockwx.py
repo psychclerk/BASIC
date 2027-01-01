@@ -556,6 +556,10 @@ class ToolBar(Window):
         self.__dict__["_tools"].append((mid, str(label)))
     def AddRadioTool(self, mid, label, b1, b2, tip="", *a, **k):
         self.__dict__["_tools"].append((mid, str(label)))
+    def SetToolNormalBitmap(self, mid, bmp):
+        self.__dict__["_bitmaps"] = self.__dict__.get("_bitmaps", {})
+        self.__dict__["_bitmaps"][mid] = bmp
+    def Realize(self): return True
     def AddControl(self, w):
         self.__dict__["_controls"].append(w)
         return True

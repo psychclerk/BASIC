@@ -1245,6 +1245,15 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         if kind == "SEARCH":
             _safe(wx_w.SetValue, str(value))
             return
+    if name_up == "ICON" and kind == "TOOLBUTTON":
+        mid = props.get("_TOOL_ID")
+        if mid is not None and not props.get("_SEPARATOR"):
+            bmp = _toolbar_icon_bitmap(value) if value else _toolbar_default_bitmap()
+            if not getattr(bmp, "IsOk", lambda: False)():
+                bmp = _toolbar_default_bitmap()
+            _safe(wx_w.SetToolNormalBitmap, mid, bmp)
+            _safe(wx_w.Realize)
+        return
     if name_up == "TITLE":
         if kind in ("FRAME", "GROUPBOX"):
             box = props.get("_STATICBOX")
