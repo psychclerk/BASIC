@@ -1,0 +1,1118 @@
+"""webgui.py — HTML/CSS/JS backend for PyBASIC GUI scripts (Option A).
+
+Runs the same CREATE-based scripts as the wx backend, but renders them in a
+browser page (WebView2 / Chrome / Edge) instead of wxWindows.
+
+Architecture
+------------
+- gui.preprocess() rewrites scripts into `gui._CREATE/_SET/_ADD/_ON/SHOW/RUN`
+  calls plus no-prefix builtins (MSG, INPUT, ...).  In web mode gui.py's
+  module-level functions delegate to the WebBackend object set as gui._WEB:
+  widgets become nodes in a JSON tree.
+- A loopback-only HTTP server (127.0.0.1, ephemeral port) serves one page:
+  a JS shell renders the tree as DOM (flex layouts, textarea editor, menus,
+  toolbar, dialogs) and posts DOM events back as JSON.
+- Python -> JS updates: long-poll `GET /poll?seq=N` (returns when seq moves).
+  JS -> Python: `POST /rpc` (events, dialog results, hello).
+- Editors/entries keep their text in the browser (typing never fights
+  re-renders); Python-side writes bump `text_rev`, which the shell applies.
+
+Enable with PYBASIC_GUI=web, or `python gui.py --web examples/notepad.txt`.
+"""
+
+import http.server
+import json
+import threading
+import time
+import webbrowser
+
+
+# ----------------------------------------------------------------------------
+# Backend
+
+class WebBackend:
+    """JSON widget tree + event/dialog dispatcher for the web shell."""
+
+    def __init__(self):
+        self.cond = threading.Condition(threading.RLock())
+        self.seq = 1
+        self.nodes = {}
+        self.win_order = []
+        self.handlers = {}          # (wid, EVENT) -> cb
+        self.hotkeys = {}           # "CTRL+S" -> cb
+        self.pending = None         # dialog spec while a dialog is open
+        self.dialog_result = None
+        self.quit = False
+        self.clipboard = ""
+        self.undo = {}
+        self.last_error = None
+        self.block_run = True
+        self.open_browser = True
+        self.srv = None
+        self.url = ""
+
+    # -- tree ----------------------------------------------------------------
+    def node(self, wid):
+        return self.nodes.get(wid)
+
+    def _pid(self, x):
+        return x if isinstance(x, str) else getattr(x, "_wid", str(x))
+
+    def register(self, kind, wid, parent):
+        if wid in self.nodes:
+            raise RuntimeError("duplicate widget id: %r" % (wid,))
+        node = {
+            "id": wid,
+            "kind": str(kind).upper(),
+            "parent": self._pid(parent) if parent else None,
+            "children": [],
+            "props": {},
+            "text": "",
+            "checked": False,
+            "sel": [0, 0],
+            "text_rev": 0,
+            "visible": str(kind).upper() != "WINDOW",  # windows appear on SHOW
+            "sel_cmd": None,
+            "focus_cmd": False,
+        }
+        self.nodes[wid] = node
+        if node["kind"] == "WINDOW":
+            self.win_order.append(wid)
+        elif node["parent"] and node["parent"] in self.nodes:
+            self.nodes[node["parent"]]["children"].append(wid)
+        return node
+
+    def bump(self):
+        self.seq += 1
+        self.cond.notify_all()
+
+    def with_cond(self, fn=None):
+        with self.cond:
+            if fn is not None:
+                fn()
+            self.bump()
+
+    # -- snapshot ------------------------------------------------------------
+    @staticmethod
+    def _safe_props(props):
+        out = {}
+        for k, v in props.items():
+            if k == "items" and isinstance(v, list):
+                out[k] = [[it[0]] if isinstance(it, (list, tuple)) else [str(it)]
+                          for it in v]
+            elif callable(v):
+                out[k] = "<fn>"
+            else:
+                out[k] = v
+        return out
+
+    def _serialize(self, node):
+        return {
+            "id": node["id"],
+            "kind": node["kind"],
+            "props": self._safe_props(node["props"]),
+            "text": node["text"],
+            "checked": node["checked"],
+            "sel": list(node["sel"]),
+            "text_rev": node["text_rev"],
+            "visible": node["visible"],
+            "sel_cmd": node["sel_cmd"],
+            "focus_cmd": node["focus_cmd"],
+            "children": [self._serialize(self.nodes[c]) for c in node["children"]
+                         if c in self.nodes],
+        }
+
+    def snapshot(self):
+        with self.cond:
+            return {
+                "seq": self.seq,
+                "windows": [self._serialize(self.nodes[w]) for w in self.win_order
+                            if w in self.nodes],
+                "dialog": self.pending,
+                "hotkeys": sorted(self.hotkeys.keys()),
+                "error": self.last_error,
+            }
+
+    # -- lifecycle protocol (called from gui.py) ------------------------------
+    def create(self, kind, wid, parent_id=None):
+        with self.cond:
+            self.register(kind, wid, parent_id)
+            self.bump()
+        return W(self, wid)
+
+    def add(self, parent_id, child_id):
+        parent_id, child_id = self._pid(parent_id), self._pid(child_id)
+        def do():
+            pn = self.nodes.get(parent_id)
+            cn = self.nodes.get(child_id)
+            if pn is None or cn is None:
+                return
+            old = cn["parent"]
+            if old and old in self.nodes and child_id in self.nodes[old]["children"]:
+                self.nodes[old]["children"].remove(child_id)
+            if child_id not in pn["children"]:
+                pn["children"].append(child_id)
+            cn["parent"] = parent_id
+        self.with_cond(do)
+
+    def set(self, wid, prop, value):
+        node = self.nodes.get(self._pid(wid))
+        if node is None:
+            return
+        def do():
+            self.set_prop(node, str(prop).upper(), value)
+        self.with_cond(do)
+
+    def on(self, wid, event, callback):
+        self.handlers[(self._pid(wid), str(event).upper())] = callback
+
+    def show(self, wid):
+        def do():
+            n = self.nodes.get(self._pid(wid))
+            if n:
+                n["visible"] = True
+        self.with_cond(do)
+
+    def close(self, wid):
+        with self.cond:
+            self.close_window(self._pid(wid))
+
+    def run(self):
+        if not self.block_run:
+            return
+        self.wait_quit()
+
+    def focus(self, wid):
+        self.method(self._pid(wid), "WIDGET_FOCUS", (), {})
+
+    def hotkey(self, combo, callback):
+        self.hotkeys[str(combo).upper()] = callback
+
+    def await_ms(self, ms):
+        time.sleep(max(0, int(ms)) / 1000.0)
+
+    # -- dialogs --------------------------------------------------------------
+    def dialog(self, spec):
+        with self.cond:
+            self.dialog_result = None
+            self.pending = spec
+            self.bump()
+            try:
+                while self.dialog_result is None and not self.quit:
+                    self.cond.wait(0.5)
+            finally:
+                val = self.dialog_result
+                self.pending = None
+                self.dialog_result = None
+                self.bump()
+        return val
+
+    def resolve_dialog(self, value):
+        with self.cond:
+            self.dialog_result = value
+            self.bump()
+
+    # dialog protocol methods (called from gui.py delegates)
+    def dlg_msg(self, text, title, error=False):
+        self.dialog({"type": "error" if error else "msg",
+                     "title": title or ("Error" if error else "Message"),
+                     "message": "" if text is None else str(text)})
+
+    def dlg_confirm(self, text, title, buttons):
+        return self.dialog({"type": "confirm", "title": title or "Question",
+                            "message": "" if text is None else str(text),
+                            "buttons": buttons})
+
+    def dlg_prompt(self, message, title, value="", multiline=False,
+                   password=False):
+        return self.dialog({"type": "prompt", "title": title or "Input",
+                            "message": "" if message is None else str(message),
+                            "value": "" if value is None else str(value),
+                            "multiline": multiline, "password": password})
+
+    def dlg_choice(self, text, title, choices):
+        v = self.dialog({"type": "choice", "title": title or "Choose",
+                         "message": "" if text is None else str(text),
+                         "items": [str(c) for c in (choices or [])],
+                         "value": 0})
+        return v
+
+    def dlg_number(self, text, title, default, min_val, max_val):
+        v = self.dialog({"type": "prompt", "title": title or "Number",
+                         "message": "" if text is None else str(text),
+                         "value": str(default)})
+        try:
+            n = float(v)
+            n = int(n) if float(n).is_integer() else n
+        except (TypeError, ValueError):
+            return default
+        if min_val is not None and n < min_val:
+            return min_val
+        if max_val is not None and n > max_val:
+            return max_val
+        return n
+
+    def dlg_font(self, title, default):
+        v = self.dialog({"type": "prompt", "title": title or "Font",
+                         "message": "Font name, size:",
+                         "value": "Consolas,12" if not default else str(default)})
+        if not v or "," not in v:
+            return None
+        name, size = v.rsplit(",", 1)
+        try:
+            sz = int(size.strip())
+        except ValueError:
+            return None
+        return {"name": name.strip(), "size": sz, "bold": False,
+                "italic": False, "underline": False}
+
+    # -- events (cond held) ---------------------------------------------------
+    def run_event(self, wid, event, payload):
+        payload = payload or {}
+        event = str(event).upper()
+        node = self.nodes.get(wid)
+        if event == "CHANGE":
+            if node is not None:
+                if "text" in payload:
+                    node["text"] = payload["text"]
+                node["sel"] = payload.get("sel") or node["sel"]
+            cb = self.handlers.get((wid, "CHANGE"))
+            if cb is None:
+                return {"ok": True}
+            try:
+                cb(payload.get("text", ""))
+            except Exception as e:
+                self._fail(e)
+            return {"ok": True}
+        if event == "CURSOR":
+            if node is not None:
+                node["sel"] = payload.get("sel") or node["sel"]
+            cb = self.handlers.get((wid, "CURSOR"))
+            if cb is None:
+                return {"ok": True}
+            args = payload.get("args") or [1, 1]
+            try:
+                cb(*args)
+            except Exception as e:
+                self._fail(e)
+            return {"ok": True}
+        if event == "CLICK" and node is not None and node["kind"] == "CHECKBOX":
+            if "checked" in payload:
+                node["checked"] = bool(payload["checked"])
+        if event == "HOTKEY":
+            cb = self.hotkeys.get(str(payload.get("combo", "")).upper())
+            if cb is None:
+                return {"ok": True, "handled": False}
+            try:
+                cb()
+            except Exception as e:
+                self._fail(e)
+            return {"ok": True, "handled": True}
+        if event == "MENUITEM":
+            items = (node or {}).get("props", {}).get("items", [])
+            label = payload.get("label")
+            cb = None
+            for it in items:
+                if it and it[0] == label:
+                    cb = it[1]
+                    break
+            if cb is None:
+                return {"ok": True, "veto": False}
+            try:
+                cb()
+            except Exception as e:
+                self._fail(e)
+            return {"ok": True, "veto": False}
+
+        cb = self.handlers.get((wid, event))
+        if cb is None:
+            if event == "CLOSE":
+                self.close_window(wid)
+                return {"ok": True, "veto": False}
+            return {"ok": True, "veto": False}
+        result = None
+        try:
+            result = cb()
+        except Exception as e:
+            self._fail(e)
+        if event == "CLOSE":
+            veto = (result is False)
+            if not veto:
+                self.close_window(wid)
+            return {"ok": True, "veto": veto}
+        return {"ok": True}
+
+    def _fail(self, e):
+        import traceback
+        traceback.print_exc()
+        self.last_error = "%s: %s" % (type(e).__name__, e)
+
+    def close_window(self, wid):
+        node = self.nodes.get(wid)
+        if node is not None:
+            node["visible"] = False
+        if not any(self.nodes[w]["visible"] for w in self.win_order):
+            self.quit = True
+        self.bump()
+
+    def wait_quit(self, timeout=3600.0):
+        deadline = time.time() + timeout
+        with self.cond:
+            while not self.quit and time.time() < deadline:
+                self.cond.wait(0.5)
+
+    # -- editor ops (cond held) ----------------------------------------------
+    def push_undo(self, wid, text):
+        stack = self.undo.setdefault(wid, [])
+        stack.append(text)
+        if len(stack) > 100:
+            stack.pop(0)
+
+    def set_text(self, node, text):
+        self.push_undo(node["id"], node["text"])
+        node["text"] = text
+        node["text_rev"] += 1
+        self.bump()
+
+    def splice(self, node, start, end, repl):
+        text = node["text"]
+        start = max(0, min(int(start), len(text)))
+        end = max(start, min(int(end), len(text)))
+        self.push_undo(node["id"], text)
+        node["text"] = text[:start] + repl + text[end:]
+        node["text_rev"] += 1
+        self.bump()
+        return start
+
+    # -- properties -----------------------------------------------------------
+    def set_prop(self, node, up, value):
+        kind = node["kind"]
+        if up == "TEXT":
+            node["text"] = "" if value is None else str(value)
+        elif up == "VALUE" and kind in ("EDITOR", "TEXTAREA", "ENTRY"):
+            self.set_text(node, "" if value is None else str(value))
+        elif up in ("VALUE", "CHECKED"):
+            node["checked"] = bool(value)
+        elif up == "TITLE":
+            node["props"]["TITLE"] = "" if value is None else str(value)
+        elif up == "ITEMS":
+            if kind == "MENU":
+                items = []
+                for spec in (value or []):
+                    try:
+                        label = spec[0]
+                        cb = spec[1] if len(spec) > 1 else None
+                        accel = spec[2] if len(spec) > 2 else None
+                    except (TypeError, IndexError):
+                        label, cb, accel = str(spec), None, None
+                    items.append([str(label), cb, accel])
+                node["props"]["items"] = items
+            else:
+                node["props"]["items"] = [str(x) for x in (value or [])]
+        elif up == "ICON":
+            node["props"]["ICON"] = str(value)
+        elif up == "PLACEHOLDER":
+            node["props"]["PLACEHOLDER"] = str(value)
+        elif up in ("WIDTH", "HEIGHT", "PADDING", "SPACING", "ROWS"):
+            try:
+                node["props"][up] = int(value)
+            except (TypeError, ValueError):
+                node["props"][up] = value
+        elif up in ("CENTER", "AUTOFIT", "RESIZABLE", "WRAP", "DISABLED"):
+            node["props"][up] = bool(value)
+        else:
+            node["props"][up] = value
+
+    # -- handle methods -------------------------------------------------------
+    def method(self, wid, up, args, kwargs):
+        with self.cond:
+            return self._method_locked(wid, up, args, kwargs)
+
+    def _method_locked(self, wid, up, args, kwargs):
+        node = self.nodes.get(wid)
+        if node is None:
+            return None
+        kind = node["kind"]
+        a = list(args)
+
+        def arg(i, d=None):
+            return a[i] if len(a) > i else d
+
+        # ---- editor / textarea ----
+        if kind in ("EDITOR", "TEXTAREA"):
+            if up == "GET_TEXT":
+                return node["text"]
+            if up == "SET_TEXT":
+                self.set_text(node, str(arg(0, "")))
+                return None
+            if up == "UNDO":
+                stack = self.undo.get(wid)
+                if stack:
+                    node["text"] = stack.pop()
+                    node["text_rev"] += 1
+                    self.bump()
+                return None
+            if up == "CUT":
+                s, e = node["sel"]
+                self.clipboard = node["text"][s:e]
+                start = self.splice(node, s, e, "")
+                node["sel"] = [start, start]
+                return None
+            if up == "COPY":
+                s, e = node["sel"]
+                self.clipboard = node["text"][s:e]
+                return None
+            if up == "PASTE":
+                s, e = node["sel"]
+                start = self.splice(node, s, e, self.clipboard)
+                node["sel"] = [start, start + len(self.clipboard)]
+                return None
+            if up == "SELECT_ALL":
+                node["sel"] = [0, len(node["text"])]
+                node["sel_cmd"] = [0, len(node["text"])]
+                node["focus_cmd"] = True
+                self.bump()
+                return None
+            if up == "SELECT_POS":
+                pos, ln = int(arg(0, 0)), int(arg(1, 0))
+                node["sel"] = [pos, pos + ln]
+                node["sel_cmd"] = [pos, pos + ln]
+                node["focus_cmd"] = True
+                self.bump()
+                return None
+            if up in ("GET_SEL_RANGE", "GET_SELECTION"):
+                return list(node["sel"])
+            if up in ("GET_INSERT_POS", "GET_INSERTION_POINT"):
+                return node["sel"][0]
+            if up == "INSERT_TEXT":
+                pos = int(arg(0, 0))
+                ins = str(arg(1, ""))
+                start = self.splice(node, pos, pos, ins)
+                node["sel"] = [start + len(ins), start + len(ins)]
+                return None
+            if up in ("CLEAR_SELECTION", "DELETE_SELECTION"):
+                s, e = node["sel"]
+                if e > s:
+                    start = self.splice(node, s, e, "")
+                    node["sel"] = [start, start]
+                return None
+            if up == "DELETE":
+                return self._method_locked(wid, "CLEAR_SELECTION", [], {})
+            if up == "MARK_ALL":
+                needle = str(arg(0, ""))
+                if not needle:
+                    return 0
+                cs = bool(arg(1, True))
+                hay = node["text"] if cs else node["text"].lower()
+                nee = needle if cs else needle.lower()
+                count, i = 0, hay.find(nee)
+                while i != -1:
+                    count += 1
+                    i = hay.find(nee, i + len(nee))
+                node["props"]["marks"] = needle
+                self.bump()
+                return count
+            if up == "REPLACE_ALL":
+                needle, repl, cs = str(arg(0, "")), str(arg(1, "")), bool(arg(2, True))
+                if not needle:
+                    return 0
+                text = node["text"]
+                if cs:
+                    count = text.count(needle)
+                    if count:
+                        self.set_text(node, text.replace(needle, repl))
+                else:
+                    low, nee = text.lower(), needle.lower()
+                    count, i, out = low.count(nee), 0, []
+                    while True:
+                        j = low.find(nee, i)
+                        if j < 0:
+                            break
+                        out += [text[i:j], repl]
+                        i = j + len(needle)
+                    out.append(text[i:])
+                    if count:
+                        self.set_text(node, "".join(out))
+                return count
+            if up == "REPLACE_SELECTION":
+                repl = str(arg(0, ""))
+                s, e = node["sel"]
+                start = self.splice(node, s, e, repl)
+                node["sel"] = [start + len(repl), start + len(repl)]
+                return None
+            if up == "SET_FONT":
+                node["props"]["FONT"] = [str(arg(0, "Consolas")), int(arg(1, 12))]
+                self.bump()
+                return None
+            if up == "SET_WRAP":
+                node["props"]["WRAP"] = bool(arg(0, True))
+                self.bump()
+                return None
+            if up in ("SET_LANGUAGE", "SET_LINE_NUMBERS", "SET_FOLDING",
+                      "SET_INDENTATION_GUIDES"):
+                return None
+            if up == "SET_READ_ONLY":
+                node["props"]["READONLY"] = bool(arg(0, True))
+                self.bump()
+                return None
+            if up == "GOTO_LINE":
+                ln = int(arg(0, 1))
+                pos = sum(len(l) + 1 for l in node["text"].split("\n")[:ln - 1])
+                return self._method_locked(wid, "SELECT_POS", [pos, 0], {})
+
+        # ---- entry ----
+        if kind == "ENTRY" and up in ("SET_TEXT", "SET_VALUE"):
+            node["text"] = str(arg(0, ""))
+            node["text_rev"] += 1
+            self.bump()
+            return None
+
+        # ---- generic ----
+        if up in ("SET_TEXT", "SET_LABEL", "LABEL_TEXT"):
+            node["text"] = str(arg(0, ""))
+            self.bump()
+            return None
+        if up in ("WIDGET_SHOW", "SHOW_WIDGET"):
+            node["visible"] = True
+            self.bump()
+            return None
+        if up in ("WIDGET_HIDE", "HIDE_WIDGET"):
+            node["visible"] = False
+            self.bump()
+            return None
+        if up in ("WIDGET_FOCUS", "SET_FOCUS"):
+            node["focus_cmd"] = True
+            self.bump()
+            return None
+        if up == "WIDGET_DISABLE":
+            node["props"]["DISABLED"] = True
+            self.bump()
+            return None
+        if up == "WIDGET_ENABLE":
+            node["props"]["DISABLED"] = False
+            self.bump()
+            return None
+        if up == "WIDGET_TOOLTIP":
+            node["props"]["TOOLTIP"] = str(arg(0, ""))
+            self.bump()
+            return None
+        if up == "WINDOW_CLOSE":
+            self.close_window(wid)
+            return None
+        if up == "WINDOW_CENTER":
+            return None
+        if up == "WINDOW_TITLE":
+            node["props"]["TITLE"] = str(arg(0, ""))
+            self.bump()
+            return None
+        if up == "STATUSBAR_SET_TEXT" or (kind == "STATUS_BAR" and up == "SET_TEXT"):
+            node["text"] = str(arg(0, ""))
+            self.bump()
+            return None
+        if up == "ON_CHANGE":
+            self.handlers[(wid, "CHANGE")] = arg(0)
+            return None
+        if up == "ON_CURSOR":
+            self.handlers[(wid, "CURSOR")] = arg(0)
+            return None
+        if up == "ON_CLICK":
+            self.handlers[(wid, "CLICK")] = arg(0)
+            return None
+        raise NotImplementedError(
+            "web backend: .%s() on %s is not supported yet" % (up, kind))
+
+
+# ----------------------------------------------------------------------------
+# Handle
+
+class W:
+    """Handle for a web-backed widget: property attributes + any method name."""
+
+    def __init__(self, be, wid):
+        object.__setattr__(self, "_be", be)
+        object.__setattr__(self, "_wid", wid)
+
+    @property
+    def _node(self):
+        return self._be.node(self._wid)
+
+    def __getattr__(self, name):
+        be = object.__getattribute__(self, "_be")
+        wid = object.__getattribute__(self, "_wid")
+        node = be.node(wid)
+        if node is None:
+            raise RuntimeError("widget destroyed: %r" % (wid,))
+        up = name.upper()
+        if up == "VALUE":
+            if node["kind"] in ("EDITOR", "TEXTAREA", "ENTRY"):
+                return node["text"]
+            return node["props"].get("VALUE")
+        if up == "TEXT":
+            return node["text"]
+        if up == "TITLE":
+            return node["props"].get("TITLE", "")
+        if up == "CHECKED":
+            return bool(node["checked"])
+        if up == "ITEMS":
+            items = node["props"].get("items") or []
+            if items and isinstance(items[0], (list, tuple)):
+                return [it[0] for it in items]
+            return list(items)
+        return lambda *a, **k: be.method(wid, up, a, k)
+
+    def __setattr__(self, name, value):
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+            return
+        self._be.set(self._wid, name, value)
+
+    def __repr__(self):
+        return "<web handle %r>" % (self._wid,)
+
+
+# ----------------------------------------------------------------------------
+# Shell page (HTML + CSS + JS renderer)
+
+SHELL_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>PyBASIC</title>
+<style>
+:root { --bg:#1e1e1e; --fg:#d4d4d4; --panel:#252526; --line:#3a3a3a;
+        --accent:#4477aa; --btn:#2d2d30; }
+* { box-sizing: border-box; }
+body { margin:0; background:#111; color:var(--fg);
+       font: 13px/1.4 "Segoe UI",system-ui,sans-serif; }
+.win { position:absolute; background:var(--panel); border:1px solid var(--line);
+       border-radius:6px; box-shadow:0 8px 30px rgba(0,0,0,.5);
+       display:flex; flex-direction:column; overflow:hidden;
+       resize:both; }
+.win.hidden { display:none; }
+.titlebar { background:#333; padding:4px 8px; font-weight:600;
+            display:flex; justify-content:space-between; }
+.titlebar .x { cursor:pointer; padding:0 6px; }
+.titlebar .x:hover { background:#c44; }
+.wbody { flex:1; display:flex; flex-direction:column; min-height:0; }
+.vbox { display:flex; flex-direction:column; flex:1; min-height:0; }
+.hbox { display:flex; flex-direction:row; align-items:center; }
+button.pbtn { background:var(--btn); color:var(--fg); border:1px solid var(--line);
+      border-radius:4px; padding:4px 10px; cursor:pointer; }
+button.pbtn:hover { background:#3e3e42; }
+button.pbtn:disabled { opacity:.5; cursor:default; }
+input.pe, textarea.pta, select.pe { background:#1b1b1b; color:var(--fg);
+      border:1px solid var(--line); border-radius:4px; padding:4px 6px;
+      font: 13px "Segoe UI", sans-serif; }
+textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; }
+.lbl { padding:2px; }
+.menubar { display:flex; background:var(--panel); border-bottom:1px solid var(--line); }
+.menu { position:relative; }
+.menu .mt { padding:4px 10px; cursor:default; }
+.menu .mt:hover, .menu.open .mt { background:var(--accent); }
+.dropdown { display:none; position:absolute; top:100%; left:0; background:#2b2b2b;
+            border:1px solid var(--line); border-radius:4px; z-index:50;
+            min-width:180px; box-shadow:0 6px 18px rgba(0,0,0,.5); }
+.menu.open .dropdown { display:block; }
+.dropdown .itm { padding:5px 14px; cursor:pointer; white-space:nowrap; }
+.dropdown .itm:hover { background:var(--accent); }
+.dropdown .sep { border-top:1px solid var(--line); margin:2px 6px; }
+.toolbar { display:flex; gap:4px; padding:4px; background:var(--panel);
+           border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.toolbar .tsep { width:1px; background:var(--line); margin:2px 4px; }
+.statusbar { background:var(--panel); border-top:1px solid var(--line);
+             padding:3px 8px; font-size:12px; color:#9a9a9a; }
+.spacer { flex:1; }
+.sep { border-top:1px solid var(--line); margin:4px 0; }
+#dlgoverlay { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:100;
+              display:flex; align-items:center; justify-content:center; }
+.dlg { background:var(--panel); border:1px solid var(--line); border-radius:8px;
+       min-width:340px; max-width:560px; padding:14px 16px;
+       box-shadow:0 12px 40px rgba(0,0,0,.6); }
+.dlg .tt { font-weight:600; margin-bottom:8px; }
+.dlg .msg { white-space:pre-wrap; margin-bottom:12px; }
+.dlg .row { display:flex; gap:8px; justify-content:flex-end; margin-top:10px; }
+.dlg input, .dlg select { width:100%; }
+.dlg.err { border-color:#c44; }
+</style></head>
+<body><div id="root"></div><div id="overlays"></div>
+<script>
+"use strict";
+const ICONS = {new:"\\u{1F4C4}",open:"\\u{1F4C2}",save:"\\u{1F4BE}",find:"\\u{1F50D}",
+ goto:"\\u27A1\\uFE0F",refresh:"\\u{1F504}",check:"\\u2705",run:"\\u25B6\\uFE0F",
+ stop:"\\u23F9\\uFE0F",help:"\\u2753",undo:"\\u21A9\\uFE0F",redo:"\\u21AA\\uFE0F",
+ back:"\\u2B05\\uFE0F",forward:"\\u27A1\\uFE0F",home:"\\u{1F3E0}",plus:"\\u2795",
+ minus:"\\u2796",info:"\\u2139\\uFE0F",warning:"\\u26A0\\uFE0F",error:"\\u26D4\\uFE0F",
+ print:"\\u{1F5A8}\\uFE0F",copy:"\\u{1F4CB}",cut:"\\u2702\\uFE0F",paste:"\\u{1F4CC}",
+ up:"\\u2B06\\uFE0F",down:"\\u2B07\\uFE0F",left:"\\u2B05\\uFE0F",right:"\\u27A1\\uFE0F",
+ exit:"\\u{1F6AA}",wrap:"\\u{1F501}"};
+
+let seq = 0;
+const est = {};            // id -> {rev, text} browser-side value cache
+let hotkeysKnown = [];
+let selFocus = null, selPos = null;
+
+function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+function rpc(msg){ return fetch("/rpc",{method:"POST",
+  headers:{"Content-Type":"application/json"},body:JSON.stringify(msg)})
+  .then(r=>r.json()); }
+
+async function poll(){
+  for(;;){
+    try{
+      const r = await fetch("/poll?seq="+seq);
+      if(r.status === 204){ await sleep(400); continue; }
+      const j = await r.json();
+      seq = j.seq; renderAll(j);
+    }catch(e){ await sleep(600); }
+  }
+}
+
+function debounce(fn, ms){ let t=null;
+  return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a),ms); }; }
+
+function collectFocus(){
+  const a = document.activeElement;
+  selFocus = (a && a.dataset && a.dataset.wid) ? a.dataset.wid : null;
+  selPos = (a && a.selectionStart !== undefined)
+    ? [a.selectionStart, a.selectionEnd] : null;
+}
+function restoreFocus(){
+  if(!selFocus) return;
+  const el = document.querySelector('[data-wid="'+selFocus+'"]');
+  if(el){ el.focus();
+    if(selPos && el.selectionStart !== undefined)
+      try{ el.setSelectionRange(selPos[0], selPos[1]); }catch(e){} }
+}
+
+function renderAll(j){
+  collectFocus();
+  if(j.error) console.warn("callback error:", j.error);
+  const root = document.getElementById("root");
+  root.textContent = "";
+  let i = 0;
+  for(const w of j.windows){
+    const win = renderWindow(w);
+    win.style.left = (30 + i*30) + "px";
+    win.style.top = (30 + i*26) + "px";
+    if(w.visible === false) win.classList.add("hidden");
+    root.appendChild(win);
+    i += 1;
+  }
+  renderDialog(j.dialog);
+  hotkeysKnown = j.hotkeys || [];
+  restoreFocus();
+}
+
+function renderWindow(w){
+  const win = el("div","win"); win.id = "win-"+w.id;
+  win.dataset.wid = w.id;
+  win.style.width = (w.props.WIDTH||640)+"px";
+  win.style.height = (w.props.HEIGHT||480)+"px";
+  const tb = el("div","titlebar");
+  const t = el("span"); t.textContent = w.props.TITLE || w.id;
+  const x = el("span","x"); x.textContent = "\\u2715";
+  x.onclick = () => rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
+     if(!resp.veto) win.remove(); });
+  tb.appendChild(t); tb.appendChild(x);
+  win.appendChild(tb);
+  const body = el("div","wbody");
+  for(const c of w.children) body.appendChild(renderNode(c));
+  win.appendChild(body);
+  return win;
+}
+
+function el(tag, cls, wid){ const e = document.createElement(tag);
+  if(cls) e.className = cls; if(wid) e.dataset.wid = wid; return e; }
+
+function renderNode(n){
+  const k = n.kind;
+  const kids = (d) => { for(const c of n.children) d.appendChild(renderNode(c));
+                        return d; };
+  if(k === "VBOX"){
+    const d = el("div","vbox", n.id);
+    d.style.padding = (n.props.PADDING||0)+"px";
+    d.style.gap = (n.props.SPACING||4)+"px";
+    return kids(d); }
+  if(k === "HBOX"){
+    const d = el("div","hbox", n.id);
+    d.style.padding = (n.props.PADDING||0)+"px";
+    d.style.gap = (n.props.SPACING||4)+"px";
+    return kids(d); }
+  if(k === "MENUBAR"){
+    const d = el("div","menubar", n.id);
+    for(const c of n.children){
+      const m = el("div","menu", c.id);
+      const mt = el("span","mt"); mt.textContent = c.text || c.props.TITLE || c.id;
+      const dd = el("div","dropdown");
+      for(const it of (c.props.items||[])){
+        if(it[0] === "-"){ dd.appendChild(el("div","sep")); continue; }
+        const item = el("div","itm"); item.textContent = it[0];
+        item.onclick = (ev)=>{ ev.stopPropagation();
+          rpc({op:"event", wid:c.id, event:"MENUITEM", payload:{label:it[0]}});
+          m.classList.remove("open"); };
+        dd.appendChild(item);
+      }
+      m.appendChild(mt); m.appendChild(dd);
+      mt.onclick = () => m.classList.toggle("open");
+      d.appendChild(m);
+    }
+    return d;
+  }
+  if(k === "TOOLBAR"){
+    const d = el("div","toolbar", n.id);
+    for(const c of n.children){
+      if(c.kind === "SEPARATOR"){ d.appendChild(el("div","tsep")); continue; }
+      if(c.kind === "BUTTON"){
+        const b = el("button","pbtn", c.id);
+        b.textContent = (ICONS[c.props.ICON]||"") + (c.text ? " "+c.text : "");
+        b.title = c.props.TOOLTIP || c.text || c.id;
+        b.onclick = ()=>rpc({op:"event", wid:c.id, event:"CLICK"});
+        if(c.props.DISABLED) b.disabled = true;
+        d.appendChild(b);
+      } else { d.appendChild(renderNode(c)); }
+    }
+    return d;
+  }
+  if(k === "STATUS_BAR"){ const d = el("div","statusbar", n.id);
+    d.textContent = n.text || ""; return d; }
+  if(k === "BUTTON"){
+    const b = el("button","pbtn", n.id);
+    b.textContent = (ICONS[n.props.ICON] ? ICONS[n.props.ICON]+" " : "") + n.text;
+    b.onclick = ()=>rpc({op:"event", wid:n.id, event:"CLICK"});
+    if(n.props.DISABLED) b.disabled = true;
+    if(n.props.TOOLTIP) b.title = n.props.TOOLTIP;
+    return b;
+  }
+  if(k === "LABEL"){ const d = el("div","lbl", n.id); d.textContent = n.text; return d; }
+  if(k === "ENTRY"){
+    const i = el("input","pe", n.id);
+    if(n.props.PLACEHOLDER) i.placeholder = n.props.PLACEHOLDER;
+    if(n.props.DISABLED) i.disabled = true;
+    i.value = (est[n.id] && est[n.id].rev === n.text_rev) ? est[n.id].text : (n.text||"");
+    est[n.id] = {rev:n.text_rev, text:i.value};
+    i.oninput = debounce(()=>{ est[n.id].text = i.value;
+      rpc({op:"event", wid:n.id, event:"CHANGE",
+        payload:{text:i.value, sel:[i.selectionStart||0, i.selectionEnd||0]}}); },200);
+    return i;
+  }
+  if(k === "CHECKBOX"){
+    const lab = el("label","lbl", n.id);
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = !!n.checked;
+    lab.appendChild(cb);
+    const t = document.createElement("span"); t.textContent = " " + (n.text||"");
+    lab.appendChild(t);
+    cb.onchange = ()=>rpc({op:"event", wid:n.id, event:"CLICK",
+      payload:{checked: cb.checked}});
+    return lab;
+  }
+  if(k === "EDITOR" || k === "TEXTAREA"){
+    const t = el("textarea","pta", n.id);
+    t.style.fontFamily = "Consolas,monospace";
+    if(n.props.FONT){ t.style.fontFamily = "'"+n.props.FONT[0]+"', monospace";
+      t.style.fontSize = n.props.FONT[1]+"px"; }
+    t.style.whiteSpace = (n.props.WRAP === false) ? "pre" : "pre-wrap";
+    if(n.props.READONLY) t.readOnly = true;
+    const st = est[n.id];
+    t.value = (st && st.rev === n.text_rev) ? st.text : (n.text||"");
+    est[n.id] = {rev:n.text_rev, text:t.value};
+    if(n.sel_cmd){ try{ t.setSelectionRange(n.sel_cmd[0], n.sel_cmd[1]); }catch(e){}
+      t.focus(); }
+    if(n.focus_cmd){ t.focus(); }
+    t.addEventListener("input", debounce(()=>{ est[n.id].text = t.value;
+      rpc({op:"event", wid:n.id, event:"CHANGE",
+        payload:{text:t.value, sel:[t.selectionStart, t.selectionEnd]}}); },200));
+    const cur = debounce(()=>{
+      const pos = t.selectionStart||0;
+      const upto = t.value.slice(0,pos).split("\\n");
+      const lineStart = upto.length > 1
+        ? t.value.lastIndexOf("\\n", pos-1) + 1 : 0;
+      rpc({op:"event", wid:n.id, event:"CURSOR",
+        payload:{args:[upto.length, pos - lineStart + 1],
+                 sel:[t.selectionStart, t.selectionEnd]}});
+    },150);
+    for(const evn of ["keyup","click","select"]) t.addEventListener(evn, cur);
+    return t;
+  }
+  if(k === "SEPARATOR"){ return el("div","sep", n.id); }
+  if(k === "SPACER"){ return el("div","spacer", n.id); }
+  const d = el("div","lbl", n.id);
+  d.textContent = "["+k+"]";
+  return kids(d);
+}
+
+// ---- dialogs ----
+function renderDialog(d){
+  const host = document.getElementById("overlays");
+  host.textContent = "";
+  if(!d) return;
+  const ov = el("div"); ov.id = "dlgoverlay";
+  const box = el("div","dlg"+(d.type==="error"?" err":""));
+  const tt = el("div","tt"); tt.textContent = d.title || ""; box.appendChild(tt);
+  if(d.message){ const m = el("div","msg"); m.textContent = d.message; box.appendChild(m); }
+  const row = el("div","row");
+  const btn = (label, val) => {
+    const b = el("button","pbtn"); b.textContent = label;
+    b.onclick = ()=>rpc({op:"dialog", value:val}); return b; };
+  if(d.type === "msg" || d.type === "error"){
+    row.appendChild(btn("OK", null));
+  } else if(d.type === "confirm"){
+    for(const b of d.buttons)
+      row.appendChild(btn(b.toUpperCase(), b));
+  } else if(d.type === "choice"){
+    const sel = document.createElement("select"); sel.className="pe";
+    (d.items||[]).forEach((it,idx)=>{ const o=document.createElement("option");
+      o.value=it; o.textContent=it; sel.appendChild(o); });
+    if(d.items && d.items.length) sel.value = String(d.value ?? d.items[0]);
+    box.appendChild(sel);
+    row.appendChild(btn("Cancel", null));
+    const ok = btn("OK", null); ok.onclick = ()=>rpc({op:"dialog", value: sel.value});
+    row.appendChild(ok);
+  } else if(d.multiline){
+    const ta = el("textarea","pta"); ta.value = d.value||"";
+    ta.style.height="100px"; box.appendChild(ta);
+    row.appendChild(btn("Cancel", null));
+    const ok = btn("OK", null); ok.onclick = ()=>rpc({op:"dialog", value: ta.value});
+    row.appendChild(ok);
+    setTimeout(()=>ta.focus(), 50);
+  } else {
+    const inp = el("input","pe");
+    inp.value = d.value || "";
+    if(d.password) inp.type = "password";
+    inp.onkeydown = (e)=>{ if(e.key==="Enter") rpc({op:"dialog", value: inp.value}); };
+    box.appendChild(inp);
+    row.appendChild(btn("Cancel", null));
+    const ok = btn("OK", null); ok.onclick = ()=>rpc({op:"dialog", value: inp.value});
+    row.appendChild(ok);
+    setTimeout(()=>inp.focus(), 50);
+  }
+  box.appendChild(row);
+  ov.appendChild(box); host.appendChild(ov);
+}
+
+// hotkeys
+document.addEventListener("keydown", (e)=>{
+  if(e.key === "F5"){ e.preventDefault(); }
+  let combo = null;
+  if(e.key.startsWith("F") && e.key.length <= 3 && !e.ctrlKey && !e.altKey
+     && e.key.length >= 2){
+    combo = e.key.toUpperCase();
+  } else if(e.ctrlKey || e.altKey){
+    const k = (e.key || "").toUpperCase();
+    if(k.length === 1 || ["ENTER","DELETE","BACKSPACE","UP","DOWN","LEFT","RIGHT"].includes(k)){
+      combo = (e.ctrlKey?"CTRL+":"") + (e.altKey?"ALT+":"") + k;
+    }
+  }
+  if(combo && hotkeysKnown.includes(combo)){
+    e.preventDefault();
+    rpc({op:"event", wid:null, event:"HOTKEY", payload:{combo}});
+  }
+});
+
+poll();
+</script></body></html>
+"""
+
+
+# ----------------------------------------------------------------------------
+# HTTP server
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    backend = None
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _json(self, obj, status=200):
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/" or self.path.startswith("/index"):
+            body = SHELL_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/poll"):
+            try:
+                seq = int(self.path.split("seq=")[1].split("&")[0])
+            except (IndexError, ValueError):
+                seq = 0
+            be = self.backend
+            deadline = time.time() + 15
+            with be.cond:
+                while be.seq <= seq and not be.quit and time.time() < deadline:
+                    be.cond.wait(0.5)
+                self._json(be.snapshot())
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        if self.path != "/rpc":
+            self.send_response(404)
+            self.end_headers()
+            return
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            msg = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception as e:
+            self._json({"ok": False, "error": str(e)}, 400)
+            return
+        be = self.backend
+        op = msg.get("op")
+        with be.cond:
+            if op == "dialog":
+                be.resolve_dialog(msg.get("value"))
+            elif op == "event":
+                resp = be.run_event(msg.get("wid"), msg.get("event", ""),
+                                    msg.get("payload") or {})
+                resp["seq"] = be.seq
+                resp["tree"] = be.snapshot()
+                self._json(resp)
+                return
+            self._json(be.snapshot())
+
+
+def start_server(backend, port=0):
+    handler = type("H", (_Handler,), {"backend": backend})
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, "http://127.0.0.1:%d" % srv.server_address[1]
+
+
+# ----------------------------------------------------------------------------
+# Entry point
+
+def run_web_gui(source, filename="<gui>", open_browser=True, block=True):
+    """Run a GUI script with the HTML/JS backend.
+
+    block=False makes this embeddable/testable: RUN() becomes a no-op and the
+    function returns the backend (with .url/.srv) for driving /rpc directly.
+    """
+    import gui
+    import basic
+
+    basic._chdir_to_script(filename)
+    be = WebBackend()
+    be.block_run = bool(block)
+    be.open_browser = bool(open_browser)
+    gui._WEB = be
+    try:
+        srv, url = start_server(be)
+        be.srv, be.url = srv, url
+        print("PyBASIC web UI: %s  (backend=web, script=%s)" % (url, filename))
+        if open_browser:
+            threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+        gui._run_gui_common(source, filename)
+    finally:
+        if block:
+            gui._WEB = None
+            if be.srv is not None:
+                be.srv.shutdown()
+    return be

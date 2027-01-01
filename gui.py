@@ -77,9 +77,34 @@ try:
     import wx.grid as _gridmod
     import wx.adv as _adv
 except ImportError:
-    print("ERROR: wxPython not available. Install with 'pip install wxPython'.",
-          file=sys.stderr)
-    sys.exit(1)
+    if (os.environ.get("PYBASIC_GUI") or "").strip().lower() not in ("web", "webview", "html"):
+        print("ERROR: wxPython not available. Install with 'pip install wxPython'.",
+              file=sys.stderr)
+        sys.exit(1)
+
+    class _WxShimBase:
+        """Stand-in base for `class X(wx.Panel)` definitions (never used in web mode)."""
+
+    class _AnyAttr:
+        """Permissive shim: web mode never touches wx objects."""
+
+        def __init__(self, name="wx"):
+            object.__setattr__(self, "_n", name)
+
+        def __getattr__(self, name):
+            v = _AnyAttr(self._n + "." + name)
+            object.__setattr__(self, name, v)
+            return v
+
+        def __call__(self, *a, **k):
+            return _AnyAttr(self._n + "()")
+
+        def __mro_entries__(self, bases):
+            return (_WxShimBase,)
+
+    wx = _AnyAttr()
+    _gridmod = wx
+    _adv = wx
 
 try:
     import wx.stc as stc
@@ -174,6 +199,7 @@ _widgets = {}            # id -> _WidgetHandle
 _handlers = {}           # handler id -> callable
 _evaluator = None        # set on first gui.RUN; used to call PyBASIC functions
 _env = None              # module env of the calling script
+_WEB = None             # web backend (webgui.WebBackend) when PYBASIC_GUI=web
 
 _radio_groups = {}       # group name -> {"value":..., "buttons":[...}
 _radio_group_parents = set()  # id(parent wx.Window) that already started a radio group
@@ -1726,6 +1752,8 @@ def _make_container(w, kind, wid):
 
 
 def _CREATE(kind, wid, parent_id=None):
+    if _WEB is not None:
+        return _WEB.create(kind, wid, parent_id)
     """Create a widget.  Returns the handle (also stored in _widgets / _windows)."""
     kind = kind.upper()
     _ensure_app()
@@ -2058,6 +2086,8 @@ def _create_desktop_chrome(kind, wid, parent, parent_wx):
 
 # ==================== SET / ADD ====================
 def _SET(wid, prop, value):
+    if _WEB is not None:
+        return _WEB.set(wid, prop, value)
     """Set a property on a widget (called during CREATE processing)."""
     h = _widgets.get(wid) or _windows.get(wid)
     if h is None:
@@ -2074,6 +2104,8 @@ def _SET(wid, prop, value):
 
 
 def _ADD(parent_id, child_id):
+    if _WEB is not None:
+        return _WEB.add(parent_id, child_id)
     """Record a parent->child relationship for the deferred layout engine."""
     parent = _get_parent(parent_id)
     child = _widgets.get(child_id) or _windows.get(child_id)
@@ -2597,6 +2629,8 @@ def _bind_safe(widget, evt_type, cb, *extract):
 
 
 def _ON(wid, event, callback):
+    if _WEB is not None:
+        return _WEB.on(wid, event, callback)
     """Bind an event handler to a widget (declarative ON <EVENT> DO)."""
     h = _widgets.get(wid) or _windows.get(wid)
     if h is None:
@@ -2913,6 +2947,8 @@ def _grid_init(g):
 
 # ==================== SHOW / RUN / CLOSE ====================
 def _SHOW(wid):
+    if _WEB is not None:
+        return _WEB.show(wid)
     """Finalise layout and show a top-level window."""
     if hasattr(wid, "_tk"):
         # A live handle was passed: use it directly instead of round-tripping
@@ -3083,6 +3119,8 @@ def _note_destroy(w):
 
 
 def _RUN():
+    if _WEB is not None:
+        return _WEB.run()
     """Enter the wx main loop.
 
     Nestable: a nested loop (a program run from inside another program's
@@ -3141,6 +3179,8 @@ class _PyBASICFileDropTarget:
 
 
 def _CLOSE(wid):
+    if _WEB is not None:
+        return _WEB.close(wid)
     """Close (and destroy) a top-level window or widget."""
     wid = _resolve_id(wid)
     win = _windows.get(wid)
@@ -3165,6 +3205,8 @@ def _AWAIT():
 
 
 def _FOCUS(wid):
+    if _WEB is not None:
+        return _WEB.focus(wid)
     wid = _resolve_id(wid)
     h = _widgets.get(wid) or _windows.get(wid)
     if h is not None and _is_alive(h._tk):
@@ -3266,11 +3308,15 @@ def _msgbox(text, title, style):
 
 
 def _MSG(text, title=""):
+    if _WEB is not None:
+        return _WEB.dlg_msg(text, title)
     _msgbox(text, title or "Message", wx.OK | wx.ICON_INFORMATION)
     return None
 
 
 def _ASK(text, title=""):
+    if _WEB is not None:
+        return _WEB.dlg_confirm(text, title, ["ok", "cancel"]) == "ok"
     try:
         return _msgbox(text, title or "Question", wx.YES_NO | wx.ICON_QUESTION) == wx.YES
     except Exception:
@@ -3278,11 +3324,15 @@ def _ASK(text, title=""):
 
 
 def _ERROR(text, title=""):
+    if _WEB is not None:
+        return _WEB.dlg_msg(text, title, error=True)
     _msgbox(text, title or "Error", wx.OK | wx.ICON_ERROR)
     return None
 
 
 def _INPUT(text, title="", default=""):
+    if _WEB is not None:
+        return _WEB.dlg_prompt(text, title, default) or ""
     parent = _safe_parent()
     try:
         dlg = wx.TextEntryDialog(parent, str(text), str(title) or "Input",
@@ -3316,6 +3366,8 @@ def confirm(title="Confirm", text=""):
 
 
 def ask_yesno(title="Question", text=""):
+    if _WEB is not None:
+        return _WEB.dlg_confirm(text, title, ["yes", "no", "cancel"])
     result = _msgbox(str(text), str(title), wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION)
     if result == wx.YES:
         return "yes"
@@ -3329,6 +3381,8 @@ def ask_input(title="Input", text=""):
 
 
 def ask_multiline(title="Multiline", text="", default=""):
+    if _WEB is not None:
+        return _WEB.dlg_prompt(text, title, default, multiline=True)
     parent = _safe_parent()
     try:
         dlg = wx.TextEntryDialog(parent, str(text), str(title) or "Multiline", str(default),
@@ -3341,6 +3395,8 @@ def ask_multiline(title="Multiline", text="", default=""):
 
 
 def ask_password(title="Password", text=""):
+    if _WEB is not None:
+        return _WEB.dlg_prompt(text, title, "", password=True) or ""
     parent = _safe_parent()
     try:
         dlg = wx.PasswordEntryDialog(parent, str(text), str(title) or "Password")
@@ -3352,6 +3408,8 @@ def ask_password(title="Password", text=""):
 
 
 def ask_choice(title="Choose", text="", choices=None):
+    if _WEB is not None:
+        return _WEB.dlg_choice(text, title, choices)
     choices = list(choices or [])
     # Headless opt-out (see ask_color for the rationale): first choice.
     if os.environ.get("PYLUA_HEADLESS"):
@@ -3367,6 +3425,8 @@ def ask_choice(title="Choose", text="", choices=None):
 
 
 def ask_number(title="Number", text="", default=0, min_val=None, max_val=None):
+    if _WEB is not None:
+        return _WEB.dlg_number(text, title, default, min_val, max_val)
     raw = ask_input(title, f"{text} [{default}]")
     if raw is None or raw == "":
         return default
@@ -3467,6 +3527,8 @@ def _set_calendar_date(w, value):
 
 
 def font_dialog(title="Font", default=None):
+    if _WEB is not None:
+        return _WEB.dlg_font(title, default)
     """Common font chooser.  Returns a dict on OK, None on cancel.
 
     ``default`` may be a 'Name,size' string used as the initial font.
@@ -3507,6 +3569,8 @@ def font_dialog(title="Font", default=None):
 
 
 def ask_date(title="Date"):
+    if _WEB is not None:
+        return _WEB.dlg_prompt("", title, "") or ""
     # Headless opt-out (see ask_color for the rationale): deterministic empty date.
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
@@ -3549,6 +3613,8 @@ def ask_font(title="Font"):
 
 
 def openfile(title="Open", filter_str="All files|*.*"):
+    if _WEB is not None:
+        return _WEB.dlg_prompt("File path to open:", title, "") or ""
     # GTK native chooser aborts without dbus (headless CI); the PYLUA_HEADLESS
     # opt-out returns the empty default instead of opening the dialog.
     if os.environ.get("PYLUA_HEADLESS"):
@@ -3564,6 +3630,8 @@ def openfile(title="Open", filter_str="All files|*.*"):
 
 
 def savefile(title="Save", filter_str="All files|*.*"):
+    if _WEB is not None:
+        return _WEB.dlg_prompt("Save to path:", title, "") or ""
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
     parent = _safe_parent()
@@ -3577,6 +3645,8 @@ def savefile(title="Save", filter_str="All files|*.*"):
 
 
 def folder(title="Folder", path=""):
+    if _WEB is not None:
+        return _WEB.dlg_prompt("Folder path:", title, path or "") or ""
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
     parent = _safe_parent()
@@ -7405,7 +7475,7 @@ def _stc_find_pos(hit):
     return hit
 
 
-_EOL_MODES = {"crlf": stc.STC_EOL_CRLF, "cr": stc.STC_EOL_CR, "lf": stc.STC_EOL_LF}
+_EOL_MODES = {"crlf": getattr(stc, "STC_EOL_CRLF", 2), "cr": getattr(stc, "STC_EOL_CR", 1), "lf": getattr(stc, "STC_EOL_LF", 0)}
 
 
 def editor_set_eol_mode(h, mode):
@@ -9326,6 +9396,8 @@ def _bind_hotkey_hook(win):
 
 
 def hotkey(combo, callback):
+    if _WEB is not None:
+        return _WEB.hotkey(combo, callback)
     """Register an application-wide keyboard shortcut, e.g. HOTKEY("CTRL+S", sub)."""
     accel = _parse_hotkey_combo(combo)
     if not accel or not callable(callback):
@@ -9594,7 +9666,23 @@ def preprocess(source, evaluator, env):
 
 # ==================== RUN ====================
 def run_gui(source, filename="<gui>"):
-    """Parse + run a PyBASIC GUI script with CREATE preprocessed."""
+    """Parse + run a PyBASIC GUI script with CREATE preprocessing.
+
+    Set PYBASIC_GUI=web (or pass --web to gui.py) to run the same script in a
+    browser (WebView2/Chrome/Edge) instead of wx — see webgui.py.
+    """
+    backend = (os.environ.get("PYBASIC_GUI") or "").strip().lower()
+    if backend in ("web", "webview", "html"):
+        import webgui
+        return webgui.run_web_gui(
+            source, filename=filename,
+            open_browser=os.environ.get("PYBASIC_WEB_OPEN", "1") != "0",
+            block=os.environ.get("PYBASIC_WEB_BLOCK", "1") != "0")
+    return _run_gui_common(source, filename)
+
+
+def _run_gui_common(source, filename="<gui>"):
+    """The wx-backend implementation of run_gui (also used by webgui)."""
     global _evaluator, _env
 
     # Relative paths (saves, data files) resolve next to the script.
@@ -9607,10 +9695,20 @@ def run_gui(source, filename="<gui>"):
     reset_module_state()
 
     # 2. Make sure the wx.App + DPI awareness are in place before any CREATE.
-    _enable_dpi_awareness()
-    _ensure_app()
+    if _WEB is None:
+        _enable_dpi_awareness()
+        _ensure_app()
 
     # 3. Build the evaluator and bind `gui` in the global env.
+    if _WEB is not None:
+        _evaluator = basic.Evaluator()
+        _evaluator.global_env.variables["gui"] = _gui_instance
+        for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR", "HOTKEY",
+                      "OPENFILE", "SAVEFILE", "ASK_INPUT", "COLOR_DIALOG",
+                      "FONT_DIALOG", "DIR_DIALOG", "DATE_DIALOG", "YES_NO",
+                      "MULTILINE_INPUT", "PASSWORD_INPUT", "CHOICE_DIALOG", "NUMBER_INPUT"):
+            _evaluator.global_env.variables[_name] = getattr(_gui_instance, _name)
+        return _run_gui_common_exec(source, filename)
     try:
         def _dispatch(fn, *a):
             # When an event loop is pumping, marshal to the GUI thread.
@@ -9637,6 +9735,12 @@ def run_gui(source, filename="<gui>"):
                   "MULTILINE_INPUT", "PASSWORD_INPUT", "CHOICE_DIALOG", "NUMBER_INPUT"):
         _evaluator.global_env.variables[_name] = getattr(_gui_instance, _name)
 
+    return _run_gui_common_exec(source, filename)
+
+
+def _run_gui_common_exec(source, filename="<gui>"):
+    """Preprocess + parse + execute (both backends)."""
+    global _env
     # 4. Preprocess the source (CREATE -> _CREATE calls).
     rewritten = preprocess(source, _evaluator, _evaluator.global_env)
 
@@ -9670,6 +9774,9 @@ def main():
     _enable_dpi_awareness()
     args = list(sys.argv[1:])
     jit_requested = "--jit" in args
+    if "--web" in args:
+        os.environ["PYBASIC_GUI"] = "web"
+        args.remove("--web")
     args = [a for a in args if a != "--jit"]
     if not args:
         print("Usage: python gui.py [--jit] <script.pyb>", file=sys.stderr)

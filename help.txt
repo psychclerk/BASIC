@@ -3016,6 +3016,14 @@ directly on handles (btn.TEXT = ...); the no-prefix builtins (MSG, ASK,
 SHOW, RUN, OPENFILE, SAVEFILE, ASK_INPUT, COLOR_DIALOG, HOTKEY) are
 injected automatically when a script IMPORTs gui.
 
+WEB BACKEND: the same scripts can also run in a browser instead of wx.
+Set PYBASIC_GUI=web (or `python gui.py --web script.txt`) and the UI is
+served as HTML/CSS/JS on http://127.0.0.1:<port> (WebView2/Chrome/Edge);
+see webgui.py.  Windows, layouts, menus, toolbars, buttons, labels,
+entries, checkboxes, the editor, status bar, dialogs and hotkeys work;
+dialogs are page overlays and file dialogs prompt for a path.  wxPython
+is not required in web mode.
+
 --------------------------------------------------------------------------------
 12.1  Windows
 --------------------------------------------------------------------------------
