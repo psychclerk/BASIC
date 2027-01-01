@@ -179,6 +179,8 @@ _radio_groups = {}       # group name -> {"value":..., "buttons":[...}
 _radio_group_parents = set()  # id(parent wx.Window) that already started a radio group
 _LAYOUT_TOP_SIZERS = {}  # id(parent wx.Window) -> top sizer (avoid double-install)
 _EVLOOP_LOOPS = []       # stack of active RUN loops (nested-loop window ownership)
+_FIRST_SHOWN_WINDOW = None  # first top-level frame ever shown (app primary window)
+_DESTROY_PENDING = weakref.WeakSet()  # frames whose destruction has started
 
 # Container / leaf kind registries (kept identical to the original API).
 _CONTAINER_KINDS = {"VBOX", "HBOX", "GRID", "FORM", "FRAME", "GROUPBOX",
@@ -1654,6 +1656,7 @@ def _CREATE(kind, wid, parent_id=None):
         global _main_window
         _main_window = frame
         _bind_hotkey_hook(frame)
+        frame.Bind(wx.EVT_CLOSE, _window_default_close)
         _registry.register("window", frame)
         h = _WindowHandle(frame, wid, kind="WINDOW")
         _windows[wid] = h
@@ -2592,6 +2595,7 @@ def _ON(wid, event, callback):
                             _w.EndModal(wx.ID_CANCEL)
                         else:
                             _w.Destroy()
+                            _note_destroy(_w)
                     except RuntimeError:
                         pass
                     evt.Skip()
@@ -2881,8 +2885,76 @@ def _SHOW(wid):
         else:
             frame.Show()
             frame.Raise()
+        _note_first_shown(frame)
     except RuntimeError:
         pass
+
+
+def _note_first_shown(frame):
+    global _FIRST_SHOWN_WINDOW
+    if _FIRST_SHOWN_WINDOW is None and isinstance(frame, wx.Frame) \
+            and not isinstance(frame, wx.Dialog):
+        _FIRST_SHOWN_WINDOW = frame
+
+
+def _maybe_exit_loop(closed_frame=None):
+    """Exit the innermost RUN loop when its windows are all gone.
+
+    wx only terminates MainLoop via ExitOnFrameDelete when the last/top
+    top-level window is deleted — a secondary (e.g. hidden) window keeps the
+    interpreter alive after the main window closes.  This makes the shutdown
+    deterministic: exit when the program's primary window is closed, or when
+    no top-level frame owned by the innermost loop remains.
+    """
+    if not _EVLOOP_LOOPS:
+        return
+    app = _wx_app or wx.GetApp()
+    if app is None:
+        return
+    exit_now = False
+    try:
+        if closed_frame is not None and len(_EVLOOP_LOOPS) == 1 \
+                and _FIRST_SHOWN_WINDOW is closed_frame:
+            exit_now = True
+        else:
+            nested = len(_EVLOOP_LOOPS) > 1
+            before = _EVLOOP_LOOPS[-1].get("windows_before") or set()
+            owned_alive = 0
+            for wid, h in list(_windows.items()):
+                if nested and wid in before:
+                    continue
+                tk = getattr(h, "_tk", None)
+                if tk is None or not isinstance(tk, wx.Frame) \
+                        or isinstance(tk, wx.Dialog):
+                    continue
+                if _is_alive(tk) and tk not in _DESTROY_PENDING:
+                    owned_alive += 1
+            exit_now = owned_alive == 0
+    except Exception:
+        return
+    if exit_now:
+        try:
+            app.ExitMainLoop()
+        except RuntimeError:
+            pass
+
+
+def _window_default_close(evt):
+    try:
+        w = evt.GetEventObject()
+        _DESTROY_PENDING.add(w)
+        _maybe_exit_loop(w)
+    except Exception:
+        pass
+    evt.Skip()
+
+
+def _note_destroy(w):
+    try:
+        _DESTROY_PENDING.add(w)
+    except Exception:
+        pass
+    _maybe_exit_loop(w)
 
 
 def _RUN():
@@ -2953,6 +3025,7 @@ def _CLOSE(wid):
                 _safe(win._tk.EndModal, wx.ID_CANCEL)
             _safe(win._tk.Close)
             _safe(win._tk.Destroy)
+            _note_destroy(win._tk)
         except Exception:
             pass
         return
@@ -3525,7 +3598,10 @@ def theme_apply_light(h=None, bg="#ffffff", fg="#000000"):
 def reset_module_state():
     """Clear all module-level GUI state (called between script runs)."""
     global _main_window, _radio_groups, _radio_group_parents, _LAYOUT_TOP_SIZERS
+    global _FIRST_SHOWN_WINDOW
     _main_window = None
+    _FIRST_SHOWN_WINDOW = None
+    _DESTROY_PENDING.clear()
     _radio_groups.clear()
     _radio_group_parents.clear()
     _LAYOUT_TOP_SIZERS.clear()
@@ -6207,6 +6283,7 @@ def window_close(w):
             h._props["_CLOSED"] = True
     except (RuntimeError, Exception):
         pass
+    _note_destroy(t)
 
 
 def window_on_close(w, cb):
