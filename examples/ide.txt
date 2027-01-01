@@ -286,6 +286,66 @@ CREATE WINDOW ui
     END CREATE
 
     CREATE TOOLBAR tb
+        CREATE BUTTON tb_new
+            TEXT = "New"
+            ICON = "new"
+            ON CLICK DO
+                do_new()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_open
+            TEXT = "Open"
+            ICON = "open"
+            ON CLICK DO
+                do_open()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_save
+            TEXT = "Save"
+            ICON = "save"
+            ON CLICK DO
+                do_save()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tb_sep1
+        END CREATE
+        CREATE BUTTON tb_find
+            TEXT = "Find"
+            ICON = "find"
+            ON CLICK DO
+                on_find()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_goto
+            TEXT = "Go to line"
+            ICON = "goto"
+            ON CLICK DO
+                do_goto()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tb_sep2
+        END CREATE
+        CREATE BUTTON tb_scan
+            TEXT = "Rescan"
+            ICON = "refresh"
+            ON CLICK DO
+                scan_outline()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_check
+            TEXT = "Check syntax (F6)"
+            ICON = "check"
+            ON CLICK DO
+                do_syntax_check()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_run
+            TEXT = "Run (F5)"
+            ICON = "run"
+            ON CLICK DO
+                do_run()
+            END ON
+        END CREATE
     END CREATE
 
     CREATE SPLITTER main
@@ -347,18 +407,8 @@ END CREATE
 # ---------------------------------------------------------------- start
 HOTKEY("F6", do_syntax_check)
 
-# toolbar (ABASIC-style icon buttons): New Open Save | Find Go to | Rescan
-# Check Run; help window: Back Contents | search entry Search
-gui.toolbar_add_button(tb, "New", do_new, gui.toolbar_icon("new"))
-gui.toolbar_add_button(tb, "Open", do_open, gui.toolbar_icon("open"))
-gui.toolbar_add_button(tb, "Save", do_save, gui.toolbar_icon("save"))
-gui.toolbar_add_separator(tb)
-gui.toolbar_add_button(tb, "Find", on_find, gui.toolbar_icon("find"))
-gui.toolbar_add_button(tb, "Go to line", do_goto, gui.toolbar_icon("goto"))
-gui.toolbar_add_separator(tb)
-gui.toolbar_add_button(tb, "Rescan", scan_outline, gui.toolbar_icon("refresh"))
-gui.toolbar_add_button(tb, "Check syntax (F6)", do_syntax_check, gui.toolbar_icon("check"))
-gui.toolbar_add_button(tb, "Run (F5)", do_run, gui.toolbar_icon("run"))
+# the main toolbar is declared with the window (CREATE TOOLBAR above); the
+# help window's toolbar mixes icon buttons with an embedded search entry
 gui.toolbar_add_button(htoolb, "Back", help_go_back, gui.toolbar_icon("back"))
 gui.toolbar_add_button(htoolb, "Contents", help_show_index, gui.toolbar_icon("home"))
 gui.toolbar_add_separator(htoolb)

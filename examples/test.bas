@@ -23,6 +23,7 @@ failed = 0
 failures = []
 
 SUB run_test(name, fn)
+    PRINT "test: " + name
     TRY
         fn()
         passed = passed + 1

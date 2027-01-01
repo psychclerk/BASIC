@@ -1168,6 +1168,12 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         if kind in ("LABEL", "BUTTON", "CHECKBOX", "RADIO", "STATUS_BAR", "HYPERLINK"):
             _safe(wx_w.SetLabel, str(value))
             return
+        if kind == "TOOLBUTTON":
+            mid = props.get("_TOOL_ID")
+            if not props.get("_SEPARATOR") and mid is not None:
+                if not _safe(wx_w.SetToolLongLabel, mid, str(value)):
+                    _safe(wx_w.SetToolLabel, mid, str(value))
+            return
         if kind == "ENTRY":
             _safe(wx_w.ChangeValue, str(value))
             return
@@ -1580,6 +1586,24 @@ def _CREATE(kind, wid, parent_id=None):
         return h
 
     parent_wx = _wx_parent(parent)
+
+    # ---------- toolbar children (declarative toolbar buttons) ----------
+    # BUTTON and SEPARATOR inside a CREATE TOOLBAR become toolbar tools
+    # instead of ordinary widgets — same declaration shape as every other
+    # widget (TEXT, ICON, ON CLICK), no imperative toolbar_add_* calls.
+    if getattr(parent, "_kind", None) == "TOOLBAR" and kind in ("BUTTON", "SEPARATOR"):
+        tb = parent._tk
+        if kind == "BUTTON":
+            mid = toolbar_add_button(tb, str(wid))
+            h = _WidgetHandle(tb, "TOOLBUTTON", wid)
+            h._props["_TOOL_ID"] = mid
+            _widgets[wid] = h
+            return h
+        toolbar_add_separator(tb)
+        h = _WidgetHandle(tb, "TOOLBUTTON", wid)
+        h._props["_SEPARATOR"] = True
+        _widgets[wid] = h
+        return h
 
     # ---------- containers ----------
     if kind in ("VBOX", "HBOX", "PANEL", "SCROLLAREA"):
@@ -2338,6 +2362,12 @@ def _ON(wid, event, callback):
         if ev == "CLICK":
             if kind == "BUTTON":
                 _bind_safe(w, wx.EVT_BUTTON, callback)
+            elif kind == "TOOLBUTTON":
+                mid = h._props.get("_TOOL_ID")
+
+                def _tool_handler(evt, _cb=callback):
+                    _safe_callback(_cb)
+                _safe(w.Bind, wx.EVT_TOOL, _tool_handler, id=mid)
             elif kind == "CHECKBOX":
                 _bind_safe(w, wx.EVT_CHECKBOX, callback)
             elif kind == "RADIO":
