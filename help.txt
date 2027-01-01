@@ -2488,6 +2488,14 @@ SYNTAX
     tb.ADD_TOGGLE(label [, cb])          checkable tool
     tb.ADD_CONTROL(widget)               embed a widget
 
+    nb.ADD_EDITOR(title)     add a page holding a full-size EDITOR
+                             (returns the editor handle; the editor
+                             fills the page and resizes with it)
+    nb.ADD(title)            add an empty page (returns the page)
+    nb.SELECT(i) / nb.SELECTED()   switch / read the current page
+    nb.SET_TITLE(i, t)       rename a page
+    nb.REMOVE(i) / nb.COUNT()      close a page / count pages
+
 DESCRIPTION
     Newer gui.py surface, usable from the declarative dialect:
 

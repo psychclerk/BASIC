@@ -4344,6 +4344,23 @@ def tabs_add(h, title):
     return page
 
 
+def tabs_add_editor(h, title):
+    """Add a NOTEBOOK page holding a full-size EDITOR (Scintilla, or a plain
+    multiline text area when Scintilla is unavailable).  Returns the editor
+    handle; the editor fills the page and resizes with it."""
+    nb = _wxof(h)
+    if not _is_alive(nb):
+        return None
+    page = wx.Panel(nb)
+    sizer = wx.BoxSizer(wx.VERTICAL)
+    _safe(page.SetSizer, sizer)
+    ed = editor(page, "")
+    edw = ed._tk if hasattr(ed, "_tk") else ed
+    _safe(sizer.Add, edw, 1, wx.EXPAND | wx.ALL, 0)
+    _safe(nb.AddPage, page, str(title))
+    return ed
+
+
 def tabs_select(h, idx):
     nb = _wxof(h)
     if _is_alive(nb):
@@ -5029,7 +5046,7 @@ def editor(parent, text="", theme="dark", face="Consolas", size=12):
     if text:
         _safe(e.SetText, str(text))
     _registry.register("editor", e)
-    return e
+    return _WidgetHandle(e, "EDITOR", "editor#%d" % _factory_seq())
 
 
 def editor_set_text(h, text):
@@ -8532,6 +8549,14 @@ _HANDLE_METHODS = {
     ("MENU", "ADD"): menu_add,
     ("MENU", "ADD_SEPARATOR"): menu_add_separator,
     ("MENU", "ADD_SUBMENU"): menu_add_submenu,
+    ("NOTEBOOK", "ADD_EDITOR"): tabs_add_editor,
+    ("NOTEBOOK", "ADD"): tabs_add,
+    ("NOTEBOOK", "SELECT"): tabs_select,
+    ("NOTEBOOK", "SELECTED"): tabs_selected,
+    ("NOTEBOOK", "COUNT"): tabs_count,
+    ("NOTEBOOK", "REMOVE"): tabs_remove,
+    ("NOTEBOOK", "SET_TITLE"): tabs_set_title,
+    ("NOTEBOOK", "ON_CHANGE"): tabs_on_change,
     ("TOOLBAR", "ADD"): toolbar_add_button,
     ("TOOLBAR", "ADD_TOGGLE"): toolbar_add_toggle,
     ("TOOLBAR", "ADD_SEPARATOR"): toolbar_add_separator,

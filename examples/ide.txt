@@ -33,7 +33,7 @@ S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "help_all_titles": [], "help_all_bodies": [], "help_from": "",
      "cursor": "Ln 1, Col 1", "status_left": "Ready",
      "help_routed": FALSE, "help_hist": [], "help_pos": -1,
-     "recent": []}
+     "recent": [], "buffers": [], "cur": 0}
 
 # ---------------------------------------------------------------- help pages
 welcome_page = """
@@ -237,12 +237,20 @@ Printed reports -> PDF (Courier, US Letter):
   PRINT_TEXT("line")   PRINT_PAGEBREAK()   PRINT_CLEAR()
   PRINT_PDFSAVE(path, title) -> page count
 
-Editor handles: ed.SET_FONT("Courier New", 8) sets the code font,
-ed.SET_FOLDING(TRUE) adds a code-folding margin between the line
-numbers and the code (click to fold/unfold), ed.SET_CURRENT_LINE(TRUE)
-highlights the caret line, ed.SET_CARET("BLOCK") block caret,
-ed.MARK_ALL(pattern) marks every match (returns the count),
-ed.CLEAR_MARKS() clears them, ed.SET_BOOKMARK(line) sets a bookmark.
+Tabs: every open file lives in its own tab (NOTEBOOK docs). File > New
+opens a fresh tab, File > Open focuses an already-open file or opens a
+new tab, File > Close Tab (CTRL+W) closes the current one (saving is
+offered first when the buffer is dirty); a dirty buffer shows "* " in
+its tab title.
+
+Editor handles: cur_ed().SET_FONT("Courier New", 8) sets the code font,
+SET_FOLDING(TRUE) adds a code-folding margin between the line
+numbers and the code (click to fold/unfold), SET_CURRENT_LINE(TRUE)
+highlights the caret line, SET_CARET("BLOCK") block caret,
+MARK_ALL(pattern) marks every match (returns the count),
+CLEAR_MARKS() clears them, SET_BOOKMARK(line) sets a bookmark.
+Notebook runtime: docs.ADD_EDITOR(title) adds an editor tab,
+docs.SET_TITLE(i, t), docs.REMOVE(i), docs.SELECTED(), docs.COUNT().
 App-wide shortcut keys: HOTKEY("CTRL+S").  Menu accelerators:
 ITEMS = [["Save", sub, "CTRL+S"]].
 
@@ -264,7 +272,7 @@ CREATE WINDOW ui
     CREATE MENUBAR menus
         CREATE MENU mfile
             TITLE = "File"
-            ITEMS = [["New", m_new], ["Open...", m_open], ["Save", m_save, "CTRL+S"], ["Save As...", m_saveas], ["Quit", m_exit]]
+            ITEMS = [["New", m_new], ["Open...", m_open], ["Save", m_save, "CTRL+S"], ["Save As...", m_saveas], ["Close Tab", m_close_tab, "CTRL+W"], ["Quit", m_exit]]
         END CREATE
         CREATE MENU mrecent
             TITLE = "Recent"
@@ -364,10 +372,10 @@ CREATE WINDOW ui
 
         CREATE VBOX edcol
             FILL = "both"
-            CREATE EDITOR ed
-                ROWS = 30
+            CREATE NOTEBOOK docs
+                FILL = "both"
                 ON CHANGE DO
-                    on_edit()
+                    on_tab_change()
                 END ON
             END CREATE
         END CREATE
@@ -428,13 +436,8 @@ END CREATE
 # ---------------------------------------------------------------- start
 HOTKEY("F6", do_syntax_check)
 
-# both toolbars are declared in their window trees; editor look:
-# Courier New 8, folding margin, block caret, current-line highlight
-ed.SET_FONT("Courier New", 8)
-ed.SET_FOLDING(TRUE)
-ed.SET_CARET("BLOCK")
-ed.SET_CURRENT_LINE(TRUE)
-ed.ON_CURSOR(on_cursor)
+# both toolbars are declared in their window trees; every buffer editor is
+# styled in buffer_add (Courier New 8, folding, block caret, line highlight)
 
 load_recents()
 
@@ -444,6 +447,49 @@ set_status("Ready - F5 runs the program, F1 opens help, Help menu for the full r
 RUN
 
 # ---------------------------------------------------------------- helpers
+FUNCTION cur_buf()
+    RETURN S["buffers"][S["cur"]]
+END FUNCTION
+
+FUNCTION cur_ed()
+    RETURN S["buffers"][S["cur"]]["ed"]
+END FUNCTION
+
+FUNCTION buffer_by_path(path)
+    FOR i IN range(LEN(S["buffers"])) DO
+        IF S["buffers"][i]["path"] == path THEN
+            RETURN i
+        END IF
+    END FOR
+    RETURN -1
+END FUNCTION
+
+SUB buffer_add(title, path, text)
+    ed2 = docs.ADD_EDITOR(title)
+    ed2.SET_FONT("Courier New", 8)
+    ed2.SET_FOLDING(TRUE)
+    ed2.SET_CARET("BLOCK")
+    ed2.SET_CURRENT_LINE(TRUE)
+    ed2.ON_CURSOR(on_cursor)
+    ed2.ON_CHANGE(on_edit)
+    IF text != "" THEN
+        ed2.TEXT = text
+    END IF
+    buf = {"path": path, "title": title, "ed": ed2, "dirty": FALSE}
+    S["buffers"] = S["buffers"] + [buf]
+    S["cur"] = LEN(S["buffers"]) - 1
+    S["cur_path"] = path
+END SUB
+
+SUB buffer_set_title(idx)
+    b = S["buffers"][idx]
+    cap = b["title"]
+    IF b["dirty"] THEN
+        cap = cap + " *"
+    END IF
+    docs.SET_TITLE(idx, cap)
+END SUB
+
 SUB base_name_of(path)
     idx = path.rfind("/")
     idx2 = path.rfind("\\")
@@ -454,12 +500,9 @@ SUB base_name_of(path)
 END SUB
 
 SUB set_title()
-    name = base_name_of(S["cur_path"])
-    IF name == "" THEN
-        name = "untitled.txt"
-    END IF
-    cap = "PyBASIC IDE - " + name
-    IF S["dirty"] THEN
+    b = cur_buf()
+    cap = "PyBASIC IDE - " + b["title"]
+    IF b["dirty"] THEN
         cap = cap + " *"
     END IF
     ui.TITLE = cap
@@ -470,7 +513,7 @@ SUB set_status(text)
 END SUB
 
 SUB refresh_status()
-    lines = LEN(SPLIT(ed.VALUE, "\n"))
+    lines = LEN(SPLIT(cur_ed().VALUE, "\n"))
     loc = S["cur_path"]
     IF loc == "" THEN
         loc = "untitled.txt"
@@ -485,14 +528,18 @@ SUB on_cursor(line, col)
 END SUB
 
 SUB mark_dirty()
-    IF NOT S["dirty"] THEN
-        S["dirty"] = TRUE
+    b = cur_buf()
+    IF NOT b["dirty"] THEN
+        b["dirty"] = TRUE
+        buffer_set_title(S["cur"])
         set_title()
     END IF
 END SUB
 
 SUB mark_clean()
-    S["dirty"] = FALSE
+    b = cur_buf()
+    b["dirty"] = FALSE
+    buffer_set_title(S["cur"])
     set_title()
     refresh_status()
 END SUB
@@ -516,7 +563,7 @@ END SUB
 # ---------------------------------------------------------------- navigation
 SUB scan_outline()
     entries = []
-    rows = SPLIT(ed.VALUE, "\n")
+    rows = SPLIT(cur_ed().VALUE, "\n")
     total = LEN(rows)
     S["outline"].clear()
     FOR i = 0, total - 1 DO
@@ -563,17 +610,17 @@ SUB nav_jump()
     IF idx < 0 OR idx >= LEN(S["outline"]) THEN
         RETURN
     END IF
-    ed.GOTO_LINE(S["outline"][idx])
+    cur_ed().GOTO_LINE(S["outline"][idx])
 END SUB
 
 SUB jump_to_line(n)
-    ed.GOTO_LINE(n)
+    cur_ed().GOTO_LINE(n)
 END SUB
 
 # ---------------------------------------------------------------- find
 SUB find_from(start_pos)
     needle = S["find_last"]
-    text = ed.VALUE
+    text = cur_ed().VALUE
     low_text = text.lower()
     low_needle = needle.lower()
     pos = low_text.find(low_needle, start_pos)
@@ -588,7 +635,7 @@ SUB find_from(start_pos)
         END IF
     END IF
     ln = LEN(SPLIT(text[:pos], "\n"))
-    ed.GOTO_LINE(ln)
+    cur_ed().GOTO_LINE(ln)
     S["find_pos"] = pos + LEN(needle)
 END SUB
 
@@ -599,7 +646,7 @@ SUB on_find()
     END IF
     S["find_last"] = needle
     S["find_pos"] = 0
-    ed.MARK_ALL(needle)
+    cur_ed().MARK_ALL(needle)
     find_from(0)
 END SUB
 
@@ -625,21 +672,47 @@ END SUB
 
 # ---------------------------------------------------------------- files
 SUB load_file(path)
-    text = read_text_file(path)
-    ed.TEXT = text
-    S["cur_path"] = path
+    idx = buffer_by_path(path)
+    IF idx > -1 THEN
+        S["cur"] = idx
+        S["cur_path"] = path
+        docs.tabs_select(idx)
+        set_title()
+        scan_outline()
+        refresh_status()
+        RETURN
+    END IF
+    buffer_add(base_name_of(path), path, read_text_file(path))
+    docs.tabs_select(S["cur"])
     mark_clean()
     scan_outline()
     jump_to_line(1)
     remember_recent(path)
 END SUB
 
+FUNCTION untitled_name()
+    IF buffer_by_path("") == -1 THEN
+        RETURN "untitled.txt"
+    END IF
+    n = 2
+    WHILE buffer_by_path("<untitled" + str(n) + ">") > -1 DO
+        n = n + 1
+    END WHILE
+    RETURN "untitled" + str(n) + ".txt"
+END FUNCTION
+
 SUB do_new()
-    ed.TEXT = "# untitled.txt\n# A fresh PyBASIC program.\n\nPRINT \"Hello from PyBASIC\"\n"
-    S["cur_path"] = ""
+    title = untitled_name()
+    marker = ""
+    IF title != "untitled.txt" THEN
+        marker = "<untitled" + title[8:LEN(title) - 4] + ">"
+    END IF
+    buffer_add(title, marker, "# " + title + "\n# A fresh PyBASIC program.\n\nPRINT \"Hello from PyBASIC\"\n")
+    docs.tabs_select(S["cur"])
     mark_clean()
     scan_outline()
     jump_to_line(1)
+    set_status("New buffer: " + title)
 END SUB
 
 SUB do_open()
@@ -651,14 +724,15 @@ SUB do_open()
 END SUB
 
 SUB do_save()
-    IF S["cur_path"] == "" THEN
+    b = cur_buf()
+    IF b["path"] == "" OR b["path"][:1] == "<" THEN
         do_save_as()
         RETURN
     END IF
-    write_text_file(S["cur_path"], ed.VALUE)
+    write_text_file(b["path"], cur_ed().VALUE)
     mark_clean()
-    set_status("Saved " + S["cur_path"])
-    remember_recent(S["cur_path"])
+    set_status("Saved " + b["path"])
+    remember_recent(b["path"])
 END SUB
 
 SUB do_save_as()
@@ -666,10 +740,56 @@ SUB do_save_as()
     IF path == "" THEN
         RETURN
     END IF
+    b = cur_buf()
+    b["path"] = path
+    b["title"] = base_name_of(path)
     S["cur_path"] = path
-    write_text_file(path, ed.VALUE)
+    write_text_file(path, cur_ed().VALUE)
+    buffer_set_title(S["cur"])
     mark_clean()
     remember_recent(path)
+END SUB
+
+SUB m_close_tab()
+    IF LEN(S["buffers"]) == 0 THEN
+        RETURN
+    END IF
+    b = cur_buf()
+    IF b["dirty"] THEN
+        ok = ASK("Save changes to " + b["title"] + " first?", "Close Tab")
+        IF ok AND (b["path"] == "" OR b["path"][:1] == "<") THEN
+            do_save_as()
+        ELSEIF ok THEN
+            do_save()
+        END IF
+    END IF
+    idx = S["cur"]
+    docs.REMOVE(idx)
+    S["buffers"].pop(idx)
+    IF LEN(S["buffers"]) == 0 THEN
+        do_new()
+        RETURN
+    END IF
+    IF S["cur"] >= LEN(S["buffers"]) THEN
+        S["cur"] = LEN(S["buffers"]) - 1
+    END IF
+    S["cur_path"] = cur_buf()["path"]
+    docs.tabs_select(S["cur"])
+    set_title()
+    scan_outline()
+    refresh_status()
+END SUB
+
+SUB on_tab_change()
+    idx = docs.SELECTED()
+    IF idx < 0 OR idx >= LEN(S["buffers"]) THEN
+        RETURN
+    END IF
+    S["cur"] = idx
+    S["cur_path"] = cur_buf()["path"]
+    set_title()
+    scan_outline()
+    refresh_status()
 END SUB
 
 # ---------------------------------------------------------------- recent files
@@ -749,7 +869,7 @@ END SUB
 
 # ---------------------------------------------------------------- syntax check
 SUB do_syntax_check()
-    text = ed.VALUE
+    text = cur_ed().VALUE
     IF text.strip() == "" THEN
         set_status("Nothing to check.")
         RETURN
@@ -760,19 +880,19 @@ SUB do_syntax_check()
         parser = basic.Parser(tokens, S["cur_path"], text)
         parser.parse()
     CATCH Exception AS e
-        ed.CLEAR_MARKS()
+        cur_ed().CLEAR_MARKS()
         line = 0
         IF HASATTR(e, "line") AND IS_NUMERIC(str(e.line)) THEN
             line = INT(e.line)
         END IF
         IF line > 0 THEN
-            ed.SET_BOOKMARK(line - 1)
-            ed.GOTO_LINE(line)
+            cur_ed().SET_BOOKMARK(line - 1)
+            cur_ed().GOTO_LINE(line)
         END IF
         set_status("Syntax error, line " + str(line) + ": " + str(e))
         RETURN
     END TRY
-    ed.CLEAR_BOOKMARKS()
+    cur_ed().CLEAR_BOOKMARKS()
     set_status("Syntax OK.")
 END SUB
 
@@ -798,10 +918,10 @@ SUB do_run()
         RETURN
     END IF
     IF S["dirty"] THEN
-        write_text_file(S["cur_path"], ed.VALUE)
+        write_text_file(S["cur_path"], cur_ed().VALUE)
         mark_clean()
     END IF
-    text = ed.VALUE
+    text = cur_ed().VALUE
     IF text.find("IMPORT gui") > -1 OR text.find("IMPORT GUI") > -1 THEN
         runner = find_runner("gui.py")
     ELSE
@@ -1170,13 +1290,13 @@ END SUB
 
 SUB on_edit()
     mark_dirty()
-    ed.CLEAR_MARKS()
+    cur_ed().CLEAR_MARKS()
 END SUB
 
 SUB edit_undo()
-    ed.UNDO()
+    cur_ed().UNDO()
 END SUB
 
 SUB edit_select_all()
-    ed.SELECT_ALL()
+    cur_ed().SELECT_ALL()
 END SUB

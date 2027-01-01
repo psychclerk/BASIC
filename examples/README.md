@@ -67,7 +67,9 @@ date helpers, file I/O, SQLite (inserts + parameterised queries) and parallel
 tasks — ending in a summary table (total time, slowest benchmark).  Run it
 plain and with `--jit` to compare the two execution engines.
 
-`ide.txt` is a self-hosted PyBASIC IDE written in the GUI dialect: code
+`ide.txt` is a self-hosted PyBASIC IDE written in the GUI dialect: tabbed
+multi-file editing (one buffer per tab, dirty markers in tab titles,
+CTRL+W close), code
 editor with code-navigation outline, Find with Mark-All highlighting,
 Go-to-line, syntax check (F6) that bookmarks the offending line using the
 real `basic.py` lexer/parser, Run (F5), menu accelerators (Ctrl+S, Ctrl+F)
