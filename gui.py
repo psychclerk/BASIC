@@ -5547,6 +5547,44 @@ def editor_find(h, text, match_case=False):
     return False
 
 
+def editor_select_pos(h, pos, length):
+    """Select exactly [pos, pos+length) in an editor and scroll it into view."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return False
+    try:
+        p = _safe_int(pos)
+        e.SetSelection(p, p + _safe_int(length))
+        e.ScrollToLine(e.LineFromPosition(p))
+        return True
+    except RuntimeError:
+        return False
+
+
+def editor_replace_selection(h, new_text):
+    """Replace the current selection in an editor with new_text."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return False
+    try:
+        e.ReplaceSelection(str(new_text))
+        return True
+    except RuntimeError:
+        return False
+
+
+def editor_get_sel_range(h):
+    """Current selection as [start, end] character offsets."""
+    e = _wxof(h)
+    s = _safe(e.GetSelection)
+    try:
+        if isinstance(s, (tuple, list)) and len(s) == 2:
+            return [_safe_int(s[0]), _safe_int(s[1])]
+    except Exception:
+        pass
+    return [0, 0]
+
+
 def editor_replace_all(h, old_text, new_text, match_case=False):
     e = _wxof(h)
     if not _editor_alive(e):
@@ -8915,6 +8953,13 @@ _HANDLE_METHODS = {
     ("EDITOR", "CONVERT_EOLS"): editor_convert_eols,
     ("EDITOR", "SET_LANGUAGE"): editor_set_language,
     ("EDITOR", "GOTO_LINE"): editor_goto_line,
+    ("EDITOR", "FIND"): editor_find,
+    ("EDITOR", "REPLACE_ALL"): editor_replace_all,
+    ("EDITOR", "SELECT_POS"): editor_select_pos,
+    ("EDITOR", "REPLACE_SELECTION"): editor_replace_selection,
+    ("EDITOR", "GET_SEL_RANGE"): editor_get_sel_range,
+    ("EDITOR", "SET_WRAP"): editor_set_wrap,
+    ("EDITOR", "SET_LINE_NUMBERS"): editor_set_line_numbers,
     ("EDITOR", "SET_FONT"): editor_set_font,
     ("EDITOR", "SELECT_ALL"): editor_select_all,
     ("EDITOR", "UNDO"): editor_undo,

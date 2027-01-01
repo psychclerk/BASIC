@@ -5,8 +5,11 @@
 #   - menus, toolbar buttons, Scintilla code editor (Python lexer)
 #   - Code Navigation panel: SUB / FUNCTION / CLASS / CREATE entries,
 #     click an entry to jump to its line
-#   - Find (case-insensitive, wrap-around) and Go to line, with Mark All
-#     highlighting of every match in the editor
+#   - Find & Replace panel (Edit > Find...): non-modal subwindow with
+#     Find Next (wrap-around), Replace, Replace All and Match case, with
+#     Mark All highlighting of every match in the editor; Go to line too
+#   - View menu: toggle line numbers / wrap lines for all editor tabs
+#   - the Code Navigation panel follows tab switches (notebook ON CHANGE)
 #   - Run (F5): saves the file and launches it with basic.py or gui.py
 #   - Check Syntax (F6): parses the buffer with the real basic.py lexer +
 #     parser and bookmarks the offending line on a syntax error
@@ -34,7 +37,7 @@ S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "cursor": "Ln 1, Col 1", "status_left": "Ready",
      "help_routed": FALSE, "help_hist": [], "help_pos": -1,
      "recent": [], "buffers": [], "cur": 0, "closing": FALSE,
-     "show_lineno": TRUE, "wrap": FALSE}
+     "show_lineno": TRUE, "wrap": FALSE, "find_case": FALSE}
 
 # ---------------------------------------------------------------- help pages
 welcome_page = """
@@ -52,8 +55,11 @@ Getting started:
 
 Code Navigation (left panel) lists every SUB, FUNCTION, CLASS and
 CREATE block in the current file. Click an entry to jump to its line.
+The list refreshes when you switch editor tabs.
 
-Find searches the whole text (case-insensitive, wrap-around).
+Find & Replace (Edit > Find...) opens a panel with Find Next,
+Replace, Replace All and a Match case option. Matches wrap around and
+are highlighted with bookmarks in the editor.
 Go to line jumps to a numbered line.
 
 The help topics on the right are parsed from the repository's help.txt
@@ -438,6 +444,72 @@ CREATE WINDOW helpwin
     END CREATE
 END CREATE
 
+# ------------------------------------------------------- find & replace panel
+CREATE WINDOW frwin
+    TITLE = "Find & Replace"
+    WIDTH = 460
+    HEIGHT = 220
+    ON CLOSE DO
+        hide_find_panel()
+        RETURN FALSE
+    END ON
+
+    CREATE VBOX frv
+        PADDING = 8
+        SPACING = 6
+        CREATE HBOX frh1
+            CREATE LABEL frl1
+                TEXT = "Find:"
+            END CREATE
+            CREATE ENTRY fr_find_box
+                ON CHANGE DO
+                    S["find_pos"] = 0
+                END ON
+            END CREATE
+        END CREATE
+        CREATE HBOX frh2
+            CREATE LABEL frl2
+                TEXT = "Replace:"
+            END CREATE
+            CREATE ENTRY fr_replace_box
+            END CREATE
+        END CREATE
+        CREATE CHECKBOX fr_case
+            TEXT = "Match case"
+            VALUE = FALSE
+            ON CLICK DO
+                S["find_pos"] = 0
+            END ON
+        END CREATE
+        CREATE HBOX frh3
+            CREATE BUTTON fr_next
+                TEXT = "Find Next"
+                ON CLICK DO
+                    fr_find_next()
+                END ON
+            END CREATE
+            CREATE BUTTON fr_repl
+                TEXT = "Replace"
+                ON CLICK DO
+                    fr_replace_one()
+                END ON
+            END CREATE
+            CREATE BUTTON fr_all
+                TEXT = "Replace All"
+                ON CLICK DO
+                    fr_replace_all()
+                END ON
+            END CREATE
+            CREATE BUTTON fr_close_btn
+                TEXT = "Close"
+                ON CLICK DO
+                    hide_find_panel()
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+END CREATE
+
 # ---------------------------------------------------------------- start
 HOTKEY("F6", do_syntax_check)
 
@@ -448,6 +520,7 @@ load_recents()
 
 SHOW ui
 do_new()
+docs.ON_CHANGE(on_tab_changed)
 set_status("Ready - F5 runs the program, F1 opens help, Help menu for the full reference")
 RUN
 
@@ -717,34 +790,111 @@ END SUB
 # ---------------------------------------------------------------- find
 SUB find_from(start_pos)
     needle = S["find_last"]
+    IF needle == "" THEN
+        RETURN
+    END IF
     text = cur_ed().VALUE
-    low_text = text.lower()
-    low_needle = needle.lower()
-    pos = low_text.find(low_needle, start_pos)
+    IF S["find_case"] THEN
+        hay = text
+        nee = needle
+    ELSE
+        hay = text.lower()
+        nee = needle.lower()
+    END IF
+    pos = hay.find(nee, start_pos)
     IF pos == -1 THEN
-        pos = low_text.find(low_needle, 0)
+        pos = hay.find(nee, 0)
         IF pos == -1 THEN
-            MSG("Not found: " + needle, "Find")
+            set_status("Not found: " + needle)
             RETURN
         END IF
         IF start_pos > 0 THEN
-            MSG("Search wrapped", "Find")
+            set_status("Search wrapped")
         END IF
     END IF
     ln = LEN(SPLIT(text[:pos], "\n"))
-    cur_ed().GOTO_LINE(ln)
+    cur_ed().SELECT_POS(pos, LEN(needle))
     S["find_pos"] = pos + LEN(needle)
+    set_status("Found at line " + str(ln + 1))
+END SUB
+
+SUB hide_find_panel()
+    frwin.widget_hide()
 END SUB
 
 SUB on_find()
-    needle = ASK_INPUT("Find", "Search for:")
+    IF S["find_last"] != "" THEN
+        fr_find_box.VALUE = S["find_last"]
+    END IF
+    S["find_pos"] = 0
+    frwin.widget_show()
+    fr_find_box.widget_focus()
+END SUB
+
+SUB fr_find_next()
+    needle = fr_find_box.VALUE
     IF needle == "" THEN
         RETURN
     END IF
     S["find_last"] = needle
-    S["find_pos"] = 0
+    S["find_case"] = fr_case.CHECKED
     cur_ed().MARK_ALL(needle)
-    find_from(0)
+    find_from(S["find_pos"])
+END SUB
+
+SUB fr_replace_one()
+    needle = fr_find_box.VALUE
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_case"] = fr_case.CHECKED
+    sel = cur_ed().GET_SEL_RANGE()
+    text = cur_ed().VALUE
+    IF sel[1] > sel[0] AND sel[1] <= LEN(text) THEN
+        cur = text[sel[0]:sel[1]]
+        IF S["find_case"] THEN
+            same = cur == needle
+        ELSE
+            same = cur.lower() == needle.lower()
+        END IF
+        IF same THEN
+            cur_ed().REPLACE_SELECTION(fr_replace_box.VALUE)
+            S["find_pos"] = sel[0] + LEN(fr_replace_box.VALUE)
+            find_from(S["find_pos"])
+            RETURN
+        END IF
+    END IF
+    find_from(S["find_pos"])
+END SUB
+
+SUB fr_replace_all()
+    needle = fr_find_box.VALUE
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_case"] = fr_case.CHECKED
+    n = cur_ed().REPLACE_ALL(needle, fr_replace_box.VALUE, S["find_case"])
+    IF n > 0 THEN
+        set_status("Replaced " + str(n) + " occurrence(s)")
+    ELSE
+        set_status("Not found: " + needle)
+    END IF
+END SUB
+
+SUB on_tab_changed(idx)
+    IF S["closing"] THEN
+        RETURN
+    END IF
+    IF idx < 0 OR idx >= LEN(S["buffers"]) THEN
+        RETURN
+    END IF
+    S["cur"] = idx
+    S["cur_path"] = S["buffers"][idx]["path"]
+    set_title()
+    refresh_status()
+    scan_outline()
 END SUB
 
 SUB on_find_next()
