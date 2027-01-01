@@ -1409,6 +1409,11 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
                                            _scale(_safe_int(value))))
         elif kind == "IMAGE":
             _load_image(wx_w, props.get("SOURCE"), props.get("WIDTH"), value, props.get("FIT"))
+        else:
+            # Default: a minimum height (widgets still stretch when their
+            # container gives them more space).
+            _safe(wx_w.SetMinSize, wx.Size(wx_w.GetMinSize().width,
+                                           _scale(_safe_int(value))))
         return
 
     # ---- styling ----
@@ -1881,6 +1886,7 @@ def _CREATE(kind, wid, parent_id=None):
                 w = _wx_html2.WebView.New(parent_wx)
             except Exception:
                 w = wx.StaticText(parent_wx, label="[webview init failed]")
+        _safe(w.SetMinSize, wx.Size(-1, _scale(200)))
         return _make_leaf(w, kind, wid)
     if kind in ("MENUBAR", "MENU", "TOOLBAR"):
         return _create_desktop_chrome(kind, wid, parent, parent_wx)
@@ -4974,7 +4980,9 @@ def scroll_page(parent, header_widget=None):
 # ==================== WEBVIEW ====================
 def webview(parent, url=""):
     if not _HAS_WEBVIEW:
-        return _WidgetHandle(wx.StaticText(_wxof(parent), label="[webview unavailable]"), "WEBVIEW", "webview#%d" % _factory_seq())
+        w = wx.StaticText(_wxof(parent), label="[webview unavailable]")
+        _safe(w.SetMinSize, wx.Size(-1, _scale(200)))
+        return _WidgetHandle(w, "WEBVIEW", "webview#%d" % _factory_seq())
     try:
         wv = _wx_html2.WebView.New(_wxof(parent))
         _registry.register("webview", wv)
@@ -4995,6 +5003,7 @@ def webview(parent, url=""):
             _safe(wv.Bind, sb_binder, _store_status)
         if url:
             webview_load_url(wv, url)
+        _safe(wv.SetMinSize, wx.Size(-1, _scale(200)))
         return _WidgetHandle(wv, "WEBVIEW", "webview#%d" % _factory_seq())
     except Exception:
         return _WidgetHandle(wx.StaticText(_wxof(parent), label="[webview init failed]"), "WEBVIEW", "webview#%d" % _factory_seq())

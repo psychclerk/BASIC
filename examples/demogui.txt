@@ -488,7 +488,7 @@ CREATE WINDOW main
                         END CREATE
                     END CREATE
                     CREATE WEBVIEW web
-                        ROWS = 8
+                        HEIGHT = 340
                     END CREATE
                 END CREATE
             END CREATE
