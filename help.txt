@@ -3779,67 +3779,7 @@ SYNTAX
     message_custom(title, text, [buttons = None], [icon = "info"]) ' Message box with custom buttons; returns the index of the pressed button
 
 --------------------------------------------------------------------------------
-12.28  Low-level widget factories
---------------------------------------------------------------------------------
-
-SYNTAX
-    label(parent, text)
-    button(parent, text, [callback = None])
-    checkbox(parent, text, [default_val = False])
-    radio(parent, text, [value = None])
-    choice(parent, [items = None])
-    combobox(parent, [items = None])
-    entry(parent, [default_val = ""])
-    textarea(parent, [default_val = ""])
-    richtext(parent, [default_val = ""])
-    editor(parent, [text = ""], [theme = "dark"], [face = "Consolas"], [size = 12])
-    listbox(parent, [items = None])
-    canvas(parent, [width = 200], [height = 200])
-    image(parent, [filepath = ""])
-    panel(parent)
-    groupbox(parent, [title = ""])
-    frame([parent = None], [title = ""], [width = 400], [height = 300])
-    panel_clear(h)
-    ui_row(parent, ..., [padding = 5], [expand = False]) ' A horizontal row of widgets, appended to parent's sizer
-    toolbar(owner)
-    statusbar(win, [num_fields = 1])
-    table(parent, [columns = None])
-    tabs(parent)
-    tree(parent)
-    webview(parent, [url = ""])
-    splitter(parent, [orientation = "horizontal"])
-    drop_target()                         ' A concrete, standalone wx.FileDropTarget
-    complete(editor_widget)               ' Trigger the completion popup manually
-    attach_completion(editor_widget, [auto_trigger = False], [min_chars = 2]) ' Attach a lightweight autocomplete engine to an EDITOR
-    datagrid(parent, [rows = 10], [cols = 5])
-    progress(parent, [value = 0], [max_val = 100])
-    slider(parent, [min_val = 0], [max_val = 100], [default_val = None])
-    spinbox(parent, [min_val = 0], [max_val = 100], [step = 1], [default_val = None])
-
---------------------------------------------------------------------------------
-12.29  Interop & internals
---------------------------------------------------------------------------------
-
-SYNTAX
-    app_get_info()
-    app_set_info([name = None], [version = None], [copyright = None], [description = None], [developer = None])
-    gui_snapshot()
-    run_gui(source, [filename = "<gui>"]) ' Parse + run a PyBASIC GUI script with CREATE preprocessed
-    run_file(path)
-    mainloop()
-    reset_module_state()                  ' Clear all module-level GUI state (called between script runs)
-    preprocess(source, evaluator, env)    ' Transform CREATE blocks in `source` into gui._* calls
-    bind(w, event_name, cb)
-    bind_timer(delay_ms, fn, [one_shot = False]) ' Repeating (or one-shot) timer callback; returns the timer handle
-    hotkey(combo, callback)               ' Register an application-wide keyboard shortcut, e.g. HOTKEY("CTRL+S", sub)
-    CANVAS_LINE(canvas_id, x1, y1, x2, y2, [color = "#d4d4d4"])
-    CANVAS_RECT(canvas_id, x1, y1, x2, y2, [fill = None], [outline = "#d4d4d4"])
-    CANVAS_OVAL(canvas_id, x1, y1, x2, y2, [fill = None], [outline = "#d4d4d4"])
-    CANVAS_TEXT(canvas_id, x, y, text, [color = "#d4d4d4"])
-    CANVAS_CLEAR(canvas_id)
-
---------------------------------------------------------------------------------
-12.30  Pickers: date, time, calendar & toggle button
+12.28  Pickers: date, time, calendar & toggle button
 --------------------------------------------------------------------------------
 
 SYNTAX
@@ -3862,7 +3802,7 @@ NOTES
     to a plain text entry (the VALUE stays a "HH:MM" string).
 
 --------------------------------------------------------------------------------
-12.31  Common dialogs
+12.29  Common dialogs
 --------------------------------------------------------------------------------
 
 SYNTAX

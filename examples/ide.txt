@@ -33,7 +33,8 @@ S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "help_all_titles": [], "help_all_bodies": [], "help_from": "",
      "cursor": "Ln 1, Col 1", "status_left": "Ready",
      "help_routed": FALSE, "help_hist": [], "help_pos": -1,
-     "recent": [], "buffers": [], "cur": 0, "closing": FALSE}
+     "recent": [], "buffers": [], "cur": 0, "closing": FALSE,
+     "show_lineno": TRUE, "wrap": FALSE}
 
 # ---------------------------------------------------------------- help pages
 welcome_page = """
@@ -281,6 +282,10 @@ CREATE WINDOW ui
             TITLE = "Edit"
             ITEMS = [["Undo", edit_undo], ["Select All", edit_select_all], ["Find...", m_find, "CTRL+F"], ["Find Next", on_find_next], ["Go to line...", do_goto]]
         END CREATE
+        CREATE MENU mview
+            TITLE = "View"
+            ITEMS = [["Toggle Line Numbers", view_lineno], ["Toggle Wrap Lines", view_wrap]]
+        END CREATE
         CREATE MENU mrun
             TITLE = "Run"
             ITEMS = [["Run (F5)", m_run], ["Check Syntax (F6)", m_check]]
@@ -477,6 +482,8 @@ SUB buffer_add(title, path, text)
     ed2.SET_FOLDING(TRUE)
     ed2.SET_CARET("BLOCK")
     ed2.SET_CURRENT_LINE(TRUE)
+    ed2.SET_LINE_NUMBERS(S["show_lineno"])
+    ed2.SET_WRAP(S["wrap"])
     ed2.ON_CURSOR(on_cursor)
     IF text != "" THEN
         ed2.TEXT = text
@@ -578,13 +585,86 @@ SUB write_text_file(path, text)
 END SUB
 
 # ---------------------------------------------------------------- navigation
+SUB view_lineno()
+    S["show_lineno"] = NOT S["show_lineno"]
+    FOR i = 0, LEN(S["buffers"]) - 1 DO
+        S["buffers"][i].ed.SET_LINE_NUMBERS(S["show_lineno"])
+    END FOR
+    IF S["show_lineno"] THEN
+        set_status("Line numbers on")
+    ELSE
+        set_status("Line numbers off")
+    END IF
+END SUB
+
+SUB view_wrap()
+    S["wrap"] = NOT S["wrap"]
+    FOR i = 0, LEN(S["buffers"]) - 1 DO
+        S["buffers"][i].ed.SET_WRAP(S["wrap"])
+    END FOR
+    IF S["wrap"] THEN
+        set_status("Wrap lines on")
+    ELSE
+        set_status("Wrap lines off")
+    END IF
+END SUB
+
+SUB comment_pos(t)
+    # index of the first # that is not inside a "..." string, else -1
+    in_s = FALSE
+    i = 0
+    n = LEN(t)
+    WHILE i < n DO
+        c = t[i]
+        IF in_s THEN
+            IF c == "\"" THEN
+                in_s = FALSE
+            END IF
+        ELSEIF c == "\"" THEN
+            in_s = TRUE
+        ELSEIF c == "#" THEN
+            RETURN i
+        END IF
+        i = i + 1
+    END WHILE
+    RETURN -1
+END SUB
+
 SUB scan_outline()
     entries = []
     rows = SPLIT(cur_ed().VALUE, "\n")
     total = LEN(rows)
     S["outline"].clear()
+    in_doc = FALSE
     FOR i = 0, total - 1 DO
         t = rows[i].strip()
+        IF in_doc THEN
+            p = t.find("\"\"\"")
+            IF p > -1 THEN
+                in_doc = FALSE
+                t = t[p + 3:].strip()
+            ELSE
+                t = ""
+            END IF
+        ELSE
+            p = t.find("\"\"\"")
+            IF p > -1 THEN
+                q = t.find("\"\"\"", p + 3)
+                IF q > -1 THEN
+                    t = t[:p].strip()
+                ELSE
+                    t = t[:p].strip()
+                    in_doc = TRUE
+                END IF
+            END IF
+        END IF
+        cp = comment_pos(t)
+        IF cp > -1 THEN
+            t = t[:cp].strip()
+        END IF
+        IF t == "" THEN
+            CONTINUE
+        END IF
         up = t.upper()
         entry = ""
         IF up[:4] == "SUB " THEN

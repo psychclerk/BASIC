@@ -5404,11 +5404,34 @@ def editor_get_keywords(h):
     return " ".join(sorted(e._sc_extra_words))
 
 
+def _builtin_api_words():
+    """All builtin API names visible to the running script (core + extended
+    builtins + anything registered in the evaluator's global env), used for
+    editor keyword highlighting and autocomplete."""
+    words = set()
+    try:
+        ev = globals().get("_evaluator")
+        env_vars = getattr(getattr(ev, "global_env", None), "variables", None)
+        if isinstance(env_vars, dict):
+            words |= {str(k) for k in env_vars.keys()
+                      if str(k).isidentifier() and not str(k).startswith("_")}
+    except Exception:
+        pass
+    try:
+        ext = getattr(basic, "EXTENDED_BUILTINS", None)
+        if isinstance(ext, dict):
+            words |= {str(k) for k in ext.keys()
+                      if str(k).isidentifier() and not str(k).startswith("_")}
+    except Exception:
+        pass
+    return words
+
+
 def _rebuild_keywords(e):
     if not _editor_alive(e):
         return
     try:
-        extras = getattr(e, "_sc_extra_words", set())
+        extras = set(getattr(e, "_sc_extra_words", set())) | _builtin_api_words()
         base = "def class return if elif else for while break continue import as from pass None True False "
         e.SetKeyWords(1, base + " ".join(sorted(extras)))
         e.Colourise(0, -1)
@@ -5422,7 +5445,8 @@ def editor_show_autocomplete(h):
         return
     try:
         base = "def class return if elif else for while break continue import as from pass None True False"
-        words = sorted(set(base.split()) | getattr(e, "_sc_extra_words", set()))
+        words = sorted(set(base.split()) | getattr(e, "_sc_extra_words", set())
+                       | _builtin_api_words())
         pos = e.GetCurrentPos()
         word_start = e.WordStartPosition(pos, True)
         e.AutoCompSetIgnoreCase(True)
