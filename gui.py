@@ -4918,7 +4918,15 @@ def webview_load_html(h, html, base_url=""):
 
 def webview_run_script(h, script):
     wv = _wxof(h)
-    if _is_alive(wv) and hasattr(wv, "RunScript"):
+    if not _is_alive(wv):
+        return
+    # RunScript is synchronous and, on wxMSW (IE / WebView2 backends), pumps
+    # or waits on the message loop — it deadlocks when no event loop is
+    # running (tests, scripts that build the UI before RUN).  Prefer the
+    # non-blocking RunScriptAsync whenever the build has it.
+    if hasattr(wv, "RunScriptAsync"):
+        _safe(wv.RunScriptAsync, str(script))
+    elif hasattr(wv, "RunScript"):
         _safe(wv.RunScript, str(script))
 
 

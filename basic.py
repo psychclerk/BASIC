@@ -3403,8 +3403,12 @@ def _bi_process_output(cmd, args=None, timeout=120.0):
 
 def _bi_process_run(cmd, args=None, timeout=120.0):
     try:
-        result = _subprocess.run(_proc_cmd(cmd, args), timeout=float(timeout))
+        result = _subprocess.run(_proc_cmd(cmd, args), timeout=float(timeout),
+                                 stdout=_subprocess.DEVNULL,
+                                 stderr=_subprocess.DEVNULL)
         return result.returncode
+    except OSError as e:
+        raise RuntimeError_(f"PROCESS_RUN failed: {e}")
     except OSError as e:
         raise RuntimeError_(f"PROCESS_RUN failed: {e}")
 

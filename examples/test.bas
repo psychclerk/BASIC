@@ -1500,27 +1500,36 @@ SUB test_gui_statusbar()
 END SUB
 
 SUB test_gui_webview()
+    PRINT "  wv: create"
     wv = S["w"].webview()
+    PRINT "  wv: available/load_html"
     ok(LAMBDA: gui.webview_available())
     wv.webview_load_html("<h1>Hello</h1>")
+    PRINT "  wv: load_url/getters"
     ok(LAMBDA: wv.webview_load_url("about:blank"))
     ok(LAMBDA: wv.webview_get_url())
     ok(LAMBDA: wv.webview_get_title())
     ok(LAMBDA: wv.webview_get_status())
+    PRINT "  wv: run_script"
     ok(LAMBDA: wv.webview_run_script("1 + 1"))
+    PRINT "  wv: zoom/back/forward"
     ok(LAMBDA: wv.webview_set_zoom(1.25))
     ok(LAMBDA: wv.webview_get_zoom())
     ok(LAMBDA: wv.webview_back())
     ok(LAMBDA: wv.webview_forward())
     ok(LAMBDA: wv.webview_can_go_back())
+    PRINT "  wv: reload/stop/cache"
     ok(LAMBDA: wv.webview_reload())
     ok(LAMBDA: wv.webview_stop())
     ok(LAMBDA: wv.webview_clear_cache())
+    PRINT "  wv: find/editable/agent"
     ok(LAMBDA: wv.webview_find("x"))
     ok(LAMBDA: wv.webview_set_editable(FALSE))
     ok(LAMBDA: wv.webview_set_user_agent("PyBASIC"))
+    PRINT "  wv: route_scheme"
     routed = wv.webview_route_scheme("test", LAMBDA topic: 0)
     is_true(IS_BOOLEAN(routed), "webview_route_scheme returns bool")
+    PRINT "  wv: event bindings"
     ok(LAMBDA: wv.webview_on_loaded(LAMBDA url: 0))
     ok(LAMBDA: wv.webview_on_navigating(LAMBDA url: 0))
     ok(LAMBDA: wv.webview_on_title(LAMBDA t: 0))
