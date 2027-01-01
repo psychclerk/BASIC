@@ -13,6 +13,7 @@
 
 IMPORT gui
 IMPORT time AS tm
+IMPORT sys
 
 # ---------------------------------------------------------------
 # Harness
@@ -747,11 +748,11 @@ SUB test_config()
 END SUB
 
 SUB test_process()
-    out = PROCESS_OUTPUT("python3", ["-c", "print(7)"])
+    out = PROCESS_OUTPUT(sys.executable, ["-c", "print(7)"])
     eq(out.strip(), "7", "PROCESS_OUTPUT captures stdout")
-    rc = PROCESS_RUN("python3", ["-c", "print(7)"])
+    rc = PROCESS_RUN(sys.executable, ["-c", "print(7)"])
     eq(rc, 0, "PROCESS_RUN exit code")
-    job = PROCESS_START("python3", ["-c", "print(11)"])
+    job = PROCESS_START(sys.executable, ["-c", "print(11)"])
     FOR i = 1, 100 DO
         IF PROCESS_DONE(job) THEN
             BREAK
@@ -1585,8 +1586,8 @@ END SUB
 
 SUB test_gui_drop_target()
     w = S["w"]
-    gui._wxof  ' reference module attr access path stays valid
-    dt = gui.wx.FileDropTarget()
+    dt = gui.drop_target()
+    is_true(dt != NULL, "drop target factory")
     gui._wxof(w).SetDropTarget(dt)
     is_true(gui._wxof(w).GetDropTarget() != NULL, "drop target installed")
 END SUB

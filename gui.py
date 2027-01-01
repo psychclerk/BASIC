@@ -3183,6 +3183,37 @@ def widget_center_on_parent(h):
         _safe(w.CenterOnParent)
 
 
+def drop_target():
+    """A concrete, standalone wx.FileDropTarget.
+
+    wx.FileDropTarget itself is abstract (C++ pure virtual) and cannot be
+    instantiated directly; use this when wiring a target with
+    widget_set_drop_target. The dropped paths land in the target's FILES
+    attribute.
+    """
+    try:
+        base = wx.FileDropTarget
+    except Exception:
+        return None
+    if not isinstance(base, type):
+        return None
+
+    class _StandaloneTarget(base):
+        def __init__(self):
+            super().__init__()
+            self.FILES = []
+
+        def OnDropFiles(self, x, y, filenames):
+            self.FILES = list(filenames)
+            return True
+
+    try:
+        return _StandaloneTarget()
+    except (RuntimeError, Exception) as e:
+        _log.warning("drop_target: %s", e)
+        return None
+
+
 def widget_set_drop_target(h, target):
     w = _wxof(h)
     if _is_alive(w) and hasattr(w, "SetDropTarget"):
@@ -4204,6 +4235,7 @@ def statusbar_set_widths(h, widths):
     if _is_alive(sb):
         try:
             widths = [_safe_int(x) for x in widths]
+            widths = _statusbar_fit(sb, widths)
             if hasattr(sb, "SetStatusWidths"):
                 sb.SetStatusWidths(widths)
             else:
@@ -4212,6 +4244,19 @@ def statusbar_set_widths(h, widths):
             _STATUSBAR_WIDTHS[sb.GetId()] = widths
         except (RuntimeError, Exception) as e:
             _log.warning("statusbar_set_widths: %s", e)
+
+
+def _statusbar_fit(sb, values):
+    """Pad/trim a per-field list to the status bar's actual field count."""
+    try:
+        n = int(sb.GetFieldsCount())
+    except (RuntimeError, Exception):
+        n = 0
+    if n <= 0:
+        return list(values)
+    if len(values) < n:
+        return list(values) + [-1] * (n - len(values))
+    return list(values[:n])
 
 
 # ==================== MENUBAR / MENU / TOOLBAR ====================
@@ -4551,11 +4596,22 @@ def splitter(parent, orientation="horizontal"):
     return w
 
 
+def _splitter_adopt(sp, widget):
+    """Make sure a pane is a child of the splitter before splitting."""
+    if isinstance(widget, wx.Window) and widget.GetParent() is not sp:
+        try:
+            widget.Reparent(sp)
+        except (RuntimeError, Exception) as e:
+            _log.warning("splitter reparent: %s", e)
+
+
 def splitter_split_vertical(h, top_widget, bottom_widget, sash=0):
     sp = _wxof(h)
     t = _wxof(top_widget)
     b = _wxof(bottom_widget)
     if _is_alive(sp) and isinstance(t, wx.Window) and isinstance(b, wx.Window):
+        _splitter_adopt(sp, t)
+        _splitter_adopt(sp, b)
         _safe(sp.SplitHorizontally, t, b, _scale(_safe_int(sash)))
 
 
@@ -4564,6 +4620,8 @@ def splitter_split_horizontal(h, left_widget, right_widget, sash=0):
     l = _wxof(left_widget)
     r = _wxof(right_widget)
     if _is_alive(sp) and isinstance(l, wx.Window) and isinstance(r, wx.Window):
+        _splitter_adopt(sp, l)
+        _splitter_adopt(sp, r)
         _safe(sp.SplitVertically, l, r, _scale(_safe_int(sash)))
 
 
@@ -4575,7 +4633,13 @@ def splitter_unsplit(h):
 
 def splitter_get_position(h):
     sp = _wxof(h)
-    return _safe(sp.GetSashPosition) if _is_alive(sp) else 0
+    if not _is_alive(sp):
+        return 0
+    px = _safe(sp.GetSashPosition)
+    try:
+        return int(round(float(px) / _get_dpi_scale()))
+    except (TypeError, ValueError):
+        return 0
 
 
 def splitter_set_sash(h, px):
@@ -5860,7 +5924,16 @@ def window_min_size(w, width, height):
 
 
 def window_is_open(w):
-    return _is_alive(_win_wx(w))
+    t = _win_wx(w)
+    if not _is_alive(t):
+        return False
+    try:
+        h = _windows.get(_resolve_id(w))
+        if h is not None and h._props.get("_CLOSED"):
+            return False
+    except (RuntimeError, Exception):
+        pass
+    return True
 
 
 def window_is_visible(w):
@@ -5892,6 +5965,12 @@ def window_close(w):
     t = _win_wx(w)
     if _is_alive(t):
         _safe(t.Close)
+    try:
+        h = _windows.get(_resolve_id(w))
+        if h is not None:
+            h._props["_CLOSED"] = True
+    except (RuntimeError, Exception):
+        pass
 
 
 def window_on_close(w, cb):
@@ -6905,11 +6984,11 @@ def webview_set_zoom(h, zoom):
         return
     try:
         z = float(zoom)
-        if hasattr(wv, "SetZoom"):
-            wv.SetZoom(z)
-        elif hasattr(wv, "SetZoomFactor"):
+        if hasattr(wv, "SetZoomFactor"):
             wv.SetZoomFactor(z)
-    except (RuntimeError, ValueError):
+        elif hasattr(wv, "SetZoom"):
+            wv.SetZoom(int(round(z)))
+    except (RuntimeError, TypeError, ValueError):
         pass
 
 
@@ -7448,7 +7527,7 @@ def tabs_on_page_close(h, cb):
 
 # ==================== GAP COVERAGE: MENU / MENUBAR ACCESSORS ====================
 def _menu_item_id(h, item):
-    """Resolve a menu item argument (label / MenuItem / id) to a wx id."""
+    """Resolve a menu item argument (label / MenuItem / id / position) to a wx id."""
     m = _wxof(h)
     if isinstance(item, str):
         try:
@@ -7461,7 +7540,19 @@ def _menu_item_id(h, item):
         except RuntimeError:
             return None
     if item is not None:
-        return _safe_int(item)
+        mid = _safe_int(item)
+        # A numeric argument is normally a wx id, but accept a 0-based
+        # position as a fallback (wx ids are positive, small indices are
+        # usually meant as positions — and id 0 never exists).
+        try:
+            if m is not None and _is_alive(m) and mid is not None \
+                    and m.FindItemById(mid) is None:
+                items = m.GetMenuItems()
+                if 0 <= mid < len(items):
+                    return items[mid].GetId()
+        except RuntimeError:
+            pass
+        return mid
     return None
 
 
@@ -7526,8 +7617,16 @@ def menu_item_id(h, item):
 def menu_remove(h, item):
     m = _wxof(h)
     mid = _menu_item_id(h, item)
-    if m is not None and _is_alive(m) and mid is not None:
-        _safe(m.Delete, mid)
+    if m is None or not _is_alive(m) or mid is None:
+        return
+    try:
+        # Delete the resolved MenuItem object, never a bare id: deleting a
+        # non-existent id raises a wx assertion instead of failing quietly.
+        it = m.FindItemById(mid)
+        if it is not None:
+            _safe(m.Delete, it)
+    except RuntimeError:
+        pass
 
 
 def menu_clear(h):
@@ -7635,7 +7734,7 @@ def statusbar_set_style(h, styles):
         return
     try:
         if hasattr(sb, "SetStatusStyles"):
-            sb.SetStatusStyles([_statusbar_style_val(s) for s in styles])
+            sb.SetStatusStyles([_statusbar_style_val(s) for s in _statusbar_fit(sb, list(styles))])
         else:
             _log.warning("statusbar_set_style: not supported by this wxPython build")
     except RuntimeError:
@@ -8066,11 +8165,11 @@ def editor_mark_all(h, pattern, case_insensitive=False):
         _safe(e.IndicatorClearRange, 0, e.GetLength())
         flags = 0 if case_insensitive else stc.STC_FIND_MATCHCASE
         count = 0
-        pos = e.FindText(0, e.GetLength(), text, flags)
+        pos = _stc_find_pos(e.FindText(0, e.GetLength(), text, flags))
         while pos >= 0 and count < 100000:
             count += 1
             _safe(e.IndicatorFillRange, pos, len(text))
-            pos = e.FindText(pos + len(text), e.GetLength(), text, flags)
+            pos = _stc_find_pos(e.FindText(pos + len(text), e.GetLength(), text, flags))
         return count
     except RuntimeError:
         return 0
@@ -8664,8 +8763,19 @@ def run_gui(source, filename="<gui>"):
 
     # 3. Build the evaluator and bind `gui` in the global env.
     try:
-        basic.set_main_thread_dispatch(
-            lambda fn, *a: wx.CallAfter(lambda: _safe(fn, *a)))
+        def _dispatch(fn, *a):
+            # When an event loop is pumping, marshal to the GUI thread.
+            # Before the loop starts (or between loops) nothing would ever
+            # deliver a CallAfter, so run the callback inline instead.
+            try:
+                loop_active = wx.EventLoopBase.GetActive() is not None
+            except (RuntimeError, Exception):
+                loop_active = False
+            if loop_active:
+                wx.CallAfter(lambda: _safe(fn, *a))
+            else:
+                _safe(fn, *a)
+        basic.set_main_thread_dispatch(_dispatch)
     except AttributeError:
         pass
     _evaluator = basic.Evaluator()
