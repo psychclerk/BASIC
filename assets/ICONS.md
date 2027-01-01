@@ -1,11 +1,15 @@
 # PyBASIC icon set (`gui.toolbar_icon(name)`)
 
-Toolbar icons are drawn programmatically by `gui.py` — no image files needed.
-Use them in a declarative toolbar (`ICON = "name"`) or imperatively
+Toolbar icons come from **wx built-in stock bitmaps** (`wx.ArtProvider`) —
+no image files needed; `gui.py` maps each icon name to a stock-art id (with
+fallback ids for older wx builds). Use them in a declarative toolbar
+(`ICON = "name"`) or imperatively
 (`tb.toolbar_add_button("Save", do_save, gui.toolbar_icon("save"))`).
 
-The line-drawn glyphs use a mid-blue stroke that stays visible on both dark
-and light toolbars. Unknown names fall back to a neutral placeholder.
+`wrap` (and any unknown name) has no stock bitmap and uses gui.py's
+programmatically drawn glyph instead — a mid-blue stroke that stays visible
+on both dark and light toolbars. The drawn glyphs are also the fallback when
+`wx.ArtProvider` is unavailable.
 
 ## Full catalog
 

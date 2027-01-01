@@ -4946,15 +4946,70 @@ _ICON_COLORS = {
 }
 
 
-def _toolbar_icon_bitmap(name, size=16):
-    """Draw a small named glyph for toolbar buttons.
+# Icon name -> wx.ArtProvider stock-art ids (tried in order; the first id
+# that exists in the running wx build and yields a valid bitmap wins).
+# Names without an entry (wrap) or with no usable stock id fall back to the
+# programmatically drawn glyphs in _toolbar_icon_bitmap.
+_ART_ICON_IDS = {
+    "new": ("ART_NEW",),
+    "open": ("ART_FILE_OPEN", "ART_OPEN"),
+    "save": ("ART_FILE_SAVE", "ART_SAVE"),
+    "find": ("ART_FIND", "ART_SEARCH"),
+    "goto": ("ART_JUMP_TO", "ART_GO_FORWARD"),
+    "refresh": ("ART_REFRESH", "ART_RELOAD"),
+    "check": ("ART_TICK_MARK", "ART_APPLY"),
+    "run": ("ART_MEDIA_PLAY", "ART_GO_FORWARD"),
+    "stop": ("ART_CROSS_MARK", "ART_DELETE"),
+    "help": ("ART_HELP", "ART_HELP_BOOK"),
+    "undo": ("ART_UNDO",),
+    "redo": ("ART_REDO",),
+    "back": ("ART_GO_BACK",),
+    "forward": ("ART_GO_FORWARD",),
+    "home": ("ART_GO_HOME",),
+    "plus": ("ART_PLUS", "ART_ADD"),
+    "minus": ("ART_MINUS", "ART_REMOVE"),
+    "info": ("ART_INFORMATION", "ART_TIP"),
+    "warning": ("ART_WARNING",),
+    "error": ("ART_ERROR",),
+    "print": ("ART_PRINT",),
+    "copy": ("ART_COPY",),
+    "cut": ("ART_CUT",),
+    "paste": ("ART_PASTE",),
+    "up": ("ART_GO_UP",),
+    "down": ("ART_GO_DOWN",),
+    "left": ("ART_GO_BACK",),
+    "right": ("ART_GO_FORWARD",),
+    "exit": ("ART_QUIT",),
+}
 
-    Comprehensive set: new, open, save, find, goto, refresh, check, run, stop,
-    help, undo, redo, back, forward, home, plus, minus, info, warning, error,
-    print, copy, cut, paste, up, down, left, right, exit, wrap.  Aliases:
-    rescan -> refresh, search -> find, contents -> home.  Falls back to the
-    neutral placeholder bitmap for unknown names or when drawing is
-    unavailable.
+
+def _art_icon_bitmap(name, size=16):
+    """wx built-in (stock) bitmap for a toolbar icon name, or None."""
+    try:
+        ap = getattr(wx, "ArtProvider", None)
+        if ap is None:
+            return None
+        s = _scale(size)
+        for attr in _ART_ICON_IDS.get(str(name).strip().lower(), ()):
+            art = getattr(wx, attr, None)
+            if art is None:
+                continue
+            try:
+                bmp = ap.GetBitmap(art, wx.ART_TOOLBAR, wx.Size(s, s))
+            except Exception:
+                continue
+            if bmp is not None and getattr(bmp, "IsOk", lambda: False)():
+                return bmp
+    except Exception:
+        return None
+    return None
+
+
+def _toolbar_icon_bitmap(name, size=16):
+    """A toolbar icon: wx stock art (wx.ArtProvider) when available, else a
+    programmatically drawn glyph.  Aliases: rescan -> refresh,
+    search -> find, contents -> home; unknown names draw the neutral
+    placeholder.
     """
     try:
         s = _scale(size)
@@ -4965,6 +5020,9 @@ def _toolbar_icon_bitmap(name, size=16):
             key = "find"
         if key == "contents":
             key = "home"
+        art_bmp = _art_icon_bitmap(key, size)
+        if art_bmp is not None:
+            return art_bmp
         bmp = wx.Bitmap(s, s, 32)
         mdc = wx.MemoryDC(bmp)
         mdc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))

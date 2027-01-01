@@ -1168,8 +1168,14 @@ class MemoryDC(Auto):
     def __exit__(self, *a): return False
 
 class ArtProvider(Auto):
+    _requested = []
     @staticmethod
-    def GetBitmap(*a, **k): return Bitmap()
+    def GetBitmap(*a, **k):
+        try:
+            ArtProvider._requested.append(str(a[0]))
+        except Exception:
+            pass
+        return Bitmap(16, 16, 32)
     @staticmethod
     def GetIcon(*a, **k): return Icon()
 
@@ -1262,7 +1268,7 @@ wx = make_mod(
     GridCellCoords=GridCellCoords, FileDropTarget=FileDropTarget,
     App=App, Display=Display, MessageDialog=MessageDialog,
     TextEntryDialog=TextEntryDialog, PasswordEntryDialog=PasswordEntryDialog,
-    AcceleratorEntry=AcceleratorEntry,
+    AcceleratorEntry=AcceleratorEntry, ART_TOOLBAR="ART_TOOLBAR",
     SingleChoiceDialog=SingleChoiceDialog, FileDialog=FileDialog,
     ColourDialog=ColourDialog, ColourData=ColourData, FontDialog=FontDialog,
     FontData=FontData, DirDialog=DirDialog, Clipboard=Clipboard,
@@ -1462,6 +1468,44 @@ _html2 = make_mod("wx.html2", WebView=_WV, WebViewEvent=_Evt,
                   WEBVIEW_FIND_WRAP=21)
 # capture the last loaded HTML for tests
 _html2.last_html = lambda: _wv_state.get("html", "")
+
+wx.ART_NEW = "ART_NEW"
+wx.ART_FILE_OPEN = "ART_FILE_OPEN"
+wx.ART_OPEN = "ART_OPEN"
+wx.ART_FILE_SAVE = "ART_FILE_SAVE"
+wx.ART_SAVE = "ART_SAVE"
+wx.ART_FIND = "ART_FIND"
+wx.ART_SEARCH = "ART_SEARCH"
+wx.ART_JUMP_TO = "ART_JUMP_TO"
+wx.ART_GO_FORWARD = "ART_GO_FORWARD"
+wx.ART_REFRESH = "ART_REFRESH"
+wx.ART_RELOAD = "ART_RELOAD"
+wx.ART_TICK_MARK = "ART_TICK_MARK"
+wx.ART_APPLY = "ART_APPLY"
+wx.ART_MEDIA_PLAY = "ART_MEDIA_PLAY"
+wx.ART_CROSS_MARK = "ART_CROSS_MARK"
+wx.ART_DELETE = "ART_DELETE"
+wx.ART_HELP = "ART_HELP"
+wx.ART_HELP_BOOK = "ART_HELP_BOOK"
+wx.ART_UNDO = "ART_UNDO"
+wx.ART_REDO = "ART_REDO"
+wx.ART_GO_BACK = "ART_GO_BACK"
+wx.ART_GO_HOME = "ART_GO_HOME"
+wx.ART_PLUS = "ART_PLUS"
+wx.ART_ADD = "ART_ADD"
+wx.ART_MINUS = "ART_MINUS"
+wx.ART_REMOVE = "ART_REMOVE"
+wx.ART_INFORMATION = "ART_INFORMATION"
+wx.ART_TIP = "ART_TIP"
+wx.ART_WARNING = "ART_WARNING"
+wx.ART_ERROR = "ART_ERROR"
+wx.ART_PRINT = "ART_PRINT"
+wx.ART_COPY = "ART_COPY"
+wx.ART_CUT = "ART_CUT"
+wx.ART_PASTE = "ART_PASTE"
+wx.ART_GO_UP = "ART_GO_UP"
+wx.ART_GO_DOWN = "ART_GO_DOWN"
+wx.ART_QUIT = "ART_QUIT"
 
 _lib = make_mod("wx.lib.scrolledpanel", ScrolledPanel=ScrolledWindow)
 wx.lib = types.SimpleNamespace(scrolledpanel=_lib)
