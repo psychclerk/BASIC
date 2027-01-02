@@ -173,6 +173,24 @@ CREATE WINDOW main
                                 live_update()
                             END ON
                         END CREATE
+                        CREATE DATEPICKER dp
+                            VALUE = "2025-06-15"
+                            ON CHANGE DO
+                                live_update()
+                            END ON
+                        END CREATE
+                        CREATE TIMEPICKER tp
+                            VALUE = "08:30"
+                            ON CHANGE DO
+                                live_update()
+                            END ON
+                        END CREATE
+                    END CREATE
+                    CREATE CALENDAR cal
+                        VALUE = "2025-06-15"
+                        ON CHANGE DO
+                            sb.TEXT = "Calendar: " + cal.VALUE
+                        END ON
                     END CREATE
                     CREATE LABEL live
                         TEXT = "Live: type, slide, tick or pick anything above."
@@ -402,7 +420,7 @@ SUB live_update()
     IF ck_b.CHECKED THEN
         drink = "coffee"
     END IF
-    live.TEXT = "Live: " + n + " | enthusiasm " + str(feel.VALUE) + "/100 | " + drink + " x" + str(spin.VALUE) + " | combo " + combo.VALUE + "/" + choice.VALUE + " | dark=" + str(ck_dark.CHECKED) + " | toggle=" + str(tgl.CHECKED)
+    live.TEXT = "Live: " + n + " | enthusiasm " + str(feel.VALUE) + "/100 | " + drink + " x" + str(spin.VALUE) + " | combo " + combo.VALUE + "/" + choice.VALUE + " | date " + str(dp.VALUE) + " " + str(tp.VALUE) + " | dark=" + str(ck_dark.CHECKED) + " | toggle=" + str(tgl.CHECKED)
     feel_p.VALUE = feel.VALUE
     sb.TEXT = "Inputs updated"
 END SUB
