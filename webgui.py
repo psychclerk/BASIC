@@ -1023,7 +1023,8 @@ body { margin:0; background:#111; color:var(--fg);
             display:flex; justify-content:space-between; }
 .titlebar .x { cursor:pointer; padding:0 6px; }
 .titlebar .x:hover { background:#c44; }
-.wbody { flex:1; display:flex; flex-direction:column; min-height:0; }
+.wbody { flex:1; display:flex; flex-direction:column; min-height:0;
+         overflow:auto; }
 .vbox { display:flex; flex-direction:column; flex:1; min-height:0; }
 .hbox { display:flex; flex-direction:row; align-items:center; }
 button.pbtn { background:var(--btn); color:var(--fg); border:1px solid var(--line);
@@ -1070,7 +1071,7 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
 
 /* ---- calendar / date / time ---- */
 .pcal { background:var(--panel); border:1px solid var(--line); border-radius:6px;
-  padding:6px; user-select:none; }
+  padding:6px; user-select:none; width:fit-content; }
 .pcal-head { display:flex; align-items:center; justify-content:space-between;
   margin-bottom:4px; }
 .pcal-label { font-weight:600; }
@@ -1084,7 +1085,7 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
 .pcal-day:hover { background:var(--hover, #2a2a2a); }
 .pcal-day.pcal-sel { background:var(--accent); color:#fff; font-weight:600; }
 .pcal-empty { cursor:default; }
-.pcal-wrap { display:inline-block; }
+.pcal-wrap { display:inline-block; align-self:flex-start; }
 .pdp { position:relative; display:inline-block; }
 .pdp-btn { font-size:12px; }
 .pdp-pop { position:absolute; top:100%; left:0; z-index:60; margin-top:4px;
@@ -1361,6 +1362,14 @@ function renderAll(j){
   restoreFocus();
 }
 
+const TALL_KINDS = new Set(["EDITOR","TEXTAREA","TABLE","DATAGRID","LISTBOX",
+  "TREEVIEW","FILETREE","WEBVIEW","CANVAS","RICHTEXT","HTML","IMAGE",
+  "NOTEBOOK","SPLITTER"]);
+function hasTallWidget(n){
+  if(TALL_KINDS.has(n.kind)) return true;
+  return (n.children||[]).some(hasTallWidget);
+}
+
 function renderWindow(w){
   const win = el("div","win"); win.id = "win-"+w.id;
   win.dataset.wid = w.id;
@@ -1419,7 +1428,14 @@ function renderWindow(w){
   });
   win.appendChild(tb);
   const body = el("div","wbody");
-  for(const c of w.children) body.appendChild(renderNode(c));
+  for(const c of w.children){
+    const node = renderNode(c);
+    if(hasTallWidget(c)){ node.style.flex = "1 1 0"; node.style.minHeight = "0";
+      if(node.tagName !== "TEXTAREA" && node.tagName !== "SELECT")
+        node.style.overflow = "auto"; }
+    else { node.style.flex = "0 0 auto"; }
+    body.appendChild(node);
+  }
   win.appendChild(body);
   return win;
 }
