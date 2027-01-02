@@ -9678,13 +9678,27 @@ def preprocess(source, evaluator, env):
 
 
 # ==================== RUN ====================
+def _script_wants_web(filename):
+    """A script whose name is tagged with a trailing 'w' (todow.txt,
+    notepadw.bas, ...) is designed for the webgui; run it there unless the
+    user explicitly chose a backend via PYBASIC_GUI."""
+    if (_env_get("PYBASIC_GUI", "") or "").strip():
+        return False
+    stem = os.path.splitext(os.path.basename(str(filename or "")))[0].lower()
+    return len(stem) > 1 and stem.endswith("w")
+
+
 def run_gui(source, filename="<gui>"):
     """Parse + run a PyBASIC GUI script with CREATE preprocessing.
 
     Set PYBASIC_GUI=web (or pass --web to gui.py) to run the same script in a
-    browser (WebView2/Chrome/Edge) instead of wx — see webgui.py.
+    browser (WebView2/Chrome/Edge) instead of wx — see webgui.py.  A 'w'
+    filename tag (todow.txt, idew.txt, notepadw.txt, ...) selects the web
+    backend automatically.
     """
     backend = (_env_get("PYBASIC_GUI", "") or "").strip().lower()
+    if not backend and _script_wants_web(filename):
+        backend = "web"
     if backend in ("web", "webview", "html"):
         import webgui
         return webgui.run_web_gui(

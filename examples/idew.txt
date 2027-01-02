@@ -1,0 +1,1656 @@
+# ide.txt — the PyBASIC IDE, written in PyBASIC.
+# Run:  python gui.py examples/ide.txt
+#
+# A self-hosted code editor + help system for the PyBASIC dialect:
+#   - menus, toolbar buttons, Scintilla code editor (Python lexer)
+#   - Code Navigation panel: SUB / FUNCTION / CLASS / CREATE entries,
+#     click an entry to jump to its line
+#   - Find & Replace panel (Edit > Find...): non-modal subwindow with
+#     Find Next (wrap-around), Replace, Replace All and Match case, with
+#     Mark All highlighting of every match in the editor; Go to line too
+#   - View menu: toggle line numbers / wrap lines for all editor tabs
+#   - the Code Navigation panel follows tab switches (notebook ON CHANGE)
+#   - Run (F5): saves the file and launches it with basic.py or gui.py;
+#     Run JIT (toolbar / Run menu) launches with --jit
+#   - Check Syntax (F6): parses the buffer with the real basic.py lexer +
+#     parser and bookmarks the offending line on a syntax error
+#   - menu accelerators (CTRL+S save, CTRL+F find) and app-wide HOTKEYs
+#   - editor look & feel: Courier New 10, block caret, current-line
+#     highlight and a code-folding margin next to the line numbers
+#   - dirty tracking in the window title, status bar with file + line count
+#   - Help window: an HTML help browser (WEBVIEW) in the ABASIC IDE style -
+#     styled pages (navy/yellow QBASIC-ish theme), a contents index, help://
+#     links routed through the navigation event, Back button, and a live
+#     search box.  Parses the real help.txt reference found next to the
+#     repository root, plus embedded quick-reference pages.
+#
+# Module state lives in the S dict (mutated in place) so every SUB sees
+# the same values regardless of the dialect's local-shadowing rules.
+
+IMPORT basic
+IMPORT gui
+IMPORT subprocess
+IMPORT sys
+
+S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
+     "outline": [], "help_titles": [], "help_bodies": [],
+     "help_all_titles": [], "help_all_bodies": [], "help_from": "",
+     "cursor": "Ln 1, Col 1", "status_left": "Ready",
+     "help_routed": FALSE, "help_hist": [], "help_pos": -1,
+     "recent": [], "buffers": [], "cur": 0, "closing": FALSE,
+     "show_lineno": TRUE, "wrap": FALSE, "find_case": FALSE}
+
+# ---------------------------------------------------------------- help pages
+welcome_page = """
+PyBASIC IDE
+
+This IDE is itself a PyBASIC program (examples/ide.txt) built with the
+declarative GUI dialect (gui.py).
+
+Getting started:
+  - File > New            start an untitled program
+  - File > Open           open a .txt / .bas program
+  - File > Save           save; Save As for a new file
+  - Run > Run (F5)        save + launch with basic.py or gui.py
+  - Help > Contents (F1)  this help window
+
+Code Navigation (left panel) lists every SUB, FUNCTION, CLASS and
+CREATE block in the current file. Click an entry to jump to its line.
+The list refreshes when you switch editor tabs.
+
+Find & Replace (Edit > Find...) opens a panel with Find Next,
+Replace, Replace All and a Match case option. Matches wrap around and
+are highlighted with bookmarks in the editor.
+Go to line jumps to a numbered line.
+
+The help topics on the right are parsed from the repository's help.txt
+keyword reference, plus embedded quick-reference pages.
+"""
+
+lang_page = """
+LANGUAGE QUICK REFERENCE
+
+Control flow (keywords are ALL-CAPS; lowercase words are identifiers):
+  IF cond THEN ... ELSEIF cond THEN ... ELSE ... END IF
+  WHILE cond DO ... END WHILE
+  FOR i = 1, 10, 2 DO ... END FOR        (inclusive bounds, optional step)
+  FOR x IN iterable DO ... END FOR
+  FOR k, v IN dict DO ... END FOR        (pairs)
+  BREAK / CONTINUE
+  SWITCH x / CASE v / CASE a..b / CASE ELSE / END SWITCH
+
+Callables:
+  SUB name(a, b = default) ... END SUB
+  FUNCTION name(x) ... RETURN value ... END FUNCTION
+  f = LAMBDA x: x * 2
+  *args / **kwargs supported; subs are first-class values.
+
+Classes:
+  CLASS Name
+      attr = value
+      SUB new(...) ... END SUB       (constructor)
+      SUB method() ... super.method() ... END SUB
+  END CLASS
+  CLASS Dog EXTENDS Animal           (also INHERITS; super / MYBASE / PARENT)
+
+Exceptions:
+  TRY ... CATCH ValueError AS e ... FINALLY ... END TRY
+  RAISE ValueError("message")        (THROW is an alias)
+
+Data:
+  [1, 2, 3]  (1, 2)  {"k": v}
+  comprehensions: [x*2 FOR x IN xs IF x % 2 == 0]
+  strings: interpolation "\${expr}", "a" + "b", slices s[1:4], methods s.upper()
+
+Comments:  # comment   REM comment   ' comment
+Imports:   IMPORT math AS m   FROM math IMPORT sqrt, pi
+"""
+
+gui_page = """
+GUI DIALECT QUICK REFERENCE
+
+A GUI script starts with IMPORT gui. Widgets are declared with CREATE
+blocks; parentage is by nesting; properties are set with PROP = value;
+events with ON EVENT DO ... END ON. The lifecycle is SHOW win + RUN.
+
+  > IMPORT gui
+  > CREATE WINDOW main
+  >     TITLE = "Hello"
+  >     CREATE VBOX root
+  >         CREATE LABEL lbl
+  >             TEXT = "Hello, world!"
+  >         CREATE BUTTON btn
+  >             TEXT = "Click me"
+  >             ON CLICK DO
+  >                 lbl.TEXT = "clicked"
+  >             END ON
+  >     END CREATE
+  > END CREATE
+  > SHOW main
+  > RUN
+
+Widget kinds: WINDOW, DIALOG, VBOX, HBOX, GRID, FORM, GROUPBOX, NOTEBOOK,
+TAB, SCROLLFRAME, SPLITTER, PANEL, LABEL, BUTTON, ENTRY, TEXTAREA,
+CHECKBOX, RADIO, COMBOBOX, CHOICE, LISTBOX, SPINBOX, SLIDER, PROGRESS,
+CANVAS, IMAGE, TREEVIEW, FILETREE, TABLE, DATAGRID, RICHTEXT, EDITOR,
+STATUS_BAR, SEPARATOR, DATEPICKER, SPACER, WEBVIEW.
+
+Events: ON CLICK, ON CHANGE, ON SELECT, ON DOUBLE_CLICK, ON KEYDOWN,
+ON CLOSE, ON RESIZE, ON DROP (files), ON CLICK_AT (canvas, gives x, y).
+
+Widgets are read and written through their handles:
+  entry.VALUE, area.TEXT, box.CHECKED, list.ITEMS, list.SEL,
+  list.ITEM_COUNT, canvas drawing: cv.CIRCLE(x, y, r), cv.RECT(...),
+  cv.LINE(...), cv.TEXT(...), cv.CLEAR()
+
+Dialogs: MSG(text, title), ASK(text, title), INPUT(prompt),
+ERROR(text, title), OPENFILE(...), SAVEFILE(...),
+COLOR_DIALOG(title, default).
+
+Try it: open demogui.txt or notes.txt from the examples folder and press F5.
+"""
+
+builtin_page = """
+EXTENDED BUILTINS
+
+Database (SQLite, parameterised - safe from SQL injection):
+  OPEN_DATABASE("app.db")        open (and make current)
+  DB_EXECUTE(sql)                DDL/DML, returns affected rows
+  DB_QUERY(sql, params...)       SELECT -> list of row dicts
+  DB_INSERT("t", {"a": 1})       dict of column values -> rowid
+  DB_FIND("t", {"a": 1})         where-dict lookup -> list of row dicts
+  DB_FIND("t", {"a": 1}, TRUE)   -> single row or NULL
+  DB_UPDATE("t", {"a": 2}, {"id": 1})
+  DB_DELETE("t", {"id": 1})
+  DB_ADD_COLUMN("t", "note", "TEXT")
+  DB_CLOSE()
+
+Files and directories:
+  COPY_FILE src, dst / MOVE_FILE src, dst / DELETE_FILE path
+  MAKE_DIRECTORY path / REMOVE_DIRECTORY path
+  LIST_DIRECTORY(path) -> list    FILE_SIZE(path) -> bytes
+  FILE_EXISTS / IS_FILE / IS_DIRECTORY
+  CURRENT_DIRECTORY() -> path     CHANGE_DIRECTORY(path) -> TRUE/FALSE
+
+Strings and collections:
+  SPLIT(s, sep) -> list     JOIN(list, sep) -> string
+  REPLACE(s, old, new)      TRIM(s)
+  AVERAGE(list) -> number   IS_NUMERIC(value) -> TRUE/FALSE
+
+Dates and times:
+  NOW() -> "YYYY-MM-DD HH:MM:SS"     TODAY() -> "YYYY-MM-DD"
+  DATE_ADD("2024-01-31", months = 1) -> "2024-02-29"  (month-end clamped)
+  DATE_ADD(date, days = n)           DATE_DIFF(a, b) -> days
+  DATE_FORMAT(date, "%d/%m/%Y")
+
+Background tasks (threads; TASK_RUN takes a named SUB/FUNCTION):
+  TASK_RUN("id", "subName", args...)   start a background SUB
+  AWAIT("id")                          block until finished -> result
+  TASK_RESULT("id") / TASK_ERROR("id") result / error message (or NULL)
+  TASK_DONE("id") / TASK_RUNNING("id") / TASK_CANCELLED("id") -> TRUE/FALSE
+  TASK_CANCEL("id")                    ask the task to stop at TASK_YIELD
+  TASK_ON("id", "DONE", sub)           fire sub(value) on the GUI thread
+  TASK_ON("id", "ERROR", sub)          fire sub(message) on failure
+  TASK_WAIT("id", timeout_s) -> TRUE when finished
+  TASK_COUNT() -> number of known tasks
+
+HTTP (network failures raise RuntimeError - use TRY/CATCH):
+  HTTP_GET(url) -> body                HTTP_POST(url, body) -> body
+  HTTP_REQUEST(url, options) -> {status, headers, body, url}
+     options dict keys: METHOD, BODY, HEADERS (dict), TIMEOUT (seconds)
+  HTTP_DOWNLOAD(url, path) -> TRUE on success
+  A dict/list BODY is sent as JSON automatically.
+
+Persistent settings (JSON in the user config directory):
+  CONFIG_USE("myapp")                  select the app name first
+  CONFIG_SET("key", value)             store + save
+  CONFIG_GET("key", default)           read
+  CONFIG_HAS("key") / CONFIG_DELETE("key")
+
+Processes:
+  PROCESS_RUN(["python3", "-V"]) -> output (blocking)
+  PROCESS_START("id", cmd_list)        background, line-buffered
+  PROCESS_DONE("id") -> TRUE/FALSE     PROCESS_RESULT("id") -> output
+  PROCESS_OUTPUT("id") -> output so far
+  PROCESS_READLINE("id") -> line or NULL when the stream is drained
+
+Regular expressions:
+  REGEX_MATCH(pattern, s) -> TRUE/FALSE
+  REGEX_FIND(pattern, s) -> first match or NULL
+  REGEX_FINDALL(pattern, s) -> list
+  REGEX_REPLACE(pattern, repl, s)
+
+Zip archives:
+  ZIP_CREATE(path)   ZIP_ADD(zip, name, file)
+  ZIP_LIST(zip) -> list of names
+  ZIP_EXTRACT(zip, name, dest_dir)
+
+Passwords:
+  PASSWORD_STRENGTH(s) -> 0..100       PASSWORD_LABEL(s) -> text label
+  PASSWORD_VALID(s, min_len) -> TRUE/FALSE
+
+Type predicates: IS_NULL, IS_NUMBER, IS_STRING, IS_BOOLEAN, IS_LIST,
+IS_DICT (all take one value; IS_NUMBER is FALSE for booleans).
+Math: RND()  SQR(x)  LOG(x) (base 10)  LN(x)
+Classic strings: LEFT(s, n)  RIGHT(s, n)  MID(s, start, n)  INSTR(s, sub)
+  UPPER(s)  LOWER(s)
+
+WebSockets (client; failures raise RuntimeError):
+  WSOCKET_OPEN(name, url) -> TRUE      WSOCKET_SEND(name, text)
+  WSOCKET_RECV(name, timeout_s) -> message or NULL on timeout
+  WSOCKET_OPENED(name) -> TRUE/FALSE   WSOCKET_CLOSE(name)
+  WSOCKET_COUNT() -> number of open sockets
+
+Printed reports -> PDF (Courier, US Letter):
+  PRINT_TEXT("line")   PRINT_PAGEBREAK()   PRINT_CLEAR()
+  PRINT_PDFSAVE(path, title) -> page count
+
+Tabs: every open file lives in its own tab (NOTEBOOK docs). File > New
+opens a fresh tab, File > Open focuses an already-open file or opens a
+new tab, File > Close Tab (CTRL+W) closes the current one (saving is
+offered first when the buffer is dirty); a dirty buffer shows "* " in
+its tab title.
+
+Editor handles: cur_ed().SET_FONT("Courier New", 8) sets the code font,
+SET_FOLDING(TRUE) adds a code-folding margin between the line
+numbers and the code (click to fold/unfold), SET_CURRENT_LINE(TRUE)
+highlights the caret line, SET_CARET("BLOCK") block caret,
+MARK_ALL(pattern) marks every match (returns the count),
+CLEAR_MARKS() clears them, SET_BOOKMARK(line) sets a bookmark.
+Notebook runtime: docs.ADD_EDITOR(title) adds an editor tab,
+docs.SET_TITLE(i, t), docs.REMOVE(i), docs.SELECTED(), docs.COUNT().
+App-wide shortcut keys: HOTKEY("CTRL+S").  Menu accelerators:
+ITEMS = [["Save", sub, "CTRL+S"]].
+
+Classic builtins: PRINT, INPUT, LEN, TYPE, INT, FLOAT, STR, BOOL, ABS,
+MIN, MAX, SUM, RANGE, ENUMERATE, ZIP, MAP, FILTER, SORTED, REVERSED,
+ORD, CHR, HEX, BIN, ROUND, ISINSTANCE, ISSUBCLASS, CALLABLE, HASATTR,
+GETATTR, ID, HASH, REPR, ANY, ALL, OPEN, FORMAT, CLS, LOCATE.
+"""
+
+# ---------------------------------------------------------------- window tree
+CREATE WINDOW ui
+    TITLE = "PyBASIC Web IDE - untitled.txt"
+    ON KEYDOWN DO
+        on_key(key)
+    END ON
+
+    CREATE MENUBAR menus
+        CREATE MENU mfile
+            TITLE = "File"
+            ITEMS = [["New", m_new], ["Open...", m_open], ["Save", m_save, "CTRL+S"], ["Save As...", m_saveas], ["Close Tab", m_close_tab, "CTRL+W"], ["Quit", m_exit]]
+        END CREATE
+        CREATE MENU mrecent
+            TITLE = "Recent"
+        END CREATE
+        CREATE MENU medit
+            TITLE = "Edit"
+            ITEMS = [["Undo", edit_undo], ["Select All", edit_select_all], ["Find...", m_find, "CTRL+F"], ["Find Next", on_find_next], ["Go to line...", do_goto]]
+        END CREATE
+        CREATE MENU mview
+            TITLE = "View"
+            ITEMS = [["Toggle Line Numbers", view_lineno], ["Toggle Wrap Lines", view_wrap]]
+        END CREATE
+        CREATE MENU mrun
+            TITLE = "Run"
+            ITEMS = [["Run (F5)", m_run], ["Run JIT", do_run_jit], ["Check Syntax (F6)", m_check]]
+        END CREATE
+        CREATE MENU mtheme
+            TITLE = "Theme"
+            ITEMS = [["Dark", t_dark], ["Light", t_light], ["Windows 7", t_win7], ["Windows XP", t_winxp], ["macOS", t_mac]]
+        END CREATE
+        CREATE MENU mhelp
+            TITLE = "Help"
+            ITEMS = [["Contents (F1)", on_help_contents], ["Search Help...", on_help_search], ["About", on_about]]
+        END CREATE
+    END CREATE
+
+    CREATE TOOLBAR tb
+        CREATE BUTTON tb_new
+            TEXT = "New"
+            ICON = "new"
+            ON CLICK DO
+                do_new()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_open
+            TEXT = "Open"
+            ICON = "open"
+            ON CLICK DO
+                do_open()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_save
+            TEXT = "Save"
+            ICON = "save"
+            ON CLICK DO
+                do_save()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tb_sep1
+        END CREATE
+        CREATE BUTTON tb_find
+            TEXT = "Find"
+            ICON = "find"
+            ON CLICK DO
+                on_find()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_goto
+            TEXT = "Go to line"
+            ICON = "goto"
+            ON CLICK DO
+                do_goto()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tb_sep2
+        END CREATE
+        CREATE BUTTON tb_scan
+            TEXT = "Rescan"
+            ICON = "refresh"
+            ON CLICK DO
+                scan_outline()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_check
+            TEXT = "Check syntax (F6)"
+            ICON = "check"
+            ON CLICK DO
+                do_syntax_check()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_run
+            TEXT = "Run (F5)"
+            ICON = "run"
+            ON CLICK DO
+                do_run()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_runjit
+            TEXT = "Run JIT"
+            ICON = "run"
+            ON CLICK DO
+                do_run_jit()
+            END ON
+        END CREATE
+    END CREATE
+
+    CREATE SPLITTER main
+        SPLIT = "horizontal"
+        SASH = 190
+        GRAVITY = 0.0
+        MIN_PANE = 140
+
+        CREATE VBOX navcol
+            FILL = "both"
+            CREATE LISTBOX nav
+                ITEMS = []
+                ON SELECT DO
+                    nav_jump()
+                END ON
+            END CREATE
+        END CREATE
+
+        CREATE VBOX edcol
+            FILL = "both"
+            CREATE NOTEBOOK docs
+                FILL = "both"
+                ON CHANGE DO
+                    on_tab_change()
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+
+    CREATE STATUS_BAR sb
+        TEXT = "Ready"
+    END CREATE
+
+END CREATE
+
+# ---------------------------------------------------------------- help window
+CREATE WINDOW helpwin
+    TITLE = "PyBASIC Help"
+    WIDTH = 980
+    HEIGHT = 680
+
+    CREATE VBOX hv
+        PADDING = 6
+        SPACING = 6
+        CREATE TOOLBAR htoolb
+            CREATE BUTTON hb_back
+                TEXT = "Back"
+                ICON = "back"
+                ON CLICK DO
+                    help_go_back()
+                END ON
+            END CREATE
+            CREATE BUTTON hb_contents
+                TEXT = "Contents"
+                ICON = "home"
+                ON CLICK DO
+                    help_show_index()
+                END ON
+            END CREATE
+            CREATE SEPARATOR htoolb_sep
+            END CREATE
+            CREATE ENTRY help_search_box
+                PLACEHOLDER = "search all help topics..."
+                WIDTH = 220
+                ON CHANGE DO
+                    help_do_search()
+                END ON
+            END CREATE
+            CREATE BUTTON hb_search
+                TEXT = "Search"
+                ICON = "find"
+                ON CLICK DO
+                    help_do_search()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE WEBVIEW help_view
+        END CREATE
+    END CREATE
+END CREATE
+
+# ------------------------------------------------------- find & replace panel
+CREATE WINDOW frwin
+    TITLE = "Find & Replace"
+    WIDTH = 460
+    HEIGHT = 220
+    ON CLOSE DO
+        hide_find_panel()
+        RETURN FALSE
+    END ON
+
+    CREATE VBOX frv
+        PADDING = 8
+        SPACING = 6
+        CREATE HBOX frh1
+            CREATE LABEL frl1
+                TEXT = "Find:"
+            END CREATE
+            CREATE ENTRY fr_find_box
+                ON CHANGE DO
+                    S["find_last"] = fr_find_box.VALUE
+                    S["find_pos"] = 0
+                END ON
+            END CREATE
+        END CREATE
+        CREATE HBOX frh2
+            CREATE LABEL frl2
+                TEXT = "Replace:"
+            END CREATE
+            CREATE ENTRY fr_replace_box
+            END CREATE
+        END CREATE
+        CREATE CHECKBOX fr_case
+            TEXT = "Match case"
+            VALUE = FALSE
+            ON CLICK DO
+                S["find_pos"] = 0
+            END ON
+        END CREATE
+        CREATE HBOX frh3
+            CREATE BUTTON fr_next
+                TEXT = "Find Next"
+                ON CLICK DO
+                    fr_find_next()
+                END ON
+            END CREATE
+            CREATE BUTTON fr_repl
+                TEXT = "Replace"
+                ON CLICK DO
+                    fr_replace_one()
+                END ON
+            END CREATE
+            CREATE BUTTON fr_all
+                TEXT = "Replace All"
+                ON CLICK DO
+                    fr_replace_all()
+                END ON
+            END CREATE
+            CREATE BUTTON fr_close_btn
+                TEXT = "Close"
+                ON CLICK DO
+                    hide_find_panel()
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+END CREATE
+
+# ---------------------------------------------------------------- start
+HOTKEY("F6", do_syntax_check)
+
+# both toolbars are declared in their window trees; every buffer editor is
+# styled in buffer_add (Courier New 8, folding, block caret, line highlight)
+
+load_recents()
+
+SHOW ui
+do_new()
+docs.ON_CHANGE(on_tab_changed)
+set_status("Ready - F5 runs the program, F1 opens help, Help menu for the full reference")
+RUN
+
+# ---------------------------------------------------------------- helpers
+FUNCTION cur_buf()
+    IF S["cur"] < 0 OR S["cur"] >= LEN(S["buffers"]) THEN
+        RETURN NULL
+    END IF
+    RETURN S["buffers"][S["cur"]]
+END FUNCTION
+
+FUNCTION cur_ed()
+    b = cur_buf()
+    IF b == NULL THEN
+        RETURN NULL
+    END IF
+    RETURN b["ed"]
+END FUNCTION
+
+FUNCTION buffer_by_path(path)
+    FOR i IN range(LEN(S["buffers"])) DO
+        IF S["buffers"][i]["path"] == path THEN
+            RETURN i
+        END IF
+    END FOR
+    RETURN -1
+END FUNCTION
+
+SUB buffer_add(title, path, text)
+    ed2 = docs.ADD_EDITOR(title)
+    ed2.SET_FONT("Courier New", 8)
+    ed2.SET_FOLDING(TRUE)
+    ed2.SET_CARET("BLOCK")
+    ed2.SET_CURRENT_LINE(TRUE)
+    ed2.SET_LINE_NUMBERS(S["show_lineno"])
+    ed2.SET_WRAP(S["wrap"])
+    ed2.ON_CURSOR(on_cursor)
+    IF text != "" THEN
+        ed2.TEXT = text
+    END IF
+    buf = {"path": path, "title": title, "ed": ed2, "dirty": FALSE}
+    S["buffers"] = S["buffers"] + [buf]
+    S["cur"] = LEN(S["buffers"]) - 1
+    S["cur_path"] = path
+    ed2.ON_CHANGE(on_edit)
+END SUB
+
+SUB buffer_set_title(idx)
+    b = S["buffers"][idx]
+    cap = b["title"]
+    IF b["dirty"] THEN
+        cap = cap + " *"
+    END IF
+    docs.SET_TITLE(idx, cap)
+END SUB
+
+SUB base_name_of(path)
+    idx = path.rfind("/")
+    idx2 = path.rfind("\\")
+    IF idx2 > idx THEN
+        idx = idx2
+    END IF
+    RETURN path[idx + 1:LEN(path)]
+END SUB
+
+SUB set_title()
+    b = cur_buf()
+    IF b == NULL THEN
+        ui.TITLE = "PyBASIC IDE"
+        RETURN
+    END IF
+    cap = "PyBASIC IDE - " + b["title"]
+    IF b["dirty"] THEN
+        cap = cap + " *"
+    END IF
+    ui.TITLE = cap
+END SUB
+
+SUB set_status(text)
+    sb.TEXT = text
+END SUB
+
+SUB refresh_status()
+    lines = LEN(SPLIT(cur_ed().VALUE, "\n"))
+    loc = S["cur_path"]
+    IF loc == "" THEN
+        loc = "untitled.txt"
+    END IF
+    S["status_left"] = loc + "   |   " + str(lines) + " lines   |   F5 run, F1 help"
+    set_status(S["status_left"] + "   |   " + S["cursor"])
+END SUB
+
+SUB on_cursor(line, col)
+    S["cursor"] = "Ln " + str(line) + ", Col " + str(col)
+    sb.TEXT = S["status_left"] + "   |   " + S["cursor"]
+END SUB
+
+SUB mark_dirty()
+    b = cur_buf()
+    IF b == NULL THEN
+        RETURN
+    END IF
+    IF NOT b["dirty"] THEN
+        b["dirty"] = TRUE
+        buffer_set_title(S["cur"])
+        set_title()
+    END IF
+END SUB
+
+SUB mark_clean()
+    b = cur_buf()
+    IF b == NULL THEN
+        RETURN
+    END IF
+    b["dirty"] = FALSE
+    buffer_set_title(S["cur"])
+    set_title()
+    refresh_status()
+END SUB
+
+SUB read_text_file(path)
+    IF NOT FILE_EXISTS(path) THEN
+        RETURN ""
+    END IF
+    f = OPEN(path, "r")
+    text = f.read()
+    f.close()
+    RETURN text
+END SUB
+
+SUB write_text_file(path, text)
+    f = OPEN(path, "w")
+    f.write(text)
+    f.close()
+END SUB
+
+# ---------------------------------------------------------------- navigation
+SUB view_lineno()
+    S["show_lineno"] = NOT S["show_lineno"]
+    FOR i = 0, LEN(S["buffers"]) - 1 DO
+        S["buffers"][i].ed.SET_LINE_NUMBERS(S["show_lineno"])
+    END FOR
+    IF S["show_lineno"] THEN
+        set_status("Line numbers on")
+    ELSE
+        set_status("Line numbers off")
+    END IF
+END SUB
+
+SUB view_wrap()
+    S["wrap"] = NOT S["wrap"]
+    FOR i = 0, LEN(S["buffers"]) - 1 DO
+        S["buffers"][i].ed.SET_WRAP(S["wrap"])
+    END FOR
+    IF S["wrap"] THEN
+        set_status("Wrap lines on")
+    ELSE
+        set_status("Wrap lines off")
+    END IF
+END SUB
+
+SUB comment_pos(t)
+    # index of the first # that is not inside a "..." string, else -1
+    in_s = FALSE
+    i = 0
+    n = LEN(t)
+    WHILE i < n DO
+        c = t[i]
+        IF in_s THEN
+            IF c == "\"" THEN
+                in_s = FALSE
+            END IF
+        ELSEIF c == "\"" THEN
+            in_s = TRUE
+        ELSEIF c == "#" THEN
+            RETURN i
+        END IF
+        i = i + 1
+    END WHILE
+    RETURN -1
+END SUB
+
+SUB scan_outline()
+    entries = []
+    rows = SPLIT(cur_ed().VALUE, "\n")
+    total = LEN(rows)
+    S["outline"].clear()
+    in_doc = FALSE
+    FOR i = 0, total - 1 DO
+        t = rows[i].strip()
+        IF in_doc THEN
+            p = t.find("\"\"\"")
+            IF p > -1 THEN
+                in_doc = FALSE
+                t = t[p + 3:].strip()
+            ELSE
+                t = ""
+            END IF
+        ELSE
+            p = t.find("\"\"\"")
+            IF p > -1 THEN
+                q = t.find("\"\"\"", p + 3)
+                IF q > -1 THEN
+                    t = t[:p].strip()
+                ELSE
+                    t = t[:p].strip()
+                    in_doc = TRUE
+                END IF
+            END IF
+        END IF
+        cp = comment_pos(t)
+        IF cp > -1 THEN
+            t = t[:cp].strip()
+        END IF
+        IF t == "" THEN
+            CONTINUE
+        END IF
+        up = t.upper()
+        entry = ""
+        IF up[:4] == "SUB " THEN
+            name = t[4:].strip()
+            p = name.find("(")
+            IF p > -1 THEN
+                name = name[:p].strip()
+            END IF
+            IF name != "" THEN
+                entry = "SUB      " + name
+            END IF
+        ELSEIF up[:9] == "FUNCTION " THEN
+            name = t[9:].strip()
+            p = name.find("(")
+            IF p > -1 THEN
+                name = name[:p].strip()
+            END IF
+            IF name != "" THEN
+                entry = "FUNCTION " + name
+            END IF
+        ELSEIF up[:6] == "CLASS " THEN
+            entry = "CLASS    " + t[6:].strip()
+        ELSEIF up[:7] == "CREATE " THEN
+            parts = SPLIT(t, " ")
+            IF LEN(parts) >= 3 THEN
+                entry = "CREATE   " + parts[1] + " " + parts[2]
+            END IF
+        END IF
+        IF entry != "" THEN
+            entries = entries + [entry]
+            S["outline"].append(i + 1)
+        END IF
+    END FOR
+    nav.ITEMS = entries
+    nav.SEL = -1
+END SUB
+
+SUB nav_jump()
+    idx = nav.SEL
+    IF idx < 0 OR idx >= LEN(S["outline"]) THEN
+        RETURN
+    END IF
+    cur_ed().GOTO_LINE(S["outline"][idx])
+END SUB
+
+SUB jump_to_line(n)
+    cur_ed().GOTO_LINE(n)
+END SUB
+
+# ---------------------------------------------------------------- find
+SUB find_from(start_pos)
+    needle = S["find_last"]
+    IF needle == "" THEN
+        RETURN
+    END IF
+    text = cur_ed().VALUE
+    IF S["find_case"] THEN
+        hay = text
+        nee = needle
+    ELSE
+        hay = text.lower()
+        nee = needle.lower()
+    END IF
+    pos = hay.find(nee, start_pos)
+    IF pos == -1 THEN
+        pos = hay.find(nee, 0)
+        IF pos == -1 THEN
+            set_status("Not found: " + needle)
+            RETURN
+        END IF
+        IF start_pos > 0 THEN
+            set_status("Search wrapped")
+        END IF
+    END IF
+    ln = LEN(SPLIT(text[:pos], "\n"))
+    cur_ed().SELECT_POS(pos, LEN(needle))
+    S["find_pos"] = pos + LEN(needle)
+    set_status("Found at line " + str(ln + 1))
+END SUB
+
+SUB hide_find_panel()
+    TRY
+        CONFIG_SET("find_last", S["find_last"])
+        CONFIG_SET("find_case", S["find_case"])
+    CATCH Exception AS e
+        err = str(e)
+    END TRY
+    frwin.widget_hide()
+END SUB
+
+SUB save_find_prefs()
+    TRY
+        CONFIG_SET("find_last", S["find_last"])
+        CONFIG_SET("find_case", S["find_case"])
+    CATCH Exception AS e
+        err = str(e)
+    END TRY
+END SUB
+
+SUB on_find()
+    IF S["find_last"] != "" THEN
+        fr_find_box.VALUE = S["find_last"]
+    END IF
+    fr_case.CHECKED = S["find_case"]
+    S["find_pos"] = 0
+    frwin.widget_show()
+    fr_find_box.widget_focus()
+END SUB
+
+SUB fr_find_next()
+    needle = fr_find_box.VALUE
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_case"] = fr_case.CHECKED
+    save_find_prefs()
+    cur_ed().MARK_ALL(needle)
+    find_from(S["find_pos"])
+END SUB
+
+SUB fr_replace_one()
+    needle = fr_find_box.VALUE
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_case"] = fr_case.CHECKED
+    sel = cur_ed().GET_SEL_RANGE()
+    text = cur_ed().VALUE
+    IF sel[1] > sel[0] AND sel[1] <= LEN(text) THEN
+        cur = text[sel[0]:sel[1]]
+        IF S["find_case"] THEN
+            same = cur == needle
+        ELSE
+            same = cur.lower() == needle.lower()
+        END IF
+        IF same THEN
+            cur_ed().REPLACE_SELECTION(fr_replace_box.VALUE)
+            S["find_pos"] = sel[0] + LEN(fr_replace_box.VALUE)
+            find_from(S["find_pos"])
+            RETURN
+        END IF
+    END IF
+    find_from(S["find_pos"])
+END SUB
+
+SUB fr_replace_all()
+    needle = fr_find_box.VALUE
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_case"] = fr_case.CHECKED
+    n = cur_ed().REPLACE_ALL(needle, fr_replace_box.VALUE, S["find_case"])
+    IF n > 0 THEN
+        set_status("Replaced " + str(n) + " occurrence(s)")
+    ELSE
+        set_status("Not found: " + needle)
+    END IF
+END SUB
+
+SUB on_tab_changed(idx)
+    IF S["closing"] THEN
+        RETURN
+    END IF
+    IF idx < 0 OR idx >= LEN(S["buffers"]) THEN
+        RETURN
+    END IF
+    S["cur"] = idx
+    S["cur_path"] = S["buffers"][idx]["path"]
+    set_title()
+    refresh_status()
+    scan_outline()
+END SUB
+
+SUB on_find_next()
+    IF S["find_last"] == "" THEN
+        on_find()
+    ELSE
+        find_from(S["find_pos"])
+    END IF
+END SUB
+
+SUB do_goto()
+    answer = ASK_INPUT("Go to line", "Line number:")
+    IF answer == "" THEN
+        RETURN
+    END IF
+    IF IS_NUMERIC(answer) THEN
+        jump_to_line(INT(answer))
+    ELSE
+        MSG("Not a number: " + answer, "Go to line")
+    END IF
+END SUB
+
+# ---------------------------------------------------------------- files
+SUB load_file(path)
+    idx = buffer_by_path(path)
+    IF idx > -1 THEN
+        S["cur"] = idx
+        S["cur_path"] = path
+        docs.tabs_select(idx)
+        set_title()
+        scan_outline()
+        refresh_status()
+        RETURN
+    END IF
+    buffer_add(base_name_of(path), path, read_text_file(path))
+    docs.tabs_select(S["cur"])
+    mark_clean()
+    scan_outline()
+    jump_to_line(1)
+    remember_recent(path)
+END SUB
+
+FUNCTION untitled_name()
+    IF buffer_by_path("") == -1 THEN
+        RETURN "untitled.txt"
+    END IF
+    n = 2
+    WHILE buffer_by_path("<untitled" + str(n) + ">") > -1 DO
+        n = n + 1
+    END WHILE
+    RETURN "untitled" + str(n) + ".txt"
+END FUNCTION
+
+SUB do_new()
+    title = untitled_name()
+    marker = ""
+    IF title != "untitled.txt" THEN
+        marker = "<untitled" + title[8:LEN(title) - 4] + ">"
+    END IF
+    buffer_add(title, marker, "# " + title + "\n# A fresh PyBASIC program.\n\nPRINT \"Hello from PyBASIC\"\n")
+    docs.tabs_select(S["cur"])
+    mark_clean()
+    scan_outline()
+    jump_to_line(1)
+    set_status("New buffer: " + title)
+END SUB
+
+SUB do_open()
+    path = OPENFILE("Open PyBASIC program", "PyBASIC (*.txt;*.bas)|*.txt;*.bas|All files|*.*")
+    IF path == "" THEN
+        RETURN
+    END IF
+    load_file(path)
+END SUB
+
+SUB do_save()
+    b = cur_buf()
+    IF b == NULL THEN
+        RETURN
+    END IF
+    IF b["path"] == "" OR b["path"][:1] == "<" THEN
+        do_save_as()
+        RETURN
+    END IF
+    write_text_file(b["path"], cur_ed().VALUE)
+    mark_clean()
+    set_status("Saved " + b["path"])
+    remember_recent(b["path"])
+END SUB
+
+SUB do_save_as()
+    path = SAVEFILE("Save PyBASIC program", "PyBASIC (*.txt;*.bas)|*.txt;*.bas|All files|*.*")
+    IF path == "" THEN
+        RETURN
+    END IF
+    IF LEN(S["buffers"]) == 0 THEN
+        RETURN
+    END IF
+    b = cur_buf()
+    b["path"] = path
+    b["title"] = base_name_of(path)
+    S["cur_path"] = path
+    write_text_file(path, cur_ed().VALUE)
+    buffer_set_title(S["cur"])
+    mark_clean()
+    remember_recent(path)
+END SUB
+
+SUB m_close_tab()
+    IF LEN(S["buffers"]) == 0 THEN
+        RETURN
+    END IF
+    b = cur_buf()
+    IF b == NULL THEN
+        RETURN
+    END IF
+    IF b["dirty"] THEN
+        ok = ASK("Save changes to " + b["title"] + " first?", "Close Tab")
+        IF ok AND (b["path"] == "" OR b["path"][:1] == "<") THEN
+            do_save_as()
+            IF b["path"] == "" OR b["path"][:1] == "<" THEN
+                RETURN
+            END IF
+        ELSEIF ok THEN
+            do_save()
+        END IF
+    END IF
+    S["closing"] = TRUE
+    idx = S["cur"]
+    docs.REMOVE(idx)
+    S["buffers"].pop(idx)
+    S["closing"] = FALSE
+    IF LEN(S["buffers"]) == 0 THEN
+        do_new()
+        RETURN
+    END IF
+    IF S["cur"] >= LEN(S["buffers"]) THEN
+        S["cur"] = LEN(S["buffers"]) - 1
+    END IF
+    S["cur_path"] = cur_buf()["path"]
+    docs.tabs_select(S["cur"])
+    set_title()
+    scan_outline()
+    refresh_status()
+END SUB
+
+SUB on_tab_change()
+    IF "closing" IN S AND S["closing"] THEN
+        RETURN
+    END IF
+    idx = docs.SELECTED()
+    IF idx < 0 OR idx >= LEN(S["buffers"]) THEN
+        RETURN
+    END IF
+    S["cur"] = idx
+    S["cur_path"] = cur_buf()["path"]
+    set_title()
+    scan_outline()
+    refresh_status()
+END SUB
+
+# ---------------------------------------------------------------- recent files
+SUB load_recents()
+    TRY
+        CONFIG_USE("pybasic-ide")
+        r = CONFIG_GET("recent")
+        IF r != NULL THEN
+            S["recent"] = r
+        END IF
+        fl = CONFIG_GET("find_last")
+        IF fl != NULL THEN
+            S["find_last"] = fl
+        END IF
+        fc = CONFIG_GET("find_case")
+        IF fc != NULL THEN
+            S["find_case"] = fc
+        END IF
+        S["find_pos"] = 0
+    CATCH Exception AS e
+        S["recent"] = []
+    END TRY
+    rebuild_recents()
+END SUB
+
+SUB save_recents()
+    TRY
+        CONFIG_SET("recent", S["recent"])
+    CATCH Exception AS e
+        set_status("Could not save recent list: " + str(e))
+    END TRY
+END SUB
+
+SUB remember_recent(path)
+    IF path == "" THEN
+        RETURN
+    END IF
+    out = [path]
+    FOR p IN S["recent"] DO
+        IF p != path THEN
+            out.append(p)
+        END IF
+    END FOR
+    IF LEN(out) > 8 THEN
+        out = out[:8]
+    END IF
+    S["recent"] = out
+    save_recents()
+    rebuild_recents()
+END SUB
+
+SUB rebuild_recents()
+    mrecent.CLEAR()
+    IF LEN(S["recent"]) == 0 THEN
+        mrecent.ADD("(no recent files)")
+        mrecent.ITEM_DISABLE(0)
+    ELSE
+        FOR p IN S["recent"] DO
+            mrecent.ADD(p, make_recent_opener(p))
+        END FOR
+        mrecent.ADD_SEPARATOR()
+        mrecent.ADD("Clear Recent List", on_clear_recents)
+    END IF
+END SUB
+
+FUNCTION make_recent_opener(path)
+    RETURN LAMBDA: open_recent(path)
+END FUNCTION
+
+SUB open_recent(path)
+    IF FILE_EXISTS(path) THEN
+        load_file(path)
+        set_title()
+        set_status("Opened " + path)
+    ELSE
+        MSG("File not found: " + path, "Open Recent")
+    END IF
+END SUB
+
+SUB on_clear_recents()
+    S["recent"] = []
+    save_recents()
+    rebuild_recents()
+    set_status("Recent list cleared")
+END SUB
+
+# ---------------------------------------------------------------- syntax check
+SUB do_syntax_check()
+    text = cur_ed().VALUE
+    IF text.strip() == "" THEN
+        set_status("Nothing to check.")
+        RETURN
+    END IF
+    TRY
+        lexer = basic.Lexer(text, S["cur_path"])
+        tokens = lexer.tokenize()
+        parser = basic.Parser(tokens, S["cur_path"], text)
+        parser.parse()
+    CATCH Exception AS e
+        cur_ed().CLEAR_MARKS()
+        line = 0
+        IF HASATTR(e, "line") AND IS_NUMERIC(str(e.line)) THEN
+            line = INT(e.line)
+        END IF
+        IF line > 0 THEN
+            cur_ed().SET_BOOKMARK(line - 1)
+            cur_ed().GOTO_LINE(line)
+        END IF
+        set_status("Syntax error, line " + str(line) + ": " + str(e))
+        RETURN
+    END TRY
+    cur_ed().CLEAR_BOOKMARKS()
+    set_status("Syntax OK.")
+END SUB
+
+SUB m_check()
+    do_syntax_check()
+END SUB
+
+# ---------------------------------------------------------------- run
+SUB find_runner(name)
+    here = CURRENT_DIRECTORY()
+    IF IS_FILE(here + "/" + name) THEN
+        RETURN here + "/" + name
+    END IF
+    IF IS_FILE(here + "/../" + name) THEN
+        RETURN here + "/../" + name
+    END IF
+    RETURN ""
+END SUB
+
+FUNCTION launch_run(jit)
+    IF S["cur_path"] == "" THEN
+        MSG("Save the file before running it.", "Run")
+        RETURN FALSE
+    END IF
+    IF S["dirty"] THEN
+        write_text_file(S["cur_path"], cur_ed().VALUE)
+        mark_clean()
+    END IF
+    text = cur_ed().VALUE
+    IF text.find("IMPORT gui") > -1 OR text.find("IMPORT GUI") > -1 THEN
+        runner = find_runner("gui.py")
+    ELSE
+        runner = find_runner("basic.py")
+    END IF
+    IF runner == "" THEN
+        MSG("Could not locate basic.py / gui.py next to this IDE.", "Run")
+        RETURN FALSE
+    END IF
+    used_jit = FALSE
+    cmd = [sys.executable, runner]
+    IF jit AND runner.find("basic.py") > -1 THEN
+        cmd = cmd + ["--jit"]
+        used_jit = TRUE
+    END IF
+    cmd = cmd + [S["cur_path"]]
+    TRY
+        subprocess.Popen(cmd)
+        IF used_jit THEN
+            set_status("Launched (jit): " + S["cur_path"])
+        ELSEIF jit THEN
+            set_status("Launched (GUI scripts run interpreted): " + S["cur_path"])
+        ELSE
+            set_status("Launched: " + S["cur_path"])
+        END IF
+        RETURN TRUE
+    CATCH Exception AS e
+        ERROR("Run failed", str(e))
+        RETURN FALSE
+    END TRY
+END FUNCTION
+
+SUB do_run()
+    launch_run(FALSE)
+END SUB
+
+SUB do_run_jit()
+    launch_run(TRUE)
+END SUB
+
+# ---------------------------------------------------------------- help system
+SUB help_add_page(title, body)
+    S["help_all_titles"].append(title)
+    S["help_all_bodies"].append(body)
+END SUB
+
+SUB is_entry_header(t)
+    # entry headers look like "1.1  IF / THEN / ELSEIF / ELSE / END IF"
+    # (a leading section number N.M); section headers like "1. CONTROL
+    # FLOW" have a space right after the dot and are not entries.
+    dot = t.find(".")
+    IF dot < 1 OR dot > 3 THEN
+        RETURN FALSE
+    END IF
+    rest = t[dot + 1:]
+    IF rest == "" THEN
+        RETURN FALSE
+    END IF
+    RETURN IS_NUMERIC(rest[0:1])
+END SUB
+
+SUB load_help_file()
+    # Parse the repository's help.txt into per-entry topics. Entries are
+    # separated by "----" bars; sections by "====" bars.
+    here = CURRENT_DIRECTORY()
+    path = ""
+    IF IS_FILE(here + "/help.txt") THEN
+        path = here + "/help.txt"
+    ELSEIF IS_FILE(here + "/../help.txt") THEN
+        path = here + "/../help.txt"
+    END IF
+    IF path == "" THEN
+        RETURN
+    END IF
+    text = read_text_file(path)
+    IF text == "" THEN
+        RETURN
+    END IF
+    rows = SPLIT(text, "\n")
+    total = LEN(rows)
+    cur_title = ""
+    cur_body = ""
+    expect_header = FALSE
+    title_done = FALSE
+    FOR i = 0, total - 1 DO
+        t = rows[i].strip()
+        eq_bar = LEN(t) > 20 AND REPLACE(t, "=", "") == ""
+        dash_bar = LEN(t) > 10 AND REPLACE(t, "-", "") == ""
+        IF eq_bar THEN
+            IF cur_title != "" THEN
+                help_add_page(cur_title, cur_body)
+                cur_title = ""
+                cur_body = ""
+            END IF
+            expect_header = FALSE
+            title_done = FALSE
+        ELSEIF dash_bar THEN
+            IF cur_title != "" AND NOT title_done THEN
+                title_done = TRUE
+            ELSE
+                IF cur_title != "" THEN
+                    help_add_page(cur_title, cur_body)
+                    cur_title = ""
+                    cur_body = ""
+                END IF
+                expect_header = TRUE
+                title_done = FALSE
+            END IF
+        ELSEIF t != "" THEN
+            IF expect_header AND is_entry_header(t) THEN
+                cur_title = t
+                cur_body = ""
+                expect_header = FALSE
+            ELSEIF cur_title != "" AND title_done THEN
+                cur_body = cur_body + rows[i].rstrip() + "\n"
+            ELSE
+                expect_header = FALSE
+            END IF
+        END IF
+    END FOR
+    IF cur_title != "" THEN
+        help_add_page(cur_title, cur_body)
+    END IF
+    S["help_from"] = path
+END SUB
+
+# ---------------------------------------------------------------- HTML help
+# ABASIC-IDE-style help: plain-text topics are converted to styled HTML
+# (navy background, yellow headings, .syn/.ex monospace boxes) and shown in
+# the WEBVIEW.  Links use the help:// scheme, routed back through the
+# navigation event; a history stack backs the < Back button.
+
+FUNCTION html_escape(t)
+    t = str(t)
+    t = t.replace("&", "&amp;")
+    t = t.replace("<", "&lt;")
+    t = t.replace(">", "&gt;")
+    RETURN t
+END FUNCTION
+
+FUNCTION help_head(title)
+    css_lines = ["body{background:#000080;color:#FFFFFF;font-family:'Segoe UI',Verdana,sans-serif;font-size:14px;margin:16px;line-height:1.5}",
+                 "h1{color:#FFFF55;font-size:20px;border-bottom:2px solid #FFFF55;padding-bottom:4px;margin-top:0}",
+                 "h2{color:#55FFFF;font-size:15px;margin-top:24px}",
+                 ".syn{background:#000060;color:#55FFFF;font-family:Consolas,monospace;font-weight:bold;padding:7px 12px;margin:6px 0;border:1px solid #5555AA}",
+                 ".ex{background:#000060;color:#FFFFFF;font-family:Consolas,monospace;font-size:13px;padding:7px 12px;margin:6px 0;white-space:pre-wrap;border:1px solid #5555AA}",
+                 "a{color:#FFFF55}",
+                 "table{border-collapse:collapse;width:100%;margin:8px 0}",
+                 "td{border:1px solid #5555AA;padding:4px 8px;font-size:13px}",
+                 ".note{color:#BBBBDD;font-size:12px}",
+                 "code{font-family:Consolas,monospace;color:#55FFFF}",
+                 ".home{margin-top:22px}"]
+    css = JOIN(css_lines, "")
+    RETURN "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>" + html_escape(title) + "</title><style>" + css + "</style></head><body>"
+END FUNCTION
+
+FUNCTION topic_html(body)
+    rows = SPLIT(html_escape(body), "\n")
+    html = ""
+    mode = ""
+    ex_buf = []
+    in_ul = FALSE
+    total = LEN(rows)
+    FOR i = 0, total - 1 DO
+        t = rows[i].rstrip()
+        ts = t.strip()
+        up = ts.upper()
+        is_section = (up == "SYNTAX" OR up == "DESCRIPTION" OR up == "EXAMPLE" OR up == "NOTES" OR up == "USAGE")
+        IF ts == "" THEN
+            IF in_ul THEN
+                html = html + "</ul>"
+                in_ul = FALSE
+            END IF
+            IF LEN(ex_buf) > 0 THEN
+                html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+                ex_buf = []
+            END IF
+        ELSEIF is_section THEN
+            IF in_ul THEN
+                html = html + "</ul>"
+                in_ul = FALSE
+            END IF
+            IF LEN(ex_buf) > 0 THEN
+                html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+                ex_buf = []
+            END IF
+            html = html + "<h2>" + ts + "</h2>"
+            IF up == "SYNTAX" THEN
+                mode = "syn"
+            ELSEIF up == "EXAMPLE" THEN
+                mode = "ex"
+            ELSE
+                mode = "p"
+            END IF
+        ELSEIF mode == "syn" THEN
+            html = html + "<div class='syn'>" + ts + "</div>"
+        ELSEIF ts[:2] == "- " THEN
+            IF LEN(ex_buf) > 0 THEN
+                html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+                ex_buf = []
+            END IF
+            IF NOT in_ul THEN
+                html = html + "<ul>"
+                in_ul = TRUE
+            END IF
+            html = html + "<li>" + ts[2:]
+        ELSE
+            IF up[:8] == "RELATED:" THEN
+                IF in_ul THEN
+                    html = html + "</ul>"
+                    in_ul = FALSE
+                END IF
+                IF LEN(ex_buf) > 0 THEN
+                    html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+                    ex_buf = []
+                END IF
+                html = html + "<p class='note'>" + ts + "</p>"
+            ELSEIF mode == "ex" OR (mode == "syn") THEN
+                ex_buf.append(ts)
+            ELSE
+                IF in_ul THEN
+                    html = html + "</ul>"
+                    in_ul = FALSE
+                END IF
+                html = html + "<p>" + ts + "</p>"
+            END IF
+        END IF
+    END FOR
+    IF in_ul THEN
+        html = html + "</ul>"
+    END IF
+    IF LEN(ex_buf) > 0 THEN
+        html = html + "<div class='ex'>" + JOIN(ex_buf, "\n") + "</div>"
+    END IF
+    RETURN html
+END FUNCTION
+
+FUNCTION help_page_html(idx)
+    title = S["help_all_titles"][idx]
+    body = S["help_all_bodies"][idx]
+    h = help_head(title) + "<h1>" + html_escape(title) + "</h1>" + topic_html(body)
+    h = h + "<p class='home'><a href='help://index'>&larr; Back to contents</a></p></body></html>"
+    RETURN h
+END FUNCTION
+
+SUB help_render(topic, track)
+    IF topic == "index" THEN
+        help_show_index()
+        RETURN
+    END IF
+    IF topic[:1] != "t" OR NOT IS_NUMERIC(topic[1:]) THEN
+        RETURN
+    END IF
+    idx = INT(topic[1:])
+    IF idx < 0 OR idx >= LEN(S["help_all_titles"]) THEN
+        RETURN
+    END IF
+    help_view.LOAD_HTML(help_page_html(idx))
+    helpwin.TITLE = "PyBASIC Help - " + S["help_all_titles"][idx]
+    IF track THEN
+        hist = S["help_hist"]
+        WHILE LEN(hist) - 1 > S["help_pos"] DO
+            hist.pop()
+        END WHILE
+        hist.append("t" + str(idx))
+        S["help_pos"] = LEN(hist) - 1
+    END IF
+END SUB
+
+SUB help_navigate(topic)
+    help_render(topic, TRUE)
+END SUB
+
+SUB help_go_back()
+    IF S["help_pos"] > 0 THEN
+        S["help_pos"] = S["help_pos"] - 1
+        help_render(S["help_hist"][S["help_pos"]], FALSE)
+    END IF
+END SUB
+
+SUB help_show_index()
+    h = help_head("PyBASIC Help - Contents")
+    h = h + "<h1>PyBASIC Help - Contents</h1>"
+    h = h + "<p class='note'>" + str(LEN(S["help_all_titles"])) + " topics &mdash; click one to read it. Source: " + html_escape(S["help_from"]) + "</p>"
+    h = h + "<table>"
+    FOR k = 0, LEN(S["help_all_titles"]) - 1 DO
+        h = h + "<tr><td><a href='help://t" + str(k) + "'>" + html_escape(S["help_all_titles"][k]) + "</a></td></tr>"
+    END FOR
+    h = h + "</table></body></html>"
+    help_view.LOAD_HTML(h)
+    helpwin.TITLE = "PyBASIC Help"
+    S["help_hist"] = ["index"]
+    S["help_pos"] = 0
+END SUB
+
+SUB help_do_search()
+    q = help_search_box.VALUE.strip()
+    ql = q.lower()
+    h = help_head("Help search")
+    IF q == "" THEN
+        h = h + "<h1>Search help</h1><p class='note'>Type a word in the search box to filter the topics below.</p>"
+        matches = range(LEN(S["help_all_titles"]))
+    ELSE
+        h = h + "<h1>Search: " + html_escape(q) + "</h1>"
+        matches = []
+        FOR k = 0, LEN(S["help_all_titles"]) - 1 DO
+            title = S["help_all_titles"][k]
+            body = S["help_all_bodies"][k]
+            IF title.lower().find(ql) > -1 OR body.lower().find(ql) > -1 THEN
+                matches.append(k)
+            END IF
+        END FOR
+        h = h + "<p class='note'>" + str(LEN(matches)) + " topic(s) matching '" + html_escape(q) + "'</p>"
+        set_status("Help: " + str(LEN(matches)) + " topic(s) matching '" + q + "'")
+    END IF
+    h = h + "<table>"
+    FOR k IN matches DO
+        h = h + "<tr><td><a href='help://t" + str(k) + "'>" + html_escape(S["help_all_titles"][k]) + "</a></td></tr>"
+    END FOR
+    h = h + "</table></body></html>"
+    help_view.LOAD_HTML(h)
+END SUB
+
+SUB open_help()
+    IF LEN(S["help_all_titles"]) == 0 THEN
+        help_add_page("Welcome", welcome_page)
+        help_add_page("Language quick reference", lang_page)
+        help_add_page("GUI dialect quick reference", gui_page)
+        help_add_page("Extended builtins", builtin_page)
+        load_help_file()
+    END IF
+    IF NOT S["help_routed"] THEN
+        help_view.ROUTE_SCHEME("help", help_navigate)
+        S["help_routed"] = TRUE
+    END IF
+    help_show_index()
+    SHOW helpwin
+END SUB
+
+SUB on_help_contents()
+    open_help()
+END SUB
+
+SUB on_help_search()
+    open_help()
+    help_do_search()
+END SUB
+
+SUB on_about()
+    MSG("PyBASIC IDE - written in PyBASIC.\n\nA self-hosted editor and help system for the\nPyBASIC dialect (basic.py + gui.py).\n\nF5 run, F1 help, Code Navigation panel,\nFind / Go to line, and a searchable help viewer.", "About")
+END SUB
+
+# ---------------------------------------------------------------- menu callbacks
+SUB m_new()
+    do_new()
+END SUB
+
+SUB m_open()
+    do_open()
+END SUB
+
+SUB m_save()
+    do_save()
+END SUB
+
+SUB m_saveas()
+    do_save_as()
+END SUB
+
+SUB m_find()
+    on_find()
+END SUB
+
+SUB m_run()
+    do_run()
+END SUB
+
+SUB m_exit()
+    save_find_prefs()
+    CLOSE(ui)
+END SUB
+
+SUB on_key(key)
+    IF key == "F5" THEN
+        do_run()
+    ELSEIF key == "F1" THEN
+        on_help_contents()
+    END IF
+END SUB
+
+SUB on_edit()
+    IF S["cur"] < 0 OR S["cur"] >= LEN(S["buffers"]) THEN
+        RETURN
+    END IF
+    mark_dirty()
+    cur_ed().CLEAR_MARKS()
+END SUB
+
+SUB edit_undo()
+    cur_ed().UNDO()
+END SUB
+
+SUB edit_select_all()
+    cur_ed().SELECT_ALL()
+END SUB
+
+# ---- webgui theme switching ----
+SUB t_dark()
+    ui.THEME = "dark"
+    sb.TEXT = "Theme: dark"
+END SUB
+
+SUB t_light()
+    ui.THEME = "light"
+    sb.TEXT = "Theme: light"
+END SUB
+
+SUB t_win7()
+    ui.THEME = "win7"
+    sb.TEXT = "Theme: Windows 7"
+END SUB
+
+SUB t_winxp()
+    ui.THEME = "winxp"
+    sb.TEXT = "Theme: Windows XP"
+END SUB
+
+SUB t_mac()
+    ui.THEME = "macos"
+    sb.TEXT = "Theme: macOS"
+END SUB

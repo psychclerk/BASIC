@@ -3959,6 +3959,15 @@ def _try_gui_source(source, filename):
     CREATE preprocessor, so GUI scripts must always take this route."""
     if "IMPORT gui" not in source and "IMPORT GUI" not in source:
         return False
+    # A 'w' filename tag (todow.txt, notepadw.txt, idew.txt, ...) marks an app
+    # designed for the webgui: default to the web backend unless the user set
+    # PYBASIC_GUI explicitly.  Done before importing gui, whose import-time
+    # wx check would otherwise exit when wxPython is not installed.
+    import os as _os
+    if not (_os.environ.get("PYBASIC_GUI", "") or "").strip():
+        _stem = _os.path.splitext(_os.path.basename(str(filename or "")))[0].lower()
+        if len(_stem) > 1 and _stem.endswith("w"):
+            _os.environ["PYBASIC_GUI"] = "web"
     try:
         import gui as _gui_mod
     except ImportError:
