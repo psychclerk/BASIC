@@ -71,13 +71,24 @@ import threading
 import weakref
 from collections import defaultdict
 
+
+def _env_get(name, default=None):
+    """os.environ.get, tolerant of cmd's `SET NAME = value` footgun: that
+    sets a variable whose NAME has a trailing space, so read keys by their
+    stripped names (first hit wins)."""
+    for k, v in os.environ.items():
+        if k.strip().upper() == name:
+            return v
+    return default
+
+
 # ==================== TOOLKIT IMPORT ====================
 try:
     import wx
     import wx.grid as _gridmod
     import wx.adv as _adv
 except ImportError:
-    if (os.environ.get("PYBASIC_GUI") or "").strip().lower() not in ("web", "webview", "html"):
+    if (_env_get("PYBASIC_GUI", "") or "").strip().lower() not in ("web", "webview", "html"):
         print("ERROR: wxPython not available. Install with 'pip install wxPython'.",
               file=sys.stderr)
         sys.exit(1)
@@ -9676,13 +9687,13 @@ def run_gui(source, filename="<gui>"):
     Set PYBASIC_GUI=web (or pass --web to gui.py) to run the same script in a
     browser (WebView2/Chrome/Edge) instead of wx — see webgui.py.
     """
-    backend = (os.environ.get("PYBASIC_GUI") or "").strip().lower()
+    backend = (_env_get("PYBASIC_GUI", "") or "").strip().lower()
     if backend in ("web", "webview", "html"):
         import webgui
         return webgui.run_web_gui(
             source, filename=filename,
-            open_browser=os.environ.get("PYBASIC_WEB_OPEN", "1") != "0",
-            block=os.environ.get("PYBASIC_WEB_BLOCK", "1") != "0")
+            open_browser=(_env_get("PYBASIC_WEB_OPEN", "1") != "0"),
+            block=(_env_get("PYBASIC_WEB_BLOCK", "1") != "0"))
     return _run_gui_common(source, filename)
 
 
