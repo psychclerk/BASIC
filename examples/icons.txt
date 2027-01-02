@@ -1,0 +1,51 @@
+# icons.txt — toolbar icon gallery.
+#
+#     python basic.py examples/icons.txt
+#
+# Shows every named glyph available to `ICON = "name"` / gui.toolbar_icon()
+# (see assets/ICONS.md for the catalog and color notes).
+
+IMPORT gui
+
+ICONS = ["new", "open", "save", "find", "goto", "refresh", "check", "run",
+         "stop", "help", "undo", "redo", "back", "forward", "home", "plus",
+         "minus", "info", "warning", "error", "print", "copy", "cut", "paste",
+         "up", "down", "left", "right", "exit", "wrap"]
+
+CREATE WINDOW win
+    TITLE = "PyBASIC icon gallery"
+    WIDTH = 560
+    HEIGHT = 520
+    CENTER = TRUE
+    AUTOFIT = TRUE
+
+    CREATE TOOLBAR gallery
+    END CREATE
+
+    CREATE VBOX col
+        PADDING = 10
+        SPACING = 8
+        CREATE LABEL title
+            TEXT = "All 30 toolbar icons (tooltips show the names)"
+        END CREATE
+        CREATE LISTBOX names_list
+        END CREATE
+    END CREATE
+
+    CREATE STATUS_BAR sb
+        TEXT = "Hover a toolbar button for its name"
+    END CREATE
+END CREATE
+
+# one toolbar button per icon, labelled with its name
+FOR i = 0, LEN(ICONS) - 1 DO
+    name = ICONS[i]
+    gui.toolbar_add_button(gallery, name, NULL, gui.toolbar_icon(name))
+END FOR
+gui.toolbar_add_separator(gallery)
+gui.toolbar_add_toggle(gallery, "toggle (no icon)")
+
+names_list.ITEMS = ICONS
+
+SHOW win
+RUN

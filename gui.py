@@ -64,11 +64,23 @@ Run directly:
 import os
 import re
 import sys
+import inspect
 import traceback
 import logging
 import threading
 import weakref
 from collections import defaultdict
+
+
+def _env_get(name, default=None):
+    """os.environ.get, tolerant of cmd's `SET NAME = value` footgun: that
+    sets a variable whose NAME has a trailing space, so read keys by their
+    stripped names (first hit wins)."""
+    for k, v in os.environ.items():
+        if k.strip().upper() == name:
+            return v
+    return default
+
 
 # ==================== TOOLKIT IMPORT ====================
 try:
@@ -76,9 +88,34 @@ try:
     import wx.grid as _gridmod
     import wx.adv as _adv
 except ImportError:
-    print("ERROR: wxPython not available. Install with 'pip install wxPython'.",
-          file=sys.stderr)
-    sys.exit(1)
+    if (_env_get("PYBASIC_GUI", "") or "").strip().lower() not in ("web", "webview", "html", "nice"):
+        print("ERROR: wxPython not available. Install with 'pip install wxPython'.",
+              file=sys.stderr)
+        sys.exit(1)
+
+    class _WxShimBase:
+        """Stand-in base for `class X(wx.Panel)` definitions (never used in web mode)."""
+
+    class _AnyAttr:
+        """Permissive shim: web mode never touches wx objects."""
+
+        def __init__(self, name="wx"):
+            object.__setattr__(self, "_n", name)
+
+        def __getattr__(self, name):
+            v = _AnyAttr(self._n + "." + name)
+            object.__setattr__(self, name, v)
+            return v
+
+        def __call__(self, *a, **k):
+            return _AnyAttr(self._n + "()")
+
+        def __mro_entries__(self, bases):
+            return (_WxShimBase,)
+
+    wx = _AnyAttr()
+    _gridmod = wx
+    _adv = wx
 
 try:
     import wx.stc as stc
@@ -173,10 +210,14 @@ _widgets = {}            # id -> _WidgetHandle
 _handlers = {}           # handler id -> callable
 _evaluator = None        # set on first gui.RUN; used to call PyBASIC functions
 _env = None              # module env of the calling script
+_WEB = None             # web backend (webgui.WebBackend) when PYBASIC_GUI=web
 
 _radio_groups = {}       # group name -> {"value":..., "buttons":[...}
 _radio_group_parents = set()  # id(parent wx.Window) that already started a radio group
 _LAYOUT_TOP_SIZERS = {}  # id(parent wx.Window) -> top sizer (avoid double-install)
+_EVLOOP_LOOPS = []       # stack of active RUN loops (nested-loop window ownership)
+_FIRST_SHOWN_WINDOW = None  # first top-level frame ever shown (app primary window)
+_DESTROY_PENDING = weakref.WeakSet()  # frames whose destruction has started
 
 # Container / leaf kind registries (kept identical to the original API).
 _CONTAINER_KINDS = {"VBOX", "HBOX", "GRID", "FORM", "FRAME", "GROUPBOX",
@@ -191,7 +232,8 @@ _FILL_BY_DEFAULT = {"VBOX", "HBOX", "GRID", "FORM", "FRAME", "GROUPBOX",
                     "NOTEBOOK", "TAB", "SCROLLFRAME", "SCROLLAREA", "PANEL",
                     "SPLITTER",
                     "TABLE", "TREEVIEW", "FILETREE", "LISTBOX", "DATAGRID",
-                    "TEXTAREA", "RICHTEXT", "EDITOR", "IMAGE", "HTML"}
+                    "TEXTAREA", "RICHTEXT", "EDITOR", "IMAGE", "HTML",
+                    "WEBVIEW"}
 # Frame chrome attaches to the top-level frame directly (SetMenuBar /
 # CreateStatusBar / CreateToolBar) and must NEVER enter a container's
 # CHILDREN list — otherwise the layout engine may try to sizer-manage it,
@@ -202,7 +244,17 @@ _LEAF_KINDS = {"LABEL", "BUTTON", "ENTRY", "TEXTAREA", "CHECKBOX", "RADIO",
                "COMBOBOX", "CHOICE", "LISTBOX", "SPINBOX", "SLIDER", "PROGRESS",
                "TREEVIEW", "CANVAS", "IMAGE", "SEPARATOR", "STATUS_BAR",
                "RICHTEXT", "EDITOR", "DATAGRID", "TABLE", "FILETREE",
-               "WEBVIEW", "DATEPICKER", "SPACER", "HYPERLINK", "SEARCH"}
+               "WEBVIEW", "DATEPICKER", "SPACER", "HYPERLINK", "SEARCH",
+               "TIMEPICKER", "CALENDAR", "TOGGLEBUTTON"}
+
+# Widgets whose content is taller than one line: inside a vertical stack these
+# take a share of the extra height (the browser, editors, grids, trees ...).
+_TALL_KINDS = {"TABLE", "TREEVIEW", "FILETREE", "LISTBOX", "DATAGRID",
+               "TEXTAREA", "RICHTEXT", "EDITOR", "IMAGE", "HTML",
+               "WEBVIEW", "CANVAS", "CALENDAR"}
+# Single-line controls: they may widen with EXPAND/WEIGHT but must never grow
+# in height in a VBOX (SPACER is exempt — absorbing space is its purpose).
+_SHORT_LEAF_KINDS = _LEAF_KINDS - _TALL_KINDS - {"SPACER"}
 
 
 # ==================== THEME ====================
@@ -920,6 +972,58 @@ def kind_matches(handle, kinds):
 
 
 # ==================== WIDGET HANDLES ====================
+# Style-3 fallback: any module-level function whose first parameter takes a
+# handle ("h", "w", "win", "handle", "owner", "parent", "widget") can be
+# called as a method on a handle -- ed.editor_set_font("Courier New", 8) is
+# exactly gui.editor_set_font(ed, "Courier New", 8).  Programs therefore
+# never need the gui.<function>(handle, ...) prefix form.
+_factory_count = [0]
+
+
+def _factory_seq():
+    _factory_count[0] += 1
+    return _factory_count[0]
+
+
+_HANDLE_PARAM_NAMES = {"h", "w", "win", "handle", "owner", "parent", "widget"}
+_handle_fn_cache = {}
+
+
+def _attr_upper(name):
+    """Uppercase an attribute name, splitting camelCase humps into
+    underscores so `tabsSelect` resolves like `TABS_SELECT` (PyBASIC
+    code uses camelCase naming by convention)."""
+    s = str(name)
+    if "_" not in s and s != s.upper() and s != s.lower():
+        s = re.sub(r"(?<!^)(?=[A-Z])", "_", s)
+    return s.upper()
+
+
+def _handle_module_fn(name):
+    """Module function taking a handle first, for `handle.fn(...)` access."""
+    mod = sys.modules.get(__name__)
+    if mod is None:
+        return None
+    fn = getattr(mod, name, None)
+    if fn is None:
+        fn = getattr(mod, name.lower(), None)
+    if fn is None and any(c.isupper() for c in name[1:]):
+        snake = _attr_upper(name).lower()
+        fn = getattr(mod, snake, None)
+    if fn is None or not callable(fn) or isinstance(fn, type):
+        return None
+    key = getattr(fn, "__name__", name)
+    ok = _handle_fn_cache.get(key)
+    if ok is None:
+        try:
+            params = list(inspect.signature(fn).parameters)
+            ok = bool(params) and params[0] in _HANDLE_PARAM_NAMES
+        except (TypeError, ValueError):
+            ok = False
+        _handle_fn_cache[key] = ok
+    return fn if ok else None
+
+
 class _WidgetHandle:
     """Proxy for a created widget.  Attribute get/set maps to widget properties.
 
@@ -942,7 +1046,7 @@ class _WidgetHandle:
         wx_w = object.__getattribute__(self, "_tk")
         kind = object.__getattribute__(self, "_kind")
         props = object.__getattribute__(self, "_props")
-        name_up = name.upper()
+        name_up = _attr_upper(name)
         try:
             if name_up == "VALUE":
                 if kind == "ENTRY":
@@ -966,9 +1070,17 @@ class _WidgetHandle:
                 if kind in ("SPINBOX", "SLIDER", "PROGRESS"):
                     return _safe(wx_w.GetValue)
                 if kind == "DATEPICKER":
-                    return _safe(wx_w.GetValue)
+                    return calendar_value(wx_w)
+                if kind == "TIMEPICKER":
+                    return timepicker_value(wx_w)
+                if kind == "CALENDAR":
+                    return calendar_value(wx_w)
+                if kind == "TOGGLEBUTTON":
+                    return bool(_safe(wx_w.GetValue))
             if name_up == "TEXT":
                 if kind in ("LABEL", "BUTTON", "CHECKBOX", "RADIO", "STATUS_BAR", "HYPERLINK"):
+                    return _safe(wx_w.GetLabel) or ""
+                if kind == "TOGGLEBUTTON":
                     return _safe(wx_w.GetLabel) or ""
                 if kind == "WINDOW":
                     return _safe(wx_w.GetTitle) or ""
@@ -1014,6 +1126,8 @@ class _WidgetHandle:
                     return _safe(wx_w.GetCount) or 0
                 if kind == "TABLE":
                     return _safe(wx_w.GetItemCount) or 0
+            if name_up == "DROPPED_FILES":
+                return props.get("_DROPPED_FILES", [])
             if name_up == "ROWS":
                 if kind == "DATAGRID":
                     return _safe(wx_w.GetNumberRows) or 0
@@ -1058,10 +1172,20 @@ class _WidgetHandle:
             fn = _HANDLE_METHODS.get((kind, name_up))
             if fn is not None:
                 return lambda *a, **k: fn(self, *a, **k)
+            # Style-3 fallback: any module function taking a handle first
+            # is callable as a method (see _handle_module_fn above).
+            mfn = _handle_module_fn(name)
+            if mfn is not None:
+                return lambda *a, **k: mfn(self, *a, **k)
         except Exception as e:
             _log.error("read error %s.%s: %s", kind, name_up, e)
             return None
-        return props.get(name_up)
+        if name_up in props:
+            return props[name_up]
+        raw_attr = getattr(wx_w, name, None)
+        if raw_attr is not None:
+            return raw_attr
+        return None
 
     # --- property writes ---
     def __setattr__(self, name, value):
@@ -1071,7 +1195,7 @@ class _WidgetHandle:
         wx_w = object.__getattribute__(self, "_tk")
         kind = object.__getattribute__(self, "_kind")
         props = object.__getattribute__(self, "_props")
-        name_up = name.upper()
+        name_up = _attr_upper(name)
         props[name_up] = value
         try:
             _apply_widget_prop(self, wx_w, kind, props, name_up, value)
@@ -1096,13 +1220,18 @@ class _WindowHandle:
             return object.__getattribute__(self, name)
         wx_w = object.__getattribute__(self, "_tk")
         props = object.__getattribute__(self, "_props")
-        name_up = name.upper()
+        name_up = _attr_upper(name)
         if name_up == "TITLE":
             return _safe(wx_w.GetTitle) or ""
         if name_up == "WIDTH":
             return _safe(wx_w.GetSize).width
         if name_up == "HEIGHT":
             return _safe(wx_w.GetSize).height
+        if name_up == "DROPPED_FILES":
+            return props.get("_DROPPED_FILES", [])
+        mfn = _handle_module_fn(name)
+        if mfn is not None:
+            return lambda *a, **k: mfn(self, *a, **k)
         return props.get(name_up)
 
     def __setattr__(self, name, value):
@@ -1111,7 +1240,7 @@ class _WindowHandle:
             return
         wx_w = object.__getattribute__(self, "_tk")
         props = object.__getattribute__(self, "_props")
-        name_up = name.upper()
+        name_up = _attr_upper(name)
         props[name_up] = value
         try:
             _apply_window_prop(self, wx_w, props, name_up, value)
@@ -1151,8 +1280,67 @@ def _apply_window_prop(handle, wx_w, props, name_up, value):
     if name_up == "MODAL":
         props["MODAL"] = bool(value)
         return
+    if name_up == "CENTER":
+        props["CENTER"] = bool(value)
+        try:
+            if isinstance(wx_w, wx.Dialog):
+                _safe(wx_w.CenterOnParent)
+            else:
+                _safe(wx_w.CenterOnScreen)
+        except Exception:
+            pass
+        return
+    if name_up == "AUTOFIT":
+        props["AUTOFIT"] = bool(value)
+        if bool(value):
+            panel = props.get("_CONTENT_PANEL")
+            _window_autofit(wx_w, panel if _is_alive(panel) else None)
+        return
     if name_up == "TOPLEVEL":
         return
+
+
+def _window_autofit(frame, panel):
+    """Grow a frame if its content needs more room than the frame provides.
+
+    Never shrinks: a window already large enough keeps its size, and the
+    result is capped at the work area of the primary display.
+    """
+    try:
+        target = panel if (panel is not None and _is_alive(panel)) else frame
+        need = None
+        for getter in ("GetEffectiveMinSize", "GetBestSize"):
+            fn = getattr(target, getter, None)
+            if fn is None:
+                continue
+            try:
+                cand = fn()
+            except Exception:
+                cand = None
+            if cand is not None and hasattr(cand, "width"):
+                need = cand
+                break
+        if need is None or not hasattr(need, "width"):
+            sizer = getattr(target, "GetSizer", None)
+            if sizer is None:
+                return
+            need = sizer().GetMinSize()
+            if not hasattr(need, "width"):
+                return
+        cur = frame.GetClientSize()
+        w2 = max(cur.width, _scale(_safe_int(need.width)))
+        h2 = max(cur.height, _scale(_safe_int(need.height)))
+        try:
+            wa = wx.ClientDisplayRect()
+            w2 = min(w2, _safe_int(wa[2]))
+            h2 = min(h2, _safe_int(wa[3]))
+        except Exception:
+            pass
+        if w2 > cur.width or h2 > cur.height:
+            frame.SetClientSize(wx.Size(w2, h2))
+            frame.Layout()
+    except Exception as e:
+        _log.warning("_window_autofit: %s", e)
 
 
 def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
@@ -1161,6 +1349,21 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
     if name_up == "TEXT":
         if kind in ("LABEL", "BUTTON", "CHECKBOX", "RADIO", "STATUS_BAR", "HYPERLINK"):
             _safe(wx_w.SetLabel, str(value))
+            return
+        if kind == "TOGGLEBUTTON":
+            _safe(wx_w.SetLabel, str(value))
+            return
+        if kind == "TOOLBUTTON":
+            mid = props.get("_TOOL_ID")
+            if not props.get("_SEPARATOR") and mid is not None:
+                label = str(value)
+                setter = getattr(wx_w, "SetToolLongLabel", None) or getattr(wx_w, "SetToolShortLabel", None)
+                if setter is not None:
+                    _safe(setter, mid, label)
+                else:
+                    ctrl = _safe(wx_w.FindControl, mid)
+                    if ctrl is not None:
+                        _safe(ctrl.SetLabel, label)
             return
         if kind == "ENTRY":
             _safe(wx_w.ChangeValue, str(value))
@@ -1174,6 +1377,15 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         if kind == "SEARCH":
             _safe(wx_w.SetValue, str(value))
             return
+    if name_up == "ICON" and kind == "TOOLBUTTON":
+        mid = props.get("_TOOL_ID")
+        if mid is not None and not props.get("_SEPARATOR"):
+            bmp = _toolbar_icon_bitmap(value) if value else _toolbar_default_bitmap()
+            if not getattr(bmp, "IsOk", lambda: False)():
+                bmp = _toolbar_default_bitmap()
+            _safe(wx_w.SetToolNormalBitmap, mid, bmp)
+            _safe(wx_w.Realize)
+        return
     if name_up == "TITLE":
         if kind in ("FRAME", "GROUPBOX"):
             box = props.get("_STATICBOX")
@@ -1231,7 +1443,19 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
             _safe(wx_w.SetValue, _safe_int(value))
             return
         if kind == "DATEPICKER":
-            _safe(wx_w.SetValue, value)
+            if isinstance(value, str):
+                _set_calendar_date(wx_w, value)
+            else:
+                _safe(wx_w.SetValue, value)
+            return
+        if kind == "TIMEPICKER":
+            _set_time_value(wx_w, value)
+            return
+        if kind == "CALENDAR":
+            _set_calendar_date(wx_w, value)
+            return
+        if kind == "TOGGLEBUTTON":
+            _safe(wx_w.SetValue, bool(value))
             return
         if kind == "SEARCH":
             _safe(wx_w.SetValue, str(value))
@@ -1246,7 +1470,8 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         # ITEMS = [[label, handler], ...]  (handler is a SUB reference)
         for spec in (value or []):
             if isinstance(spec, (list, tuple)) and len(spec) >= 2:
-                menu_add(handle, str(spec[0]), spec[1])
+                accel = str(spec[2]) if len(spec) >= 3 and spec[2] else None
+                menu_add(handle, str(spec[0]), spec[1], accel=accel)
             else:
                 menu_add(handle, str(spec), None)
         return
@@ -1262,6 +1487,7 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
             cells = row if isinstance(row, (list, tuple)) else [row]
             for c, v in enumerate(cells):
                 datagrid_set_cell(handle, r, c, v)
+        _grid_autosize(wx_w)
         return
     if name_up == "FORMULAS" and kind == "DATAGRID":
         for spec in (value or []):
@@ -1297,6 +1523,10 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
         else:
             _hide(wx_w)
         return
+    if name_up == "FOCUS":
+        if bool(value):
+            _safe(wx_w.SetFocus)
+        return
 
     # ---- geometry ----
     if name_up == "WIDTH":
@@ -1314,6 +1544,11 @@ def _apply_widget_prop(handle, wx_w, kind, props, name_up, value):
                                            _scale(_safe_int(value))))
         elif kind == "IMAGE":
             _load_image(wx_w, props.get("SOURCE"), props.get("WIDTH"), value, props.get("FIT"))
+        else:
+            # Default: a minimum height (widgets still stretch when their
+            # container gives them more space).
+            _safe(wx_w.SetMinSize, wx.Size(wx_w.GetMinSize().width,
+                                           _scale(_safe_int(value))))
         return
 
     # ---- styling ----
@@ -1470,9 +1705,9 @@ def _set_columns(ctrl, kind, value):
                 ctrl.DeleteColumn(0)
             for i, c in enumerate(cols):
                 label = c if isinstance(c, str) else (c[0] if isinstance(c, (list, tuple)) else str(c))
-                w = 100
+                w = 120
                 if isinstance(c, (list, tuple)) and len(c) > 1:
-                    w = _safe_int(c[1], 100)
+                    w = _safe_int(c[1], 120)
                 ctrl.InsertColumn(i, str(label), width=_scale(w))
         except Exception as e:
             _log.warning("set_columns: %s", e)
@@ -1541,6 +1776,8 @@ def _make_container(w, kind, wid):
 
 
 def _CREATE(kind, wid, parent_id=None):
+    if _WEB is not None:
+        return _WEB.create(kind, wid, parent_id)
     """Create a widget.  Returns the handle (also stored in _widgets / _windows)."""
     kind = kind.upper()
     _ensure_app()
@@ -1553,6 +1790,8 @@ def _CREATE(kind, wid, parent_id=None):
                          style=wx.DEFAULT_FRAME_STYLE)
         global _main_window
         _main_window = frame
+        _bind_hotkey_hook(frame)
+        frame.Bind(wx.EVT_CLOSE, _window_default_close)
         _registry.register("window", frame)
         h = _WindowHandle(frame, wid, kind="WINDOW")
         _windows[wid] = h
@@ -1568,6 +1807,24 @@ def _CREATE(kind, wid, parent_id=None):
         return h
 
     parent_wx = _wx_parent(parent)
+
+    # ---------- toolbar children (declarative toolbar buttons) ----------
+    # BUTTON and SEPARATOR inside a CREATE TOOLBAR become toolbar tools
+    # instead of ordinary widgets — same declaration shape as every other
+    # widget (TEXT, ICON, ON CLICK), no imperative toolbar_add_* calls.
+    if getattr(parent, "_kind", None) == "TOOLBAR" and kind in ("BUTTON", "SEPARATOR"):
+        tb = parent._tk
+        if kind == "BUTTON":
+            mid = toolbar_add_button(tb, str(wid))
+            h = _WidgetHandle(tb, "TOOLBUTTON", wid)
+            h._props["_TOOL_ID"] = mid
+            _widgets[wid] = h
+            return h
+        toolbar_add_separator(tb)
+        h = _WidgetHandle(tb, "TOOLBUTTON", wid)
+        h._props["_SEPARATOR"] = True
+        _widgets[wid] = h
+        return h
 
     # ---------- containers ----------
     if kind in ("VBOX", "HBOX", "PANEL", "SCROLLAREA"):
@@ -1756,6 +2013,24 @@ def _CREATE(kind, wid, parent_id=None):
     if kind == "DATEPICKER":
         w = _adv.DatePickerCtrl(parent_wx)
         return _make_leaf(w, kind, wid)
+    if kind == "TIMEPICKER":
+        tp_cls = getattr(_adv, "TimePickerCtrl", None)
+        if tp_cls is not None:
+            w = tp_cls(parent_wx)
+        else:
+            w = wx.TextCtrl(parent_wx)
+            w._PYBASIC_TIME_FALLBACK = True
+        return _make_leaf(w, kind, wid)
+    if kind == "CALENDAR":
+        cal_cls = getattr(_adv, "CalendarCtrl", None)
+        if cal_cls is not None:
+            w = cal_cls(parent_wx)
+        else:
+            w = _adv.DatePickerCtrl(parent_wx)
+        return _make_leaf(w, kind, wid)
+    if kind == "TOGGLEBUTTON":
+        w = wx.ToggleButton(parent_wx, label="")
+        return _make_leaf(w, kind, wid)
     if kind == "SPACER":
         w = wx.Panel(parent_wx, size=wx.Size(_scale(1), _scale(1)))
         return _make_leaf(w, kind, wid)
@@ -1767,6 +2042,7 @@ def _CREATE(kind, wid, parent_id=None):
                 w = _wx_html2.WebView.New(parent_wx)
             except Exception:
                 w = wx.StaticText(parent_wx, label="[webview init failed]")
+        _safe(w.SetMinSize, wx.Size(-1, _scale(200)))
         return _make_leaf(w, kind, wid)
     if kind in ("MENUBAR", "MENU", "TOOLBAR"):
         return _create_desktop_chrome(kind, wid, parent, parent_wx)
@@ -1834,6 +2110,8 @@ def _create_desktop_chrome(kind, wid, parent, parent_wx):
 
 # ==================== SET / ADD ====================
 def _SET(wid, prop, value):
+    if _WEB is not None:
+        return _WEB.set(wid, prop, value)
     """Set a property on a widget (called during CREATE processing)."""
     h = _widgets.get(wid) or _windows.get(wid)
     if h is None:
@@ -1850,6 +2128,8 @@ def _SET(wid, prop, value):
 
 
 def _ADD(parent_id, child_id):
+    if _WEB is not None:
+        return _WEB.add(parent_id, child_id)
     """Record a parent->child relationship for the deferred layout engine."""
     parent = _get_parent(parent_id)
     child = _widgets.get(child_id) or _windows.get(child_id)
@@ -1881,6 +2161,10 @@ def _ADD(parent_id, child_id):
             parent._props.setdefault("CHILDREN", []).append(child)
             return
         if parent._kind in ("MENUBAR", "MENU", "TOOLBAR"):
+            if parent._kind == "TOOLBAR" and child._kind not in ("TOOLBUTTON",):
+                # A declared non-button child of a toolbar (e.g. a search
+                # ENTRY) embeds itself as a toolbar control.
+                toolbar_add_control(parent._tk, child._tk)
             parent._props.setdefault("CHILDREN", []).append(child)
             return
         parent._props.setdefault("CHILDREN", []).append(child)
@@ -2045,7 +2329,57 @@ def _child_flags(child, container_kind):
     if expand:
         flag |= wx.EXPAND
     proportion = weight if weight > 0 else (1 if expand else 0)
+    # FILL along the sizer's main direction claims a share of the extra space:
+    # "y"/"both" in a vertical stack, "x"/"both" in a horizontal one.
+    fills_main = (fill in ("y", "both") and vert) or (fill in ("x", "both") and horiz)
+    if fills_main and proportion == 0:
+        proportion = 1
+    if vert and child._kind in _SHORT_LEAF_KINDS:
+        # Buttons and single-line edit controls expand horizontally but keep
+        # their natural height inside a vertical stack.
+        proportion = 0
     return proportion, flag
+
+
+def _splitter_apply_split(container, children):
+    """Split a declarative SPLITTER between its first two children.
+
+    SPLIT chooses the arrangement ("horizontal" = side by side, "vertical" =
+    stacked), SASH the initial sash position in pixels, GRAVITY how the sash
+    moves when the window is resized (0.0 keeps the first pane fixed, 1.0 the
+    second), MIN_PANE the smallest pane size.  Without GRAVITY the children's
+    WEIGHT proportion decides it.
+    """
+    sp = container._tk
+    if not _is_alive(sp) or not isinstance(sp, wx.SplitterWindow):
+        return
+    if len(children) < 2:
+        return
+    a, b = children[0], children[1]
+    orient = str(container._props.get("SPLIT", "horizontal")).lower()
+    try:
+        if orient.startswith("v"):
+            _safe(sp.SplitHorizontally, a._tk, b._tk, 0)
+        else:
+            _safe(sp.SplitVertically, a._tk, b._tk, 0)
+    except (RuntimeError, Exception) as e:
+        _log.warning("splitter split: %s", e)
+        return
+    minp = container._props.get("MIN_PANE")
+    if minp is not None:
+        _safe(sp.SetMinimumPaneSize, _scale(_safe_int(minp, 20)))
+    grav = container._props.get("GRAVITY")
+    if grav is None:
+        wa = max(1, _safe_int(a._props.get("WEIGHT", 1), 1))
+        wb = max(1, _safe_int(b._props.get("WEIGHT", 1), 1))
+        grav = wa / float(wa + wb)
+    try:
+        _safe(sp.SetSashGravity, max(0.0, min(1.0, float(grav))))
+    except (RuntimeError, Exception):
+        pass
+    sash = container._props.get("SASH")
+    if sash is not None:
+        _safe(sp.SetSashPosition, _scale(_safe_int(sash)))
 
 
 def _add_child_box(sizer, child, container_kind, spacing):
@@ -2057,6 +2391,50 @@ def _add_child_box(sizer, child, container_kind, spacing):
         sizer.Add(child._tk, proportion, flag, max(border, 0))
     except (RuntimeError, Exception) as e:
         _log.warning("layout add: %s", e)
+
+
+def _install_page_fill(scroll, tab=None):
+    """Let fill-by-default children use the full page height when the content
+    fits: ScrolledPanel caps the virtual size at the content's best size,
+    which otherwise strands the rest of the page as empty space.  Bound after
+    SetupScrolling so this handler runs last and takes the max."""
+    def _fix_virtual(evt=None, sc=scroll):
+        try:
+            sizer = sc.GetSizer()
+            best = sizer.GetMinSize() if sizer is not None else None
+            cw, ch = sc.GetClientSize()
+            w = max(best.width if best is not None else 0, cw)
+            h = max(best.height if best is not None else 0, ch)
+            cur = sc.GetVirtualSize()
+            if (int(cur.width), int(cur.height)) != (w, h):
+                sc.SetVirtualSize((w, h))
+            if sizer is not None:
+                # Layout the sizer over the chosen area explicitly: scrolled
+                # windows do not reliably stretch proportion-1 children to the
+                # client size on their own when the content min-size is smaller.
+                sizer.SetDimension(0, 0, w, h)
+        except (RuntimeError, Exception):
+            pass
+        if evt is not None:
+            try:
+                evt.Skip()
+            except Exception:
+                pass
+    _safe(scroll.Bind, wx.EVT_SIZE, _fix_virtual)
+    _safe(scroll.Bind, wx.EVT_CHILD_FOCUS, _fix_virtual)
+    nb = tab._props.get("_NOTEBOOK") if tab is not None else None
+    if nb is not None:
+        def _page_changed(e, f=_fix_virtual):
+            try:
+                wx.CallAfter(f)
+            except Exception:
+                pass
+            e.Skip()
+        _safe(nb.Bind, wx.EVT_NOTEBOOK_PAGE_CHANGED, _page_changed)
+    try:
+        wx.CallAfter(_fix_virtual)
+    except Exception:
+        _fix_virtual()
 
 
 def _build_container_sizer(container):
@@ -2095,12 +2473,24 @@ def _build_container_sizer(container):
             else:
                 _safe(scroll.SetScrollRate, 5, 5)
             _safe(scroll.FitInside)
+            _install_page_fill(scroll, container)
         page_sizer = wx.BoxSizer(wx.VERTICAL)
         _safe(container._tk.SetSizer, page_sizer)
         try:
             page_sizer.Add(target, 1, wx.EXPAND | wx.ALL, 0)
         except (RuntimeError, Exception) as e:
             _log.warning("TAB page add: %s", e)
+        return None
+
+    # SPLITTER: no box sizer — the two panes are managed by the splitter's
+    # sash, which the user can drag to resize the panes at any time.
+    if kind == "SPLITTER":
+        for child in children:
+            if child._kind in _CONTAINER_KINDS:
+                sub = _build_container_sizer(child)
+                if sub is not None:
+                    _safe(child._tk.SetSizer, sub)
+        _splitter_apply_split(container, children)
         return None
 
     # Build the appropriate sizer.
@@ -2144,6 +2534,7 @@ def _build_container_sizer(container):
                 win.SetSizer(sizer)
                 if _scrolledpanel is not None and isinstance(win, _scrolledpanel.ScrolledPanel):
                     win.SetupScrolling(scroll_x=False, scroll_y=True, scrollToTop=True)
+                    _install_page_fill(win)
                 else:
                     win.FitInside()
                 win.Layout()
@@ -2262,6 +2653,8 @@ def _bind_safe(widget, evt_type, cb, *extract):
 
 
 def _ON(wid, event, callback):
+    if _WEB is not None:
+        return _WEB.on(wid, event, callback)
     """Bind an event handler to a widget (declarative ON <EVENT> DO)."""
     h = _widgets.get(wid) or _windows.get(wid)
     if h is None:
@@ -2274,6 +2667,14 @@ def _ON(wid, event, callback):
         if ev == "CLICK":
             if kind == "BUTTON":
                 _bind_safe(w, wx.EVT_BUTTON, callback)
+            elif kind == "TOGGLEBUTTON":
+                _bind_safe(w, wx.EVT_TOGGLEBUTTON, callback)
+            elif kind == "TOOLBUTTON":
+                mid = h._props.get("_TOOL_ID")
+
+                def _tool_handler(evt, _cb=callback):
+                    _safe_callback(_cb)
+                _safe(w.Bind, wx.EVT_TOOL, _tool_handler, id=mid)
             elif kind == "CHECKBOX":
                 _bind_safe(w, wx.EVT_CHECKBOX, callback)
             elif kind == "RADIO":
@@ -2330,6 +2731,16 @@ def _ON(wid, event, callback):
                 _bind_safe(w, wx.EVT_NOTEBOOK_PAGE_CHANGED, callback)
             elif kind == "DATEPICKER":
                 _bind_safe(w, _adv.EVT_DATE_CHANGED, callback)
+            elif kind == "TIMEPICKER":
+                evt_time = getattr(_adv, "EVT_TIME_CHANGED", None)
+                if evt_time is not None:
+                    _bind_safe(w, evt_time, callback)
+            elif kind == "CALENDAR":
+                evt_cal = getattr(_adv, "EVT_CALENDAR_SEL_CHANGED", None)
+                if evt_cal is not None:
+                    _bind_safe(w, evt_cal, callback)
+            elif kind == "TOGGLEBUTTON":
+                _bind_safe(w, wx.EVT_TOGGLEBUTTON, callback)
             return
         if ev == "DOUBLE_CLICK":
             if kind == "LISTBOX":
@@ -2355,6 +2766,7 @@ def _ON(wid, event, callback):
                             _w.EndModal(wx.ID_CANCEL)
                         else:
                             _w.Destroy()
+                            _note_destroy(_w)
                     except RuntimeError:
                         pass
                     evt.Skip()
@@ -2407,6 +2819,15 @@ def _ON(wid, event, callback):
         if ev == "ACTIVATE" and kind in ("WINDOW", "DIALOG"):
             _bind_safe(w, wx.EVT_ACTIVATE, callback, lambda e: e.GetActive())
             return
+        if ev == "DROP" and kind in ("WINDOW", "DIALOG"):
+            try:
+                target = _PyBASICFileDropTarget(h, callback)
+                if target is not None:
+                    w.DragAcceptFiles(True)
+                    w.SetDropTarget(target)
+            except Exception as e:
+                _log.error("_ON %s.DROP: %s", wid, e)
+            return
     except Exception as e:
         _log.error("_ON %s.%s: %s", wid, event, e)
 
@@ -2439,6 +2860,7 @@ def _editor_init(e):
         e.SetMarginWidth(2, 0)
         e.StyleClearAll()
         _editor_apply_theme(e, "dark", "Consolas", 12)
+        _rebuild_keywords(e)
     except Exception:
         _log.exception("editor init")
 
@@ -2451,13 +2873,13 @@ def _editor_theme_palette(theme):
                 "number": "#09885a", "operator": "#000000", "defname": "#267f99",
                 "classname": "#267f99", "line_fg": "#000000", "line_bg": "#e5e5e5",
                 "caret": "#000000", "sel_bg": "#c9c9c9", "sel_fg": "#000000",
-                "margin_bg": "#e5e5e5"}
+                "margin_bg": "#e5e5e5", "caretline": "#fff3c2"}
     return {"bg": "#1e1e1e", "fg": "#d4d4d4", "keyword": "#569cd6",
             "constant": "#4ec9b0", "string": "#ce9178", "comment": "#6a9955",
             "number": "#b5cea8", "operator": "#d4d4d4", "defname": "#dcdcaa",
             "classname": "#4ec9b0", "line_fg": "#d4d4d4", "line_bg": "#1e1e1e",
             "caret": "#d4d4d4", "sel_bg": "#264f78", "sel_fg": "#ffffff",
-            "margin_bg": "#1e1e1e"}
+            "margin_bg": "#1e1e1e", "caretline": "#3a3d41"}
 
 
 def _editor_apply_theme(e, theme, face="Consolas", size=12):
@@ -2491,6 +2913,9 @@ def _editor_apply_theme(e, theme, face="Consolas", size=12):
         sel_bg = _to_wx_color(pal["sel_bg"])
         if sel_bg:
             e.SetSelBackground(True, sel_bg)
+        cl_bg = _to_wx_color(pal.get("caretline", ""))
+        if cl_bg:
+            e.SetCaretLineBackground(cl_bg)
         sel_fg = _to_wx_color(pal["sel_fg"])
         if sel_fg:
             e.SetSelForeground(True, sel_fg)
@@ -2505,6 +2930,22 @@ def _editor_apply_theme(e, theme, face="Consolas", size=12):
         _log.exception("editor theme")
 
 
+def _grid_autosize(g, min_px=110):
+    """Size each column to its content, never below a usable minimum."""
+    if not _is_alive(g):
+        return
+    try:
+        for c in range(g.GetNumberCols()):
+            try:
+                g.AutoSizeColumn(c, False)
+            except Exception:
+                pass
+            if _safe_int(g.GetColSize(c), 0) < _scale(min_px):
+                g.SetColSize(c, _scale(min_px))
+    except Exception as e:
+        _log.warning("grid autosize: %s", e)
+
+
 def _grid_init(g):
     """Configure a fresh wx.grid.Grid with sane DPI-scaled defaults."""
     if not _is_alive(g):
@@ -2513,7 +2954,7 @@ def _grid_init(g):
         g.CreateGrid(10, 5)
         g.SetColLabelSize(_scale(24))
         g.SetRowLabelSize(_scale(50))
-        g.SetDefaultColSize(_scale(100), resizeExistingCols=True)
+        g.SetDefaultColSize(_scale(120), resizeExistingCols=True)
         g.SetDefaultRowSize(_scale(22), resizeExistingRows=True)
         g.SetGridLineColour(wx.Colour(200, 200, 200))
         g.SetCellHighlightColour(wx.Colour(100, 150, 255))
@@ -2530,11 +2971,23 @@ def _grid_init(g):
 
 # ==================== SHOW / RUN / CLOSE ====================
 def _SHOW(wid):
+    if _WEB is not None:
+        return _WEB.show(wid)
     """Finalise layout and show a top-level window."""
-    wid = _resolve_id(wid)
-    win = _windows.get(wid)
+    if hasattr(wid, "_tk"):
+        # A live handle was passed: use it directly instead of round-tripping
+        # through the id registry (which a stale/cleared state would break).
+        win = wid
+        try:
+            _windows.setdefault(win._id, win)
+        except Exception:
+            pass
+    else:
+        wid = _resolve_id(wid)
+        win = _windows.get(wid)
     if win is None:
-        _log.warning("_SHOW: unknown window %s", wid)
+        _log.warning("_SHOW: unknown window %s (have: %s)",
+                     wid, ", ".join(map(str, _windows)) or "<none>")
         return
     frame = win._tk
     if not _is_alive(frame):
@@ -2599,6 +3052,17 @@ def _SHOW(wid):
     except Exception as e:
         _log.warning("_SHOW geometry: %s", e)
 
+    if win._props.get("AUTOFIT"):
+        _window_autofit(frame, panel)
+    if win._props.get("CENTER"):
+        try:
+            if isinstance(frame, wx.Dialog):
+                _safe(frame.CenterOnParent)
+            else:
+                _safe(frame.CenterOnScreen)
+        except Exception:
+            pass
+
     # Show (modal dialogs block here, matching the wx modal contract).
     try:
         if isinstance(frame, wx.Dialog) and win._props.get("MODAL"):
@@ -2606,21 +3070,141 @@ def _SHOW(wid):
         else:
             frame.Show()
             frame.Raise()
+        _note_first_shown(frame)
     except RuntimeError:
         pass
 
 
+def _note_first_shown(frame):
+    global _FIRST_SHOWN_WINDOW
+    if _FIRST_SHOWN_WINDOW is None and isinstance(frame, wx.Frame) \
+            and not isinstance(frame, wx.Dialog):
+        _FIRST_SHOWN_WINDOW = frame
+
+
+def _maybe_exit_loop(closed_frame=None):
+    """Exit the innermost RUN loop when its windows are all gone.
+
+    wx only terminates MainLoop via ExitOnFrameDelete when the last/top
+    top-level window is deleted — a secondary (e.g. hidden) window keeps the
+    interpreter alive after the main window closes.  This makes the shutdown
+    deterministic: exit when the program's primary window is closed, or when
+    no top-level frame owned by the innermost loop remains.
+    """
+    if not _EVLOOP_LOOPS:
+        return
+    app = _wx_app or wx.GetApp()
+    if app is None:
+        return
+    exit_now = False
+    try:
+        if closed_frame is not None and len(_EVLOOP_LOOPS) == 1 \
+                and _FIRST_SHOWN_WINDOW is closed_frame:
+            exit_now = True
+        else:
+            nested = len(_EVLOOP_LOOPS) > 1
+            before = _EVLOOP_LOOPS[-1].get("windows_before") or set()
+            owned_alive = 0
+            for wid, h in list(_windows.items()):
+                if nested and wid in before:
+                    continue
+                tk = getattr(h, "_tk", None)
+                if tk is None or not isinstance(tk, wx.Frame) \
+                        or isinstance(tk, wx.Dialog):
+                    continue
+                if _is_alive(tk) and tk not in _DESTROY_PENDING:
+                    owned_alive += 1
+            exit_now = owned_alive == 0
+    except Exception:
+        return
+    if exit_now:
+        try:
+            app.ExitMainLoop()
+        except RuntimeError:
+            pass
+
+
+def _window_default_close(evt):
+    try:
+        w = evt.GetEventObject()
+        _DESTROY_PENDING.add(w)
+        _maybe_exit_loop(w)
+    except Exception:
+        pass
+    evt.Skip()
+
+
+def _note_destroy(w):
+    try:
+        _DESTROY_PENDING.add(w)
+    except Exception:
+        pass
+    _maybe_exit_loop(w)
+
+
 def _RUN():
-    """Enter the wx main loop."""
+    if _WEB is not None:
+        return _WEB.run()
+    """Enter the wx main loop.
+
+    Nestable: a nested loop (a program run from inside another program's
+    event handler) records which windows existed when it started and
+    destroys the ones created during it when it ends, so it never tears
+    down the outer program's windows.
+    """
     app = _ensure_app()
     app.SetExitOnFrameDelete(True)
+    loop = {"windows_before": set(_windows.keys())}
+    _EVLOOP_LOOPS.append(loop)
     try:
         app.MainLoop()
     except KeyboardInterrupt:
         pass
+    finally:
+        if _EVLOOP_LOOPS:
+            _EVLOOP_LOOPS.pop()
+        if _EVLOOP_LOOPS:
+            # Nested loop: every window created after the parent loop began
+            # belongs to the nested program — tear those down, keep the
+            # parent's windows.
+            parent_snapshot = _EVLOOP_LOOPS[-1]["windows_before"]
+            for wid in [w for w in _windows if w not in parent_snapshot]:
+                _CLOSE(wid)
+                _windows.pop(wid, None)
+
+
+class _PyBASICFileDropTarget:
+    """wx.FileDropTarget that records dropped files on the widget handle
+    and fires the ON DROP callback."""
+
+    def __new__(cls, handle, callback):
+        try:
+            base = wx.FileDropTarget
+        except Exception:
+            return None
+        if not isinstance(base, type):
+            return None
+
+        class _Target(base):
+            def __init__(self, h, cb):
+                super().__init__()
+                self._handle = h
+                self._cb = cb
+
+            def OnDropFiles(self, x, y, filenames):
+                try:
+                    self._handle._props["_DROPPED_FILES"] = list(filenames)
+                except Exception:
+                    pass
+                _safe_callback(self._cb)
+                return True
+
+        return _Target(handle, callback)
 
 
 def _CLOSE(wid):
+    if _WEB is not None:
+        return _WEB.close(wid)
     """Close (and destroy) a top-level window or widget."""
     wid = _resolve_id(wid)
     win = _windows.get(wid)
@@ -2630,6 +3214,7 @@ def _CLOSE(wid):
                 _safe(win._tk.EndModal, wx.ID_CANCEL)
             _safe(win._tk.Close)
             _safe(win._tk.Destroy)
+            _note_destroy(win._tk)
         except Exception:
             pass
         return
@@ -2644,6 +3229,8 @@ def _AWAIT():
 
 
 def _FOCUS(wid):
+    if _WEB is not None:
+        return _WEB.focus(wid)
     wid = _resolve_id(wid)
     h = _widgets.get(wid) or _windows.get(wid)
     if h is not None and _is_alive(h._tk):
@@ -2654,6 +3241,85 @@ def _FOCUS(wid):
 
 
 # ==================== DIALOGS / MESSAGE BOXES ====================
+def COLOR_DIALOG(title="Choose a colour", default="#ffffff"):
+    """Open a colour picker; returns '#rrggbb' or NULL on cancel."""
+    if _WEB is not None:
+        return _WEB.dlg_color(title, default)
+    parent = _safe_parent()
+    col = _to_wx_color(default) or wx.Colour(255, 255, 255)
+    try:
+        data = wx.ColourData()
+        _safe(data.SetColour, col)
+        dlg = wx.ColourDialog(parent, data)
+        _safe(dlg.SetTitle, str(title))
+        if _safe(dlg.ShowModal) == wx.ID_OK:
+            c = dlg.GetColourData().GetColour()
+            return "#{:02x}{:02x}{:02x}".format(c.Red(), c.Green(), c.Blue())
+    except Exception as e:
+        _log.warning("color_dialog: %s", e)
+    return None
+
+
+def DROPPED_FILES(wid):
+    """Files dropped on a window since its last ON DROP firing."""
+    h = _widgets.get(wid) or _windows.get(wid)
+    if h is None:
+        return []
+    return h._props.get("_DROPPED_FILES", [])
+
+
+def MARKDOWN_HTML(text):
+    """Convert a Markdown subset (headings, bold/italic, code, links,
+    lists, fenced code) to HTML — for the WEBVIEW widget."""
+    import re as _re
+
+    def inline(s):
+        s = _re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+        s = _re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<i>\1</i>", s)
+        s = _re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+        s = _re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+        return s
+
+    out = []
+    in_list = False
+    in_code = False
+    for line in str(text).replace("\r\n", "\n").split("\n"):
+        if line.strip().startswith("```"):
+            if in_code:
+                out.append("</pre>")
+                in_code = False
+            else:
+                out.append("<pre>")
+                in_code = True
+            continue
+        if in_code:
+            out.append(line)
+            continue
+        m = _re.match(r"^(#{1,6})\s+(.*)$", line)
+        if m:
+            level = len(m.group(1))
+            out.append(f"<h{level}>{inline(m.group(2))}</h{level}>")
+            continue
+        m = _re.match(r"^\s*[-*]\s+(.*)$", line)
+        if m:
+            if not in_list:
+                out.append("<ul>")
+                in_list = True
+            out.append(f"<li>{inline(m.group(1))}</li>")
+            continue
+        if in_list:
+            out.append("</ul>")
+            in_list = False
+        if not line.strip():
+            continue
+        out.append(f"<p>{inline(line.strip())}</p>")
+    if in_list:
+        out.append("</ul>")
+    if in_code:
+        out.append("</pre>")
+    return "\n".join(out)
+
+
 def _msgbox(text, title, style):
     # wx.MessageBox runs a GTK-native modal loop in which wx timers never
     # fire, so it cannot be auto-dismissed by headless harnesses.  Under the
@@ -2668,11 +3334,15 @@ def _msgbox(text, title, style):
 
 
 def _MSG(text, title=""):
+    if _WEB is not None:
+        return _WEB.dlg_msg(text, title)
     _msgbox(text, title or "Message", wx.OK | wx.ICON_INFORMATION)
     return None
 
 
 def _ASK(text, title=""):
+    if _WEB is not None:
+        return _WEB.dlg_confirm(text, title, ["ok", "cancel"]) == "ok"
     try:
         return _msgbox(text, title or "Question", wx.YES_NO | wx.ICON_QUESTION) == wx.YES
     except Exception:
@@ -2680,18 +3350,22 @@ def _ASK(text, title=""):
 
 
 def _ERROR(text, title=""):
+    if _WEB is not None:
+        return _WEB.dlg_msg(text, title, error=True)
     _msgbox(text, title or "Error", wx.OK | wx.ICON_ERROR)
     return None
 
 
 def _INPUT(text, title="", default=""):
+    if _WEB is not None:
+        return _WEB.dlg_prompt(text, title, default) or ""
     parent = _safe_parent()
     try:
         dlg = wx.TextEntryDialog(parent, str(text), str(title) or "Input",
                                  str(default))
     except RuntimeError:
         dlg = wx.TextEntryDialog(None, str(text), str(title) or "Input", str(default))
-    result = dlg.GetValue() if dlg.ShowModal() == wx.ID_OK else None
+    result = dlg.GetValue() if dlg.ShowModal() == wx.ID_OK else ""
     dlg.Destroy()
     return result
 
@@ -2718,6 +3392,8 @@ def confirm(title="Confirm", text=""):
 
 
 def ask_yesno(title="Question", text=""):
+    if _WEB is not None:
+        return _WEB.dlg_confirm(text, title, ["yes", "no", "cancel"])
     result = _msgbox(str(text), str(title), wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION)
     if result == wx.YES:
         return "yes"
@@ -2731,6 +3407,8 @@ def ask_input(title="Input", text=""):
 
 
 def ask_multiline(title="Multiline", text="", default=""):
+    if _WEB is not None:
+        return _WEB.dlg_prompt(text, title, default, multiline=True)
     parent = _safe_parent()
     try:
         dlg = wx.TextEntryDialog(parent, str(text), str(title) or "Multiline", str(default),
@@ -2743,6 +3421,8 @@ def ask_multiline(title="Multiline", text="", default=""):
 
 
 def ask_password(title="Password", text=""):
+    if _WEB is not None:
+        return _WEB.dlg_prompt(text, title, "", password=True) or ""
     parent = _safe_parent()
     try:
         dlg = wx.PasswordEntryDialog(parent, str(text), str(title) or "Password")
@@ -2754,7 +3434,12 @@ def ask_password(title="Password", text=""):
 
 
 def ask_choice(title="Choose", text="", choices=None):
+    if _WEB is not None:
+        return _WEB.dlg_choice(text, title, choices)
     choices = list(choices or [])
+    # Headless opt-out (see ask_color for the rationale): first choice.
+    if os.environ.get("PYLUA_HEADLESS"):
+        return choices[0] if choices else ""
     parent = _safe_parent()
     try:
         dlg = wx.SingleChoiceDialog(parent, str(text), str(title) or "Choose", choices)
@@ -2766,6 +3451,8 @@ def ask_choice(title="Choose", text="", choices=None):
 
 
 def ask_number(title="Number", text="", default=0, min_val=None, max_val=None):
+    if _WEB is not None:
+        return _WEB.dlg_number(text, title, default, min_val, max_val)
     raw = ask_input(title, f"{text} [{default}]")
     if raw is None or raw == "":
         return default
@@ -2806,7 +3493,113 @@ def ask_color(title="Choose Colour", default="#ffffff"):
     return ""
 
 
+def _wx_datetime(y, mo, d, h=0, mi=0, s=0):
+    """Build a wx.DateTime from components (month is 1-based here)."""
+    try:
+        dt = wx.DateTime()
+        dt.Set(_safe_int(d), _safe_int(mo) - 1, _safe_int(y),
+               _safe_int(h), _safe_int(mi), _safe_int(s))
+        return dt
+    except Exception:
+        return None
+
+
+def timepicker_value(w):
+    """TIMEPICKER value as 'HH:MM' (or the raw string on the fallback entry)."""
+    gt = _safe(w.GetTime)
+    if isinstance(gt, (tuple, list)) and len(gt) >= 2:
+        return "%02d:%02d" % (_safe_int(gt[0]), _safe_int(gt[1]))
+    v = _safe(w.GetValue)
+    if v is None:
+        return ""
+    if hasattr(v, "Format"):
+        return _safe(v.Format, "%H:%M") or ""
+    return str(v)
+
+
+def _set_time_value(w, value):
+    m = re.match(r"^\s*(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?", str(value))
+    if not m:
+        return
+    h, mi, s = _safe_int(m.group(1)), _safe_int(m.group(2)), _safe_int(m.group(3) or 0)
+    st = getattr(w, "SetTime", None)
+    if st is not None:
+        _safe(st, h, mi, s)
+        return
+    dt = _wx_datetime(1900, 1, 1, h, mi, s)
+    if dt is not None:
+        _safe(w.SetValue, dt)
+
+
+def calendar_value(w):
+    """CALENDAR value as 'YYYY-MM-DD'."""
+    v = _safe(w.GetDate)
+    if v is None:
+        v = _safe(w.GetValue)
+    if v is None:
+        return ""
+    if hasattr(v, "Format"):
+        return _safe(v.Format, "%Y-%m-%d") or ""
+    return str(v)
+
+
+def _set_calendar_date(w, value):
+    m = re.match(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})", str(value))
+    if not m:
+        return
+    dt = _wx_datetime(_safe_int(m.group(1)), _safe_int(m.group(2)), _safe_int(m.group(3)))
+    if dt is not None:
+        _safe(w.SetDate, dt)
+
+
+def font_dialog(title="Font", default=None):
+    if _WEB is not None:
+        return _WEB.dlg_font(title, default)
+    """Common font chooser.  Returns a dict on OK, None on cancel.
+
+    ``default`` may be a 'Name,size' string used as the initial font.
+    """
+    if os.environ.get("PYLUA_HEADLESS"):
+        return {"name": "Consolas", "size": 12, "bold": False,
+                "italic": False, "underline": False}
+    parent = _safe_parent()
+    data = wx.FontData()
+    if default is not None:
+        try:
+            name, _, size = str(default).partition(",")
+            pts = _safe_int(size, 12) or 12
+            data.SetInitialFont(wx.Font(pts, wx.FONTFAMILY_DEFAULT,
+                                        wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL,
+                                        False, name))
+        except Exception:
+            pass
+    try:
+        dlg = wx.FontDialog(parent, data)
+    except RuntimeError:
+        dlg = wx.FontDialog(None, data)
+    try:
+        if dlg.ShowModal() == wx.ID_OK:
+            f = dlg.GetFontData().GetChosenFont()
+            return {"name": f.GetFaceName(), "size": f.GetPointSize(),
+                    "bold": f.GetWeight() == wx.FONTWEIGHT_BOLD,
+                    "italic": f.GetStyle() == wx.FONTSTYLE_ITALIC,
+                    "underline": f.GetUnderlined()}
+    except RuntimeError:
+        return None
+    finally:
+        try:
+            dlg.Destroy()
+        except RuntimeError:
+            pass
+    return None
+
+
 def ask_date(title="Date"):
+    if _WEB is not None:
+        return _WEB.dlg_date(title) or ""
+    # Headless opt-out (see ask_color for the rationale): deterministic empty date.
+    if os.environ.get("PYLUA_HEADLESS"):
+        return ""
     parent = _safe_parent()
     try:
         dlg = wx.Dialog(parent, title=str(title) or "Date")
@@ -2846,6 +3639,8 @@ def ask_font(title="Font"):
 
 
 def openfile(title="Open", filter_str="All files|*.*"):
+    if _WEB is not None:
+        return _WEB.dlg_file("open", title) or ""
     # GTK native chooser aborts without dbus (headless CI); the PYLUA_HEADLESS
     # opt-out returns the empty default instead of opening the dialog.
     if os.environ.get("PYLUA_HEADLESS"):
@@ -2861,6 +3656,8 @@ def openfile(title="Open", filter_str="All files|*.*"):
 
 
 def savefile(title="Save", filter_str="All files|*.*"):
+    if _WEB is not None:
+        return _WEB.dlg_file("save", title) or ""
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
     parent = _safe_parent()
@@ -2873,12 +3670,17 @@ def savefile(title="Save", filter_str="All files|*.*"):
     return path
 
 
-def folder(title="Folder"):
+def folder(title="Folder", path=""):
+    if _WEB is not None:
+        return _WEB.dlg_file("dir", title, path) or ""
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
     parent = _safe_parent()
     try:
-        dlg = wx.DirDialog(parent, str(title))
+        if path:
+            dlg = wx.DirDialog(parent, str(title), defaultPath=str(path))
+        else:
+            dlg = wx.DirDialog(parent, str(title))
         path = dlg.GetPath() if dlg.ShowModal() == wx.ID_OK else ""
     except RuntimeError:
         return ""
@@ -2986,6 +3788,52 @@ def widget_center_on_parent(h):
         _safe(w.CenterOnParent)
 
 
+def drop_target():
+    """A concrete, standalone wx.FileDropTarget.
+
+    wx.FileDropTarget itself is abstract (C++ pure virtual) and cannot be
+    instantiated directly; use this when wiring a target with
+    widget_set_drop_target. The dropped paths land in the target's FILES
+    attribute.
+    """
+    try:
+        base = wx.FileDropTarget
+    except Exception:
+        return None
+    if not isinstance(base, type):
+        return None
+
+    class _StandaloneTarget(base):
+        def __init__(self):
+            super().__init__()
+            self.FILES = []
+
+        def OnDropFiles(self, x, y, filenames):
+            self.FILES = list(filenames)
+            return True
+
+    try:
+        return _StandaloneTarget()
+    except (RuntimeError, Exception) as e:
+        _log.warning("drop_target: %s", e)
+        return None
+
+
+def widget_set_drop_target(h, target):
+    w = _wxof(h)
+    if _is_alive(w) and hasattr(w, "SetDropTarget"):
+        _safe(w.SetDropTarget, target)
+        return True
+    return False
+
+
+def widget_get_drop_target(h):
+    w = _wxof(h)
+    if _is_alive(w) and hasattr(w, "GetDropTarget"):
+        return _safe(w.GetDropTarget)
+    return None
+
+
 def widget_reparent(h, new_parent):
     w = _wxof(h)
     p = _wxof(new_parent)
@@ -3079,7 +3927,10 @@ def theme_apply_light(h=None, bg="#ffffff", fg="#000000"):
 def reset_module_state():
     """Clear all module-level GUI state (called between script runs)."""
     global _main_window, _radio_groups, _radio_group_parents, _LAYOUT_TOP_SIZERS
+    global _FIRST_SHOWN_WINDOW
     _main_window = None
+    _FIRST_SHOWN_WINDOW = None
+    _DESTROY_PENDING.clear()
     _radio_groups.clear()
     _radio_group_parents.clear()
     _LAYOUT_TOP_SIZERS.clear()
@@ -3909,6 +4760,23 @@ def tabs_add(h, title):
     return page
 
 
+def tabs_add_editor(h, title):
+    """Add a NOTEBOOK page holding a full-size EDITOR (Scintilla, or a plain
+    multiline text area when Scintilla is unavailable).  Returns the editor
+    handle; the editor fills the page and resizes with it."""
+    nb = _wxof(h)
+    if not _is_alive(nb):
+        return None
+    page = wx.Panel(nb)
+    sizer = wx.BoxSizer(wx.VERTICAL)
+    _safe(page.SetSizer, sizer)
+    ed = editor(page, "")
+    edw = ed._tk if hasattr(ed, "_tk") else ed
+    _safe(sizer.Add, edw, 1, wx.EXPAND | wx.ALL, 0)
+    _safe(nb.AddPage, page, str(title))
+    return ed
+
+
 def tabs_select(h, idx):
     nb = _wxof(h)
     if _is_alive(nb):
@@ -3992,6 +4860,7 @@ def statusbar_set_widths(h, widths):
     if _is_alive(sb):
         try:
             widths = [_safe_int(x) for x in widths]
+            widths = _statusbar_fit(sb, widths)
             if hasattr(sb, "SetStatusWidths"):
                 sb.SetStatusWidths(widths)
             else:
@@ -4000,6 +4869,19 @@ def statusbar_set_widths(h, widths):
             _STATUSBAR_WIDTHS[sb.GetId()] = widths
         except (RuntimeError, Exception) as e:
             _log.warning("statusbar_set_widths: %s", e)
+
+
+def _statusbar_fit(sb, values):
+    """Pad/trim a per-field list to the status bar's actual field count."""
+    try:
+        n = int(sb.GetFieldsCount())
+    except (RuntimeError, Exception):
+        n = 0
+    if n <= 0:
+        return list(values)
+    if len(values) < n:
+        return list(values) + [-1] * (n - len(values))
+    return list(values[:n])
 
 
 # ==================== MENUBAR / MENU / TOOLBAR ====================
@@ -4025,10 +4907,11 @@ def menubar_add(h, menu, title):
 
 
 def menu():
-    return wx.Menu()
+    m = wx.Menu()
+    return _WidgetHandle(m, "MENU", "menu#%d" % _factory_seq())
 
 
-def menu_add(h, label, callback=None, id=None):
+def menu_add(h, label, callback=None, id=None, accel=None):
     m = _wxof(h)
     if not _is_alive(m):
         return None
@@ -4036,7 +4919,18 @@ def menu_add(h, label, callback=None, id=None):
         mid = id if id is not None else wx.NewIdRef()
         if label == "-":
             return m.AppendSeparator()
-        item = m.Append(mid, str(label))
+        text = str(label)
+        accel_text = _parse_hotkey_combo(accel) if accel else None
+        if accel_text:
+            text = text + "\t" + accel_text
+        item = m.Append(mid, text)
+        if accel_text:
+            try:
+                entry = wx.AcceleratorEntry()
+                if entry.FromString(accel_text):
+                    item.SetAccel(entry)
+            except Exception:
+                pass
         if callback and _wx_app:
             for top in wx.GetTopLevelWindows():
                 if isinstance(top, wx.Frame) and _is_alive(top):
@@ -4102,10 +4996,11 @@ def toolbar(owner):
     if isinstance(top, wx.Frame) and _is_alive(top):
         try:
             tb = top.GetToolBar() or top.CreateToolBar()
-            return tb
+            return _WidgetHandle(tb, "TOOLBAR", "toolbar#%d" % _factory_seq())
         except RuntimeError:
             pass
-    return wx.ToolBar(_wxof(owner))
+    tb = wx.ToolBar(_wxof(owner))
+    return _WidgetHandle(tb, "TOOLBAR", "toolbar#%d" % _factory_seq())
 
 
 def _toolbar_default_bitmap(size=16):
@@ -4130,12 +5025,302 @@ def _toolbar_default_bitmap(size=16):
         return wx.ArtProvider.GetBitmap(wx.ART_INFORMATION)
 
 
-def toolbar_add_button(h, label, callback=None, bitmap=None):
+_ICON_COLORS = {
+    # Line-drawn glyphs: a blue that stays visible on both dark and light
+    # toolbars (the old dark gray vanished on dark toolbar backgrounds).
+    "stroke": (86, 122, 190),
+    "fill": (250, 250, 250),
+    "paper": (255, 255, 255),
+    "folder": (238, 204, 110),
+    "disk": (86, 122, 190),
+    "run": (64, 156, 72),
+    "check": (64, 156, 72),
+    "stop": (200, 72, 64),
+    "warning": (232, 176, 36),
+    "info": (66, 133, 244),
+    "error": (200, 72, 64),
+}
+
+
+# Icon name -> wx.ArtProvider stock-art ids (tried in order; the first id
+# that exists in the running wx build and yields a valid bitmap wins).
+# Names without an entry (wrap) or with no usable stock id fall back to the
+# programmatically drawn glyphs in _toolbar_icon_bitmap.
+_ART_ICON_IDS = {
+    "new": ("ART_NEW",),
+    "open": ("ART_FILE_OPEN", "ART_OPEN"),
+    "save": ("ART_FILE_SAVE", "ART_SAVE"),
+    "find": ("ART_FIND", "ART_SEARCH"),
+    "goto": ("ART_JUMP_TO", "ART_GO_FORWARD"),
+    "refresh": ("ART_REFRESH", "ART_RELOAD"),
+    "check": ("ART_TICK_MARK", "ART_APPLY"),
+    "run": ("ART_MEDIA_PLAY", "ART_GO_FORWARD"),
+    "stop": ("ART_CROSS_MARK", "ART_DELETE"),
+    "help": ("ART_HELP", "ART_HELP_BOOK"),
+    "undo": ("ART_UNDO",),
+    "redo": ("ART_REDO",),
+    "back": ("ART_GO_BACK",),
+    "forward": ("ART_GO_FORWARD",),
+    "home": ("ART_GO_HOME",),
+    "plus": ("ART_PLUS", "ART_ADD"),
+    "minus": ("ART_MINUS", "ART_REMOVE"),
+    "info": ("ART_INFORMATION", "ART_TIP"),
+    "warning": ("ART_WARNING",),
+    "error": ("ART_ERROR",),
+    "print": ("ART_PRINT",),
+    "copy": ("ART_COPY",),
+    "cut": ("ART_CUT",),
+    "paste": ("ART_PASTE",),
+    "up": ("ART_GO_UP",),
+    "down": ("ART_GO_DOWN",),
+    "left": ("ART_GO_BACK",),
+    "right": ("ART_GO_FORWARD",),
+    "exit": ("ART_QUIT",),
+}
+
+
+def _art_icon_bitmap(name, size=16):
+    """wx built-in (stock) bitmap for a toolbar icon name, or None."""
+    try:
+        ap = getattr(wx, "ArtProvider", None)
+        if ap is None:
+            return None
+        s = _scale(size)
+        for attr in _ART_ICON_IDS.get(str(name).strip().lower(), ()):
+            art = getattr(wx, attr, None)
+            if art is None:
+                continue
+            try:
+                bmp = ap.GetBitmap(art, wx.ART_TOOLBAR, wx.Size(s, s))
+            except Exception:
+                continue
+            if bmp is not None and getattr(bmp, "IsOk", lambda: False)():
+                return bmp
+    except Exception:
+        return None
+    return None
+
+
+def _toolbar_icon_bitmap(name, size=16):
+    """A toolbar icon: wx stock art (wx.ArtProvider) when available, else a
+    programmatically drawn glyph.  Aliases: rescan -> refresh,
+    search -> find, contents -> home; unknown names draw the neutral
+    placeholder.
+    """
+    try:
+        s = _scale(size)
+        key = str(name).strip().lower()
+        if key == "rescan":
+            key = "refresh"
+        if key == "search":
+            key = "find"
+        if key == "contents":
+            key = "home"
+        art_bmp = _art_icon_bitmap(key, size)
+        if art_bmp is not None:
+            return art_bmp
+        bmp = wx.Bitmap(s, s, 32)
+        mdc = wx.MemoryDC(bmp)
+        mdc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
+        mdc.Clear()
+        r, g, b = _ICON_COLORS["stroke"]
+        mdc.SetPen(wx.Pen(wx.Colour(r, g, b), 1))
+        fr, fg, fb = _ICON_COLORS["fill"]
+        mdc.SetBrush(wx.Brush(wx.Colour(fr, fg, fb)))
+        m2 = max(2, s // 8)
+        x0, y0, x1, y1 = m2, m2, s - m2, s - m2
+        if key == "new":
+            mdc.DrawRectangle(x0, y0, x1 - x0, y1 - y0)
+            mdc.DrawLine(x0 + 2, y0 + (y1 - y0) // 3, x1 - 2, y0 + (y1 - y0) // 3)
+            mdc.DrawLine(x0 + 2, y0 + 2 * (y1 - y0) // 3, x1 - 2, y0 + 2 * (y1 - y0) // 3)
+        elif key == "open":
+            fr, fg, fb = _ICON_COLORS["folder"]
+            mdc.SetBrush(wx.Brush(wx.Colour(fr, fg, fb)))
+            mdc.DrawRectangle(x0, y0 + (y1 - y0) // 3, x1 - x0, y1 - y0 - (y1 - y0) // 3)
+            mdc.DrawRectangle(x0, y0, (x1 - x0) // 2, (y1 - y0) // 3)
+        elif key == "save":
+            fr, fg, fb = _ICON_COLORS["disk"]
+            mdc.SetBrush(wx.Brush(wx.Colour(fr, fg, fb)))
+            mdc.DrawRectangle(x0, y0, x1 - x0, y1 - y0)
+            mdc.SetBrush(wx.Brush(wx.Colour(255, 255, 255)))
+            mdc.DrawRectangle(x0 + 2, y0 + 2, x1 - x0 - 4, (y1 - y0) // 3)
+            mdc.DrawRectangle(x0 + 2, y1 - (y1 - y0) // 2, x1 - x0 - 4, (y1 - y0) // 2 - 1)
+        elif key in ("find",):
+            mdc.SetBrush(wx.Brush(wx.Colour(255, 255, 255)))
+            q = (x1 - x0) * 2 // 3
+            mdc.DrawEllipse(x0, y0, q, q)
+            mdc.DrawLine(x0 + q - 1, y0 + q - 1, x1, y1)
+        elif key == "goto":
+            mdc.DrawLine(x0, half_y(y0, y1), x1 - 2, half_y(y0, y1))
+            mdc.DrawPolygon([wx.Point(x1 - 4, half_y(y0, y1) - 3),
+                             wx.Point(x1, half_y(y0, y1)),
+                             wx.Point(x1 - 4, half_y(y0, y1) + 3)])
+        elif key == "refresh":
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            cx, cy = half_x(x0, x1), half_y(y0, y1)
+            rr = min(x1 - x0, y1 - y0) // 2
+            mdc.DrawArc(cx + rr, cy, cx - rr, cy, cx, cy)
+            mdc.DrawArc(cx - rr, cy, cx + rr, cy, cx, cy)
+            mdc.SetBrush(wx.Brush(wx.Colour(fr, fg, fb)))
+            mdc.DrawPolygon([wx.Point(cx + rr - 2, cy - 4), wx.Point(cx + rr + 3, cy),
+                             wx.Point(cx + rr - 2, cy + 4)])
+        elif key == "check":
+            rr, gg, bb = _ICON_COLORS["check"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), max(2, s // 8)))
+            mdc.DrawLine(x0, half_y(y0, y1), x0 + (x1 - x0) // 3, y1 - 1)
+            mdc.DrawLine(x0 + (x1 - x0) // 3, y1 - 1, x1, y0 + 1)
+        elif key == "run":
+            rr, gg, bb = _ICON_COLORS["run"]
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.DrawPolygon([wx.Point(x0 + 1, y0), wx.Point(x1, half_y(y0, y1)),
+                             wx.Point(x0 + 1, y1)])
+        elif key == "stop":
+            rr, gg, bb = _ICON_COLORS["stop"]
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.DrawRectangle(x0, y0, x1 - x0, y1 - y0)
+        elif key == "help":
+            rr, gg, bb = _ICON_COLORS["info"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.DrawEllipse(x0, y0, x1 - x0, y1 - y0)
+            mdc.SetTextForeground(wx.Colour(255, 255, 255))
+            mdc.SetFont(wx.Font(_scale(9), wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL,
+                                wx.FONTWEIGHT_BOLD))
+            mdc.DrawText("?", x0 + (x1 - x0) // 3, y0 - 1)
+        elif key == "undo":
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            cx, cy = half_x(x0, x1), half_y(y0, y1)
+            rr = min(x1 - x0, y1 - y0) // 2
+            mdc.DrawArc(cx + rr, cy + rr // 2, cx - rr, cy + rr // 2, cx, cy + rr // 2)
+            mdc.DrawPolygon([wx.Point(cx - rr - 3, cy - 2), wx.Point(cx - rr + 2, cy - 5),
+                             wx.Point(cx - rr + 2, cy + 3)])
+        elif key == "back":
+            mdc.DrawPolygon([wx.Point(x1 - 2, half_y(y0, y1) - 4), wx.Point(x1 - 2, half_y(y0, y1) + 4),
+                             wx.Point(x0, half_y(y0, y1))])
+        elif key == "forward":
+            mdc.DrawPolygon([wx.Point(x0 + 2, half_y(y0, y1) - 4), wx.Point(x0 + 2, half_y(y0, y1) + 4),
+                             wx.Point(x1, half_y(y0, y1))])
+        elif key == "home":
+            mdc.DrawPolygon([wx.Point(half_x(x0, x1), y0), wx.Point(x1, half_y(y0, y1)),
+                             wx.Point(x0, half_y(y0, y1))])
+            mdc.DrawRectangle(x0 + 2, half_y(y0, y1), x1 - x0 - 4, y1 - half_y(y0, y1))
+        elif key == "plus":
+            mdc.DrawLine(half_x(x0, x1), y0, half_x(x0, x1), y1)
+            mdc.DrawLine(x0, half_y(y0, y1), x1, half_y(y0, y1))
+        elif key == "minus":
+            mdc.DrawLine(x0, half_y(y0, y1), x1, half_y(y0, y1))
+        elif key == "info":
+            rr, gg, bb = _ICON_COLORS["info"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.DrawEllipse(x0, y0, x1 - x0, y1 - y0)
+            mdc.SetTextForeground(wx.Colour(255, 255, 255))
+            mdc.SetFont(wx.Font(_scale(9), wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL,
+                                wx.FONTWEIGHT_BOLD))
+            mdc.DrawText("i", x0 + (x1 - x0) // 2 - 1, y0 - 1)
+        elif key == "warning":
+            rr, gg, bb = _ICON_COLORS["warning"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.DrawPolygon([wx.Point(half_x(x0, x1), y0), wx.Point(x1, y1),
+                             wx.Point(x0, y1)])
+            mdc.SetTextForeground(wx.Colour(0, 0, 0))
+            mdc.SetFont(wx.Font(_scale(8), wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL,
+                                wx.FONTWEIGHT_BOLD))
+            mdc.DrawText("!", half_x(x0, x1) - 2, y0 + 2)
+        elif key == "error":
+            rr, gg, bb = _ICON_COLORS["error"]
+            mdc.SetPen(wx.Pen(wx.Colour(rr, gg, bb), 1))
+            mdc.SetBrush(wx.Brush(wx.Colour(rr, gg, bb)))
+            mdc.DrawEllipse(x0, y0, x1 - x0, y1 - y0)
+            mdc.SetPen(wx.Pen(wx.Colour(255, 255, 255), max(2, s // 8)))
+            mdc.DrawLine(x0 + 3, y0 + 3, x1 - 3, y1 - 3)
+            mdc.DrawLine(x1 - 3, y0 + 3, x0 + 3, y1 - 3)
+        elif key == "print":
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["paper"])))
+            mdc.DrawRectangle(x0 + 2, y0, x1 - x0 - 4, (y1 - y0) // 2)
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["disk"])))
+            mdc.DrawRectangle(x0, y0 + (y1 - y0) // 3, x1 - x0, (y1 - y0) // 2)
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["paper"])))
+            mdc.DrawRectangle(x0 + 2, y0 + (y1 - y0) * 2 // 3, x1 - x0 - 4, (y1 - y0) // 3)
+        elif key == "copy":
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            mdc.DrawRectangle(x0, y0, (x1 - x0) * 2 // 3, (y1 - y0) * 2 // 3)
+            mdc.DrawRectangle(x0 + (x1 - x0) // 3, y0 + (y1 - y0) // 3,
+                              (x1 - x0) * 2 // 3, (y1 - y0) * 2 // 3)
+        elif key == "cut":
+            mdc.DrawLine(x0 + 2, y0, x1 - 2, y1 - 4)
+            mdc.DrawLine(x1 - 2, y0, x0 + 2, y1 - 4)
+            mdc.DrawEllipse(x0, y1 - 5, 5, 5)
+            mdc.DrawEllipse(x1 - 5, y1 - 5, 5, 5)
+        elif key == "paste":
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["paper"])))
+            mdc.DrawRectangle(x0 + 1, y0 + 2, x1 - x0 - 2, y1 - y0 - 2)
+            mdc.SetBrush(wx.Brush(wx.Colour(*_ICON_COLORS["disk"])))
+            mdc.DrawRectangle(half_x(x0, x1) - 3, y0, 7, 4)
+        elif key == "redo":
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            cx, cy = half_x(x0, x1), half_y(y0, y1)
+            rr = min(x1 - x0, y1 - y0) // 2
+            mdc.DrawArc(cx - rr, cy + rr // 2, cx + rr, cy + rr // 2, cx, cy + rr // 2)
+            mdc.DrawPolygon([wx.Point(cx + rr - 2, cy - 2), wx.Point(cx + rr + 2, cy - 5),
+                             wx.Point(cx + rr + 2, cy + 3)])
+        elif key in ("up", "down", "left", "right"):
+            cx, cy = half_x(x0, x1), half_y(y0, y1)
+            if key == "up":
+                mdc.DrawPolygon([wx.Point(cx - 4, cy + 3), wx.Point(cx + 4, cy + 3), wx.Point(cx, y0)])
+            elif key == "down":
+                mdc.DrawPolygon([wx.Point(cx - 4, cy - 3), wx.Point(cx + 4, cy - 3), wx.Point(cx, y1)])
+            elif key == "left":
+                mdc.DrawPolygon([wx.Point(cx + 3, cy - 4), wx.Point(cx + 3, cy + 4), wx.Point(x0, cy)])
+            else:
+                mdc.DrawPolygon([wx.Point(cx - 3, cy - 4), wx.Point(cx - 3, cy + 4), wx.Point(x1, cy)])
+        elif key == "exit":
+            cy = half_y(y0, y1)
+            mdc.DrawLine(x0 + 2, y0, x0 + 2, y1)
+            mdc.DrawLine(x0 + 4, y0, x0 + 8, y0)
+            mdc.DrawLine(x0 + 4, y1, x0 + 8, y1)
+            mdc.DrawLine(x0 + 5, cy, x1 - 2, cy)
+            mdc.DrawPolygon([wx.Point(x1 - 4, cy - 3), wx.Point(x1, cy), wx.Point(x1 - 4, cy + 3)])
+        elif key == "wrap":
+            mdc.DrawLine(x0, y0 + 2, x1 - 4, y0 + 2)
+            mdc.DrawLine(x0, y1 - 2, x1 - 4, y1 - 2)
+            mdc.SetBrush(wx.Brush(wx.Colour(0, 0, 0, 0), wx.TRANSPARENT_BRUSH))
+            mdc.DrawArc(x1 - 2, y0 + 2, x1 - 2, y1 - 2, x1 - 2, half_y(y0, y1))
+        else:
+            return _toolbar_default_bitmap(size)
+        mdc.SelectObject(wx.NullBitmap)
+        return bmp if bmp.IsOk() else _toolbar_default_bitmap(size)
+    except Exception:
+        return _toolbar_default_bitmap(size)
+
+
+def half_y(y0, y1):
+    return (y0 + y1) // 2
+
+
+def half_x(x0, x1):
+    return (x0 + x1) // 2
+
+
+def toolbar_icon(name, size=16):
+    """A small named toolbar glyph (see _toolbar_icon_bitmap)."""
+    return _toolbar_icon_bitmap(name, size)
+
+
+def toolbar_add_button(h, label, callback=None, bitmap=None, icon=None):
     tb = _wxof(h)
     if not _is_alive(tb):
         return None
     try:
-        bmp = _wxof(bitmap) if bitmap else _toolbar_default_bitmap()
+        if bitmap is not None:
+            bmp = _wxof(bitmap)
+        elif icon is not None:
+            bmp = _toolbar_icon_bitmap(icon)
+        else:
+            bmp = _toolbar_default_bitmap()
         if not getattr(bmp, "IsOk", lambda: False)():
             bmp = _toolbar_default_bitmap()
         mid = wx.NewIdRef()
@@ -4155,7 +5340,20 @@ def toolbar_add_separator(h):
         _safe(tb.Realize)
 
 
-def toolbar_add_toggle(h, label, callback=None):
+def toolbar_add_control(h, widget):
+    tb = _wxof(h)
+    w = _wxof(widget)
+    if _is_alive(tb) and isinstance(w, wx.Window):
+        try:
+            if w.GetParent() is not tb:
+                w.Reparent(tb)
+            _safe(tb.AddControl, w)
+        except (RuntimeError, Exception) as e:
+            _log.warning("toolbar add control: %s", e)
+        _safe(tb.Realize)
+
+
+def toolbar_add_toggle(h, label, callback=None, icon=None):
     tb = _wxof(h)
     if not _is_alive(tb):
         return None
@@ -4163,7 +5361,7 @@ def toolbar_add_toggle(h, label, callback=None):
         mid = wx.NewIdRef()
         # Phoenix requires the bitmap arguments on AddCheckTool, and wxMSW
         # needs a *valid* bitmap — see _toolbar_default_bitmap().
-        bmp = _toolbar_default_bitmap()
+        bmp = _toolbar_icon_bitmap(icon) if icon else _toolbar_default_bitmap()
         tb.AddCheckTool(mid, str(label), bmp, bmp, str(label))
         if callback:
             _safe(tb.Bind, wx.EVT_TOOL, lambda e, _cb=callback: _safe_callback(_cb), id=mid)
@@ -4179,7 +5377,16 @@ def splitter(parent, orientation="horizontal"):
                         else wx.SP_HORIZONTAL)
     w = wx.SplitterWindow(_wxof(parent), style=style)
     _registry.register("splitter", w)
-    return w
+    return _WidgetHandle(w, "SPLITTER", "splitter#%d" % _factory_seq())
+
+
+def _splitter_adopt(sp, widget):
+    """Make sure a pane is a child of the splitter before splitting."""
+    if isinstance(widget, wx.Window) and widget.GetParent() is not sp:
+        try:
+            widget.Reparent(sp)
+        except (RuntimeError, Exception) as e:
+            _log.warning("splitter reparent: %s", e)
 
 
 def splitter_split_vertical(h, top_widget, bottom_widget, sash=0):
@@ -4187,6 +5394,8 @@ def splitter_split_vertical(h, top_widget, bottom_widget, sash=0):
     t = _wxof(top_widget)
     b = _wxof(bottom_widget)
     if _is_alive(sp) and isinstance(t, wx.Window) and isinstance(b, wx.Window):
+        _splitter_adopt(sp, t)
+        _splitter_adopt(sp, b)
         _safe(sp.SplitHorizontally, t, b, _scale(_safe_int(sash)))
 
 
@@ -4195,6 +5404,8 @@ def splitter_split_horizontal(h, left_widget, right_widget, sash=0):
     l = _wxof(left_widget)
     r = _wxof(right_widget)
     if _is_alive(sp) and isinstance(l, wx.Window) and isinstance(r, wx.Window):
+        _splitter_adopt(sp, l)
+        _splitter_adopt(sp, r)
         _safe(sp.SplitVertically, l, r, _scale(_safe_int(sash)))
 
 
@@ -4206,7 +5417,19 @@ def splitter_unsplit(h):
 
 def splitter_get_position(h):
     sp = _wxof(h)
-    return _safe(sp.GetSashPosition) if _is_alive(sp) else 0
+    if not _is_alive(sp):
+        return 0
+    px = _safe(sp.GetSashPosition)
+    try:
+        return int(round(float(px) / _get_dpi_scale()))
+    except (TypeError, ValueError):
+        return 0
+
+
+def splitter_set_sash(h, px):
+    sp = _wxof(h)
+    if _is_alive(sp):
+        _safe(sp.SetSashPosition, _scale(_safe_int(px)))
 
 
 def splitter_on_sash_change(h, cb):
@@ -4322,7 +5545,9 @@ def scroll_page(parent, header_widget=None):
 # ==================== WEBVIEW ====================
 def webview(parent, url=""):
     if not _HAS_WEBVIEW:
-        return wx.StaticText(_wxof(parent), label="[webview unavailable]")
+        w = wx.StaticText(_wxof(parent), label="[webview unavailable]")
+        _safe(w.SetMinSize, wx.Size(-1, _scale(200)))
+        return _WidgetHandle(w, "WEBVIEW", "webview#%d" % _factory_seq())
     try:
         wv = _wx_html2.WebView.New(_wxof(parent))
         _registry.register("webview", wv)
@@ -4343,9 +5568,10 @@ def webview(parent, url=""):
             _safe(wv.Bind, sb_binder, _store_status)
         if url:
             webview_load_url(wv, url)
-        return wv
+        _safe(wv.SetMinSize, wx.Size(-1, _scale(200)))
+        return _WidgetHandle(wv, "WEBVIEW", "webview#%d" % _factory_seq())
     except Exception:
-        return wx.StaticText(_wxof(parent), label="[webview init failed]")
+        return _WidgetHandle(wx.StaticText(_wxof(parent), label="[webview init failed]"), "WEBVIEW", "webview#%d" % _factory_seq())
 
 
 def webview_load_url(h, url):
@@ -4362,7 +5588,15 @@ def webview_load_html(h, html, base_url=""):
 
 def webview_run_script(h, script):
     wv = _wxof(h)
-    if _is_alive(wv) and hasattr(wv, "RunScript"):
+    if not _is_alive(wv):
+        return
+    # RunScript is synchronous and, on wxMSW (IE / WebView2 backends), pumps
+    # or waits on the message loop — it deadlocks when no event loop is
+    # running (tests, scripts that build the UI before RUN).  Prefer the
+    # non-blocking RunScriptAsync whenever the build has it.
+    if hasattr(wv, "RunScriptAsync"):
+        _safe(wv.RunScriptAsync, str(script))
+    elif hasattr(wv, "RunScript"):
         _safe(wv.RunScript, str(script))
 
 
@@ -4386,7 +5620,7 @@ def editor(parent, text="", theme="dark", face="Consolas", size=12):
     if text:
         _safe(e.SetText, str(text))
     _registry.register("editor", e)
-    return e
+    return _WidgetHandle(e, "EDITOR", "editor#%d" % _factory_seq())
 
 
 def editor_set_text(h, text):
@@ -4492,13 +5726,44 @@ def editor_get_keywords(h):
     return " ".join(sorted(e._sc_extra_words))
 
 
+def _builtin_api_words():
+    """All builtin API names visible to the running script (core + extended
+    builtins + anything registered in the evaluator's global env), used for
+    editor keyword highlighting and autocomplete."""
+    words = set()
+    try:
+        ev = globals().get("_evaluator")
+        for env in (getattr(ev, "global_env", None), getattr(ev, "_script_env", None)):
+            env_vars = getattr(env, "variables", None)
+            if isinstance(env_vars, dict):
+                words |= {str(k) for k in env_vars.keys()
+                          if str(k).isidentifier() and not str(k).startswith("_")}
+    except Exception:
+        pass
+    try:
+        ext = getattr(basic, "EXTENDED_BUILTINS", None)
+        if isinstance(ext, dict):
+            words |= {str(k) for k in ext.keys()
+                      if str(k).isidentifier() and not str(k).startswith("_")}
+    except Exception:
+        pass
+    return words
+
+
+# PyBASIC language keywords: always styled as keywords (set 0 -> STC_P_WORD).
+_BASIC_KEYWORDS = ("SUB FUNCTION END IF THEN ELSEIF ELSE FOR TO STEP IN WHILE DO "
+                   "BREAK CONTINUE RETURN CLASS EXTENDS NEW IMPORT AS TRY CATCH "
+                   "FINALLY RAISE THROW SWITCH CASE SELECT TRUE FALSE NULL AND OR "
+                   "NOT GLOBAL EXIT PASS ENUM")
+
+
 def _rebuild_keywords(e):
     if not _editor_alive(e):
         return
     try:
-        extras = getattr(e, "_sc_extra_words", set())
-        base = "def class return if elif else for while break continue import as from pass None True False "
-        e.SetKeyWords(1, base + " ".join(sorted(extras)))
+        extras = set(getattr(e, "_sc_extra_words", set())) | _builtin_api_words()
+        e.SetKeyWords(0, _BASIC_KEYWORDS)
+        e.SetKeyWords(1, " ".join(sorted(extras)))
         e.Colourise(0, -1)
     except RuntimeError:
         pass
@@ -4509,8 +5774,8 @@ def editor_show_autocomplete(h):
     if not _editor_alive(e):
         return
     try:
-        base = "def class return if elif else for while break continue import as from pass None True False"
-        words = sorted(set(base.split()) | getattr(e, "_sc_extra_words", set()))
+        words = sorted(set(_BASIC_KEYWORDS.split()) | getattr(e, "_sc_extra_words", set())
+                       | _builtin_api_words())
         pos = e.GetCurrentPos()
         word_start = e.WordStartPosition(pos, True)
         e.AutoCompSetIgnoreCase(True)
@@ -4609,6 +5874,44 @@ def editor_find(h, text, match_case=False):
     except RuntimeError:
         pass
     return False
+
+
+def editor_select_pos(h, pos, length):
+    """Select exactly [pos, pos+length) in an editor and scroll it into view."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return False
+    try:
+        p = _safe_int(pos)
+        e.SetSelection(p, p + _safe_int(length))
+        e.ScrollToLine(e.LineFromPosition(p))
+        return True
+    except RuntimeError:
+        return False
+
+
+def editor_replace_selection(h, new_text):
+    """Replace the current selection in an editor with new_text."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return False
+    try:
+        e.ReplaceSelection(str(new_text))
+        return True
+    except RuntimeError:
+        return False
+
+
+def editor_get_sel_range(h):
+    """Current selection as [start, end] character offsets."""
+    e = _wxof(h)
+    s = _safe(e.GetSelection)
+    try:
+        if isinstance(s, (tuple, list)) and len(s) == 2:
+            return [_safe_int(s[0]), _safe_int(s[1])]
+    except Exception:
+        pass
+    return [0, 0]
 
 
 def editor_replace_all(h, old_text, new_text, match_case=False):
@@ -5041,6 +6344,7 @@ def datagrid_set_all_data(h, data, has_header=False):
             for c, val in enumerate(row):
                 g.SetCellValue(r, c, str(val))
         _recalc_grid(g)
+        _grid_autosize(g)
     except RuntimeError:
         pass
 
@@ -5485,7 +6789,16 @@ def window_min_size(w, width, height):
 
 
 def window_is_open(w):
-    return _is_alive(_win_wx(w))
+    t = _win_wx(w)
+    if not _is_alive(t):
+        return False
+    try:
+        h = _windows.get(_resolve_id(w))
+        if h is not None and h._props.get("_CLOSED"):
+            return False
+    except (RuntimeError, Exception):
+        pass
+    return True
 
 
 def window_is_visible(w):
@@ -5517,6 +6830,13 @@ def window_close(w):
     t = _win_wx(w)
     if _is_alive(t):
         _safe(t.Close)
+    try:
+        h = _windows.get(_resolve_id(w))
+        if h is not None:
+            h._props["_CLOSED"] = True
+    except (RuntimeError, Exception):
+        pass
+    _note_destroy(t)
 
 
 def window_on_close(w, cb):
@@ -6181,7 +7501,7 @@ def _stc_find_pos(hit):
     return hit
 
 
-_EOL_MODES = {"crlf": stc.STC_EOL_CRLF, "cr": stc.STC_EOL_CR, "lf": stc.STC_EOL_LF}
+_EOL_MODES = {"crlf": getattr(stc, "STC_EOL_CRLF", 2), "cr": getattr(stc, "STC_EOL_CR", 1), "lf": getattr(stc, "STC_EOL_LF", 0)}
 
 
 def editor_set_eol_mode(h, mode):
@@ -6490,28 +7810,49 @@ def _wv_alive(h):
     return _is_alive(wv) and isinstance(wv, _wx_html2.WebView) if _HAS_WEBVIEW else False
 
 
+def _wv_pumped():
+    """True when a wx event loop is running."""
+    try:
+        return wx.EventLoopBase.GetActive() is not None
+    except (RuntimeError, Exception):
+        return False
+
+
+def _wv_act(wv, method, *args):
+    """Call a WebView action method.
+
+    On MSW (IE / WebView2 backends) several WebView actions wait on or pump
+    the message loop and deadlock when no loop is running (tests, scripts
+    that drive the browser before RUN).  Without an active loop the call is
+    deferred via wx.CallAfter instead - it runs as soon as a loop starts,
+    and is simply dropped when the process exits first.
+    """
+    if not _wv_alive(wv) or not hasattr(wv, method):
+        return
+    fn = getattr(wv, method)
+    if _wv_pumped():
+        _safe(fn, *args)
+        return
+    try:
+        wx.CallAfter(_safe, fn, *args)
+    except (RuntimeError, Exception):
+        pass
+
+
 def webview_back(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "GoBack"):
-        _safe(wv.GoBack)
+    _wv_act(_wxof(h), "GoBack")
 
 
 def webview_forward(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "GoForward"):
-        _safe(wv.GoForward)
+    _wv_act(_wxof(h), "GoForward")
 
 
 def webview_reload(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "Reload"):
-        _safe(wv.Reload)
+    _wv_act(_wxof(h), "Reload")
 
 
 def webview_stop(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "Stop"):
-        _safe(wv.Stop)
+    _wv_act(_wxof(h), "Stop")
 
 
 def webview_can_go_back(h):
@@ -6530,18 +7871,24 @@ def webview_set_zoom(h, zoom):
         return
     try:
         z = float(zoom)
-        if hasattr(wv, "SetZoom"):
-            wv.SetZoom(z)
-        elif hasattr(wv, "SetZoomFactor"):
-            wv.SetZoomFactor(z)
-    except (RuntimeError, ValueError):
+    except (TypeError, ValueError):
+        return
+    try:
+        wv._pylua_zoom = z
+    except (RuntimeError, Exception):
         pass
+    if hasattr(wv, "SetZoomFactor"):
+        _wv_act(wv, "SetZoomFactor", z)
+    elif hasattr(wv, "SetZoom"):
+        _wv_act(wv, "SetZoom", int(round(z)))
 
 
 def webview_get_zoom(h):
     wv = _wxof(h)
     if not _wv_alive(wv):
         return 1.0
+    if not _wv_pumped():
+        return float(getattr(wv, "_pylua_zoom", 1.0) or 1.0)
     if hasattr(wv, "GetZoom"):
         z = _safe(wv.GetZoom)
         return float(z) if z else 1.0
@@ -6552,21 +7899,15 @@ def webview_get_zoom(h):
 
 
 def webview_find(h, text, flags=0):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "Find"):
-        _safe(wv.Find, str(text), _safe_int(flags, 0))
+    _wv_act(_wxof(h), "Find", str(text), _safe_int(flags, 0))
 
 
 def webview_print(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "Print"):
-        _safe(wv.Print)
+    _wv_act(_wxof(h), "Print")
 
 
 def webview_set_user_agent(h, user_agent):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "SetUserAgent"):
-        _safe(wv.SetUserAgent, str(user_agent))
+    _wv_act(_wxof(h), "SetUserAgent", str(user_agent))
 
 
 def webview_run_script_async(h, script, callback=None):
@@ -6583,9 +7924,7 @@ def webview_run_script_async(h, script, callback=None):
 
 
 def webview_set_editable(h, flag=True):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "SetEditable"):
-        _safe(wv.SetEditable, bool(flag))
+    _wv_act(_wxof(h), "SetEditable", bool(flag))
 
 
 def webview_is_editable(h):
@@ -6608,9 +7947,7 @@ def webview_get_status(h):
 
 
 def webview_clear_cache(h):
-    wv = _wxof(h)
-    if _wv_alive(wv) and hasattr(wv, "ClearCache"):
-        _safe(wv.ClearCache)
+    _wv_act(_wxof(h), "ClearCache")
 
 
 def _wv_event(h, binder_attr, cb, extract):
@@ -6623,7 +7960,7 @@ def _wv_event(h, binder_attr, cb, extract):
         _log.warning("webview event %s not supported by this wxPython build",
                      binder_attr)
         return
-    _bind_safe(wv, binder, cb, *extract)
+    _bind_safe(wv, binder, cb, extract)
 
 
 def webview_on_loaded(h, cb):
@@ -6644,6 +7981,45 @@ def webview_on_navigating(h, cb):
 def webview_on_new_window(h, cb):
     _wv_event(h, "EVT_WEBVIEW_NEWWINDOW", cb,
               lambda e: getattr(e, "GetURL", lambda: "")())
+
+
+def webview_route_scheme(h, scheme, cb):
+    """Intercept in-page navigations to a custom scheme (e.g. "help://") in
+    a WEBVIEW: the navigation is vetoed and cb(topic) fires instead, so the
+    script can render the topic with webview_load_html.  Returns True when
+    the routing was installed."""
+    wv = _wxof(h)
+    if not _HAS_WEBVIEW or not _wv_alive(wv):
+        return False
+    binder = getattr(_wx_html2, "EVT_WEBVIEW_NAVIGATING", None)
+    if binder is None:
+        binder = getattr(wx, "EVT_WEBVIEW_NAVIGATING", None)
+    if binder is None:
+        return False
+    prefix = str(scheme).lower().rstrip(":/") + "://"
+
+    def handler(evt, _cb=cb):
+        try:
+            url = evt.GetURL() if hasattr(evt, "GetURL") else ""
+        except Exception:
+            url = ""
+        if str(url).lower().startswith(prefix):
+            try:
+                evt.Veto()
+            except Exception:
+                pass
+            topic = str(url)[len(prefix):]
+            while topic.endswith("/"):
+                topic = topic[:-1]
+            _safe_callback(_cb, topic)
+            return
+        try:
+            evt.Skip()
+        except Exception:
+            pass
+
+    _safe(wv.Bind, binder, handler)
+    return True
 
 
 def webview_on_error(h, cb):
@@ -7034,7 +8410,7 @@ def tabs_on_page_close(h, cb):
 
 # ==================== GAP COVERAGE: MENU / MENUBAR ACCESSORS ====================
 def _menu_item_id(h, item):
-    """Resolve a menu item argument (label / MenuItem / id) to a wx id."""
+    """Resolve a menu item argument (label / MenuItem / id / position) to a wx id."""
     m = _wxof(h)
     if isinstance(item, str):
         try:
@@ -7047,7 +8423,19 @@ def _menu_item_id(h, item):
         except RuntimeError:
             return None
     if item is not None:
-        return _safe_int(item)
+        mid = _safe_int(item)
+        # A numeric argument is normally a wx id, but accept a 0-based
+        # position as a fallback (wx ids are positive, small indices are
+        # usually meant as positions — and id 0 never exists).
+        try:
+            if m is not None and _is_alive(m) and mid is not None \
+                    and m.FindItemById(mid) is None:
+                items = m.GetMenuItems()
+                if 0 <= mid < len(items):
+                    return items[mid].GetId()
+        except RuntimeError:
+            pass
+        return mid
     return None
 
 
@@ -7112,8 +8500,16 @@ def menu_item_id(h, item):
 def menu_remove(h, item):
     m = _wxof(h)
     mid = _menu_item_id(h, item)
-    if m is not None and _is_alive(m) and mid is not None:
-        _safe(m.Delete, mid)
+    if m is None or not _is_alive(m) or mid is None:
+        return
+    try:
+        # Delete the resolved MenuItem object, never a bare id: deleting a
+        # non-existent id raises a wx assertion instead of failing quietly.
+        it = m.FindItemById(mid)
+        if it is not None:
+            _safe(m.Delete, it)
+    except RuntimeError:
+        pass
 
 
 def menu_clear(h):
@@ -7221,7 +8617,7 @@ def statusbar_set_style(h, styles):
         return
     try:
         if hasattr(sb, "SetStatusStyles"):
-            sb.SetStatusStyles([_statusbar_style_val(s) for s in styles])
+            sb.SetStatusStyles([_statusbar_style_val(s) for s in _statusbar_fit(sb, list(styles))])
         else:
             _log.warning("statusbar_set_style: not supported by this wxPython build")
     except RuntimeError:
@@ -7627,6 +9023,139 @@ def window_title_set(w, title):
 # ==================== GAP COVERAGE: HANDLE METHOD DISPATCH ====================
 # Method-style calls on widget handles (t.EXPAND_ALL(), wv.BACK(), ...).  Maps
 # (KIND, METHOD) -> module function; the handle itself is passed as first arg.
+# ==================== EDITOR FIND MARKS / CARET ====================
+
+_EDITOR_INDIC_MARK = 8
+_EDITOR_MARGIN_FOLD = 1
+
+
+def _editor_define_mark_indicator(e):
+    _safe(e.IndicatorSetStyle, _EDITOR_INDIC_MARK, stc.STC_INDIC_ROUNDBOX)
+    _safe(e.IndicatorSetForeground, _EDITOR_INDIC_MARK, wx.Colour(255, 200, 0))
+    _safe(e.IndicatorSetUnder, _EDITOR_INDIC_MARK, True)
+
+
+def editor_mark_all(h, pattern, case_insensitive=False):
+    """Highlight every occurrence of pattern; returns the number marked."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return 0
+    text = str(pattern)
+    if not text:
+        return 0
+    try:
+        _editor_define_mark_indicator(e)
+        _safe(e.IndicatorClearRange, 0, e.GetLength())
+        flags = 0 if case_insensitive else stc.STC_FIND_MATCHCASE
+        count = 0
+        pos = _stc_find_pos(e.FindText(0, e.GetLength(), text, flags))
+        while pos >= 0 and count < 100000:
+            count += 1
+            _safe(e.IndicatorFillRange, pos, len(text))
+            pos = _stc_find_pos(e.FindText(pos + len(text), e.GetLength(), text, flags))
+        return count
+    except RuntimeError:
+        return 0
+
+
+def editor_clear_marks(h):
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return
+    try:
+        _safe(e.IndicatorClearRange, 0, e.GetLength())
+    except RuntimeError:
+        pass
+
+
+def editor_set_caret_style(h, style="LINE"):
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return
+    try:
+        if str(style).upper() == "BLOCK":
+            _safe(e.SetCaretStyle, stc.STC_CARETSTYLE_BLOCK)
+        else:
+            _safe(e.SetCaretStyle, stc.STC_CARETSTYLE_LINE)
+    except RuntimeError:
+        pass
+
+
+def _editor_define_folder_markers(e):
+    grey = wx.Colour(160, 160, 160)
+    white = wx.Colour(255, 255, 255)
+    marks = (
+        (stc.STC_MARKNUM_FOLDEROPEN, stc.STC_MARK_BOXMINUS),
+        (stc.STC_MARKNUM_FOLDER, stc.STC_MARK_BOXPLUS),
+        (stc.STC_MARKNUM_FOLDERSUB, stc.STC_MARK_VLINE),
+        (stc.STC_MARKNUM_FOLDERTAIL, stc.STC_MARK_LCORNER),
+        (stc.STC_MARKNUM_FOLDEREND, stc.STC_MARK_BOXPLUSCONNECTED),
+        (stc.STC_MARKNUM_FOLDEROPENMID, stc.STC_MARK_BOXMINUSCONNECTED),
+        (stc.STC_MARKNUM_FOLDERMIDTAIL, stc.STC_MARK_TCORNER),
+    )
+    for num, mark in marks:
+        _safe(e.MarkerDefine, num, mark, white, grey)
+
+
+def _editor_fold_margin_click(event):
+    try:
+        e = event.GetEventObject()
+        if e.GetMarginSensitive(_EDITOR_MARGIN_FOLD):
+            line = e.LineFromPosition(event.GetPosition())
+            if e.GetFoldLevel(line) & stc.SC_FOLDLEVELHEADERFLAG:
+                e.ToggleFold(line)
+                return
+    except Exception:
+        pass
+    event.Skip()
+
+
+def editor_set_folding(h, flag=True):
+    """Toggle a code-folding margin between the line numbers and the text
+    (margin 1).  Click a folder marker to fold/unfold the block."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return
+    try:
+        if flag:
+            _safe(e.SetProperty, "fold", "1")
+            _safe(e.SetProperty, "fold.compact", "0")
+            _safe(e.SetMarginType, _EDITOR_MARGIN_FOLD, stc.STC_MARGIN_SYMBOL)
+            _safe(e.SetMarginMask, _EDITOR_MARGIN_FOLD, stc.STC_MASK_FOLDERS)
+            _safe(e.SetMarginWidth, _EDITOR_MARGIN_FOLD, _scale(14))
+            _safe(e.SetMarginSensitive, _EDITOR_MARGIN_FOLD, True)
+            _editor_define_folder_markers(e)
+            _safe(e.SetFoldFlags, stc.STC_FOLDFLAG_LINEBEFORE_CONTRACTED
+                  | stc.STC_FOLDFLAG_LINEAFTER_CONTRACTED)
+            _bind_safe(e, stc.EVT_STC_MARGINCLICK, _editor_fold_margin_click)
+        else:
+            _safe(e.SetMarginWidth, _EDITOR_MARGIN_FOLD, 0)
+            _safe(e.SetMarginSensitive, _EDITOR_MARGIN_FOLD, False)
+    except RuntimeError:
+        pass
+
+
+def editor_set_current_line(h, flag=True, color=None):
+    """Highlight the line the caret is on (ABASIC-style editing aid)."""
+    e = _wxof(h)
+    if not _editor_alive(e):
+        return
+    try:
+        if flag:
+            _safe(e.SetCaretLineVisible, True)
+            if color:
+                _safe(e.SetCaretLineBackground, _to_wx_color(color))
+            else:
+                pal = getattr(e, "_sc_palette", None) or _editor_theme_palette(
+                    getattr(e, "_sc_theme_name", "dark"))
+                c = _to_wx_color(pal.get("caretline", "#3a3d41"))
+                _safe(e.SetCaretLineBackground, c or wx.Colour(58, 61, 65))
+        else:
+            _safe(e.SetCaretLineVisible, False)
+    except RuntimeError:
+        pass
+
+
 _HANDLE_METHODS = {
     ("CANVAS", "POLYGON"): canvas_polygon,
     ("CANVAS", "CLEAR_RECT"): canvas_clear_rect,
@@ -7678,6 +9207,21 @@ _HANDLE_METHODS = {
     ("MENU", "ITEM_ID"): menu_item_id,
     ("MENU", "REMOVE"): menu_remove,
     ("MENU", "CLEAR"): menu_clear,
+    ("MENU", "ADD"): menu_add,
+    ("MENU", "ADD_SEPARATOR"): menu_add_separator,
+    ("MENU", "ADD_SUBMENU"): menu_add_submenu,
+    ("NOTEBOOK", "ADD_EDITOR"): tabs_add_editor,
+    ("NOTEBOOK", "ADD"): tabs_add,
+    ("NOTEBOOK", "SELECT"): tabs_select,
+    ("NOTEBOOK", "SELECTED"): tabs_selected,
+    ("NOTEBOOK", "COUNT"): tabs_count,
+    ("NOTEBOOK", "REMOVE"): tabs_remove,
+    ("NOTEBOOK", "SET_TITLE"): tabs_set_title,
+    ("NOTEBOOK", "ON_CHANGE"): tabs_on_change,
+    ("TOOLBAR", "ADD"): toolbar_add_button,
+    ("TOOLBAR", "ADD_TOGGLE"): toolbar_add_toggle,
+    ("TOOLBAR", "ADD_SEPARATOR"): toolbar_add_separator,
+    ("TOOLBAR", "ADD_CONTROL"): toolbar_add_control,
     ("MENUBAR", "REMOVE"): menubar_remove,
     ("MENUBAR", "CLEAR"): menubar_clear,
     ("MENUBAR", "ENABLE"): menubar_enable,
@@ -7689,6 +9233,9 @@ _HANDLE_METHODS = {
     ("STATUS_BAR", "TEXT_COLOR"): statusbar_set_text_color,
     ("SPLITTER", "SASH_GRAVITY"): splitter_sash_gravity,
     ("SPLITTER", "GET_SASH_GRAVITY"): splitter_get_sash_gravity,
+    ("SPLITTER", "SASH"): splitter_set_sash,
+    ("SPLITTER", "GRAVITY"): splitter_sash_gravity,
+    ("SPLITTER", "MIN_PANE"): splitter_min_size,
     ("SPLITTER", "IS_SPLIT"): splitter_is_split,
     ("SPLITTER", "MIN_SIZE"): splitter_min_size,
     ("SPLITTER", "GET_MIN_SIZE"): splitter_get_min_size,
@@ -7734,6 +9281,29 @@ _HANDLE_METHODS = {
     ("EDITOR", "SET_EOL_MODE"): editor_set_eol_mode,
     ("EDITOR", "CONVERT_EOLS"): editor_convert_eols,
     ("EDITOR", "SET_LANGUAGE"): editor_set_language,
+    ("EDITOR", "GOTO_LINE"): editor_goto_line,
+    ("EDITOR", "FIND"): editor_find,
+    ("EDITOR", "REPLACE_ALL"): editor_replace_all,
+    ("EDITOR", "SELECT_POS"): editor_select_pos,
+    ("EDITOR", "REPLACE_SELECTION"): editor_replace_selection,
+    ("EDITOR", "GET_SEL_RANGE"): editor_get_sel_range,
+    ("EDITOR", "SET_WRAP"): editor_set_wrap,
+    ("EDITOR", "SET_LINE_NUMBERS"): editor_set_line_numbers,
+    ("EDITOR", "SET_FONT"): editor_set_font,
+    ("EDITOR", "SELECT_ALL"): editor_select_all,
+    ("EDITOR", "UNDO"): editor_undo,
+    ("EDITOR", "REDO"): editor_redo,
+    ("EDITOR", "CUT"): editor_cut,
+    ("EDITOR", "COPY"): editor_copy,
+    ("EDITOR", "PASTE"): editor_paste,
+    ("EDITOR", "ON_CURSOR"): editor_on_cursor,
+    ("EDITOR", "ON_CHANGE"): editor_on_change,
+    ("EDITOR", "INSERT_TEXT"): editor_insert_text,
+    ("EDITOR", "MARK_ALL"): editor_mark_all,
+    ("EDITOR", "CLEAR_MARKS"): editor_clear_marks,
+    ("EDITOR", "SET_CARET"): editor_set_caret_style,
+    ("EDITOR", "SET_FOLDING"): editor_set_folding,
+    ("EDITOR", "SET_CURRENT_LINE"): editor_set_current_line,
     ("EDITOR", "SET_BOOKMARK"): editor_set_bookmark,
     ("EDITOR", "CLEAR_BOOKMARKS"): editor_clear_bookmarks,
     ("EDITOR", "SET_BREAKPOINT"): editor_set_breakpoint,
@@ -7742,6 +9312,10 @@ _HANDLE_METHODS = {
     ("EDITOR", "SET_AUTOCOMPLETE"): editor_set_autocomplete,
     ("EDITOR", "RESET_COLORS"): editor_reset_colors,
     ("WEBVIEW", "BACK"): webview_back,
+    ("WEBVIEW", "LOAD_HTML"): webview_load_html,
+    ("WEBVIEW", "LOAD_URL"): webview_load_url,
+    ("WEBVIEW", "GET_URL"): webview_get_url,
+    ("WEBVIEW", "ROUTE_SCHEME"): webview_route_scheme,
     ("WEBVIEW", "FORWARD"): webview_forward,
     ("WEBVIEW", "RELOAD"): webview_reload,
     ("WEBVIEW", "STOP"): webview_stop,
@@ -7776,6 +9350,93 @@ _HANDLE_METHODS = {
 }
 
 
+# ==================== HOTKEYS ====================
+
+_HOTKEY_BINDINGS = []
+_HOTKEY_KEY_NAMES = {
+    wx.WXK_ESCAPE: "ESC", wx.WXK_DELETE: "DEL", wx.WXK_BACK: "BACK",
+    wx.WXK_RETURN: "ENTER", wx.WXK_TAB: "TAB", wx.WXK_SPACE: "SPACE",
+    wx.WXK_INSERT: "INS", wx.WXK_HOME: "HOME", wx.WXK_END: "END",
+    wx.WXK_PAGEUP: "PAGEUP", wx.WXK_PAGEDOWN: "PAGEDOWN",
+    wx.WXK_LEFT: "LEFT", wx.WXK_RIGHT: "RIGHT",
+    wx.WXK_UP: "UP", wx.WXK_DOWN: "DOWN",
+}
+
+
+def _parse_hotkey_combo(combo):
+    """Normalise a hotkey string like "CTRL+SHIFT+S" or "F5" to wx's
+    accelerator form ("Ctrl+Shift+S").  Returns None when unparseable."""
+    parts = [p.strip().upper() for p in str(combo).split("+") if p.strip()]
+    mods = []
+    key = None
+    for p in parts:
+        if p in ("CTRL", "CONTROL"):
+            mods.append("Ctrl")
+        elif p == "ALT":
+            mods.append("Alt")
+        elif p == "SHIFT":
+            mods.append("Shift")
+        else:
+            key = p
+    if key is None:
+        return None
+    return "".join(m + "+" for m in mods) + key
+
+
+def _wx_key_name(key_code):
+    if 32 <= key_code < 127:
+        return chr(key_code).upper()
+    if wx.WXK_F1 <= key_code <= wx.WXK_F24:
+        return "F" + str(key_code - wx.WXK_F1 + 1)
+    return _HOTKEY_KEY_NAMES.get(key_code, "")
+
+
+def _hotkey_char_hook(event):
+    try:
+        key_code = event.GetUnicodeKey()
+        if key_code == wx.WXK_NONE:
+            key_code = event.GetKeyCode()
+        mods = event.GetModifiers()
+        parts = []
+        if mods & wx.MOD_CONTROL:
+            parts.append("Ctrl")
+        if mods & wx.MOD_ALT:
+            parts.append("Alt")
+        if mods & wx.MOD_SHIFT:
+            parts.append("Shift")
+        name = _wx_key_name(key_code)
+        if name:
+            combo = "+".join(parts + [name])
+            for accel, cb in list(_HOTKEY_BINDINGS):
+                if accel == combo:
+                    _safe_callback(cb)
+                    return
+    except Exception:
+        pass
+    event.Skip()
+
+
+def _bind_hotkey_hook(win):
+    if win is not None and _is_alive(win) and _HOTKEY_BINDINGS:
+        _safe(win.Bind, wx.EVT_CHAR_HOOK, _hotkey_char_hook)
+
+
+def hotkey(combo, callback):
+    if _WEB is not None:
+        return _WEB.hotkey(combo, callback)
+    """Register an application-wide keyboard shortcut, e.g. HOTKEY("CTRL+S", sub)."""
+    accel = _parse_hotkey_combo(combo)
+    if not accel or not callable(callback):
+        return False
+    _HOTKEY_BINDINGS.append((accel, callback))
+    for top in wx.GetTopLevelWindows():
+        _bind_hotkey_hook(top)
+    return True
+
+
+HOTKEY = hotkey
+
+
 class _GuiModule:
     """The ``gui`` name bound into the PyBASIC environment by ``run_gui``.
 
@@ -7797,6 +9458,18 @@ class _GuiModule:
         self.INPUT = _INPUT
         self.AWAIT = _AWAIT
         self.FOCUS = _FOCUS
+        self.OPENFILE = openfile
+        self.SAVEFILE = savefile
+        self.ASK_INPUT = ask_input
+        self.COLOR_DIALOG = COLOR_DIALOG
+        self.FONT_DIALOG = font_dialog
+        self.DIR_DIALOG = folder
+        self.DATE_DIALOG = ask_date
+        self.YES_NO = ask_yesno
+        self.MULTILINE_INPUT = ask_multiline
+        self.PASSWORD_INPUT = ask_password
+        self.CHOICE_DIALOG = ask_choice
+        self.NUMBER_INPUT = ask_number
         self.CANVAS_LINE = _CANVAS_LINE
         self.CANVAS_RECT = _CANVAS_RECT
         self.CANVAS_OVAL = _CANVAS_OVAL
@@ -7847,6 +9520,16 @@ CANVAS_RECT = _CANVAS_RECT
 CANVAS_OVAL = _CANVAS_OVAL
 CANVAS_TEXT = _CANVAS_TEXT
 CANVAS_CLEAR = _CANVAS_CLEAR
+
+# Common-dialog aliases (same implementations the no-prefix builtins use).
+FONT_DIALOG = font_dialog
+DIR_DIALOG = folder
+DATE_DIALOG = ask_date
+YES_NO = ask_yesno
+MULTILINE_INPUT = ask_multiline
+PASSWORD_INPUT = ask_password
+CHOICE_DIALOG = ask_choice
+NUMBER_INPUT = ask_number
 
 # The internal helpers (_CREATE, _SET, _ADD, _ON) are already module-level
 # functions; the preprocessor's `gui._CREATE(...)` calls resolve to these.
@@ -8008,9 +9691,48 @@ def preprocess(source, evaluator, env):
 
 
 # ==================== RUN ====================
+def _script_wants_web(filename):
+    """A script whose name is tagged with a trailing 'w' (todow.txt,
+    notepadw.bas, ...) is designed for the webgui; run it there unless the
+    user explicitly chose a backend via PYBASIC_GUI."""
+    if (_env_get("PYBASIC_GUI", "") or "").strip():
+        return False
+    stem = os.path.splitext(os.path.basename(str(filename or "")))[0].lower()
+    return len(stem) > 1 and stem.endswith("w")
+
+
 def run_gui(source, filename="<gui>"):
-    """Parse + run a PyBASIC GUI script with CREATE preprocessed."""
+    """Parse + run a PyBASIC GUI script with CREATE preprocessing.
+
+    Set PYBASIC_GUI=web (or pass --web to gui.py) to run the same script in a
+    browser (WebView2/Chrome/Edge) instead of wx — see webgui.py.  A 'w'
+    filename tag (todow.txt, idew.txt, notepadw.txt, ...) selects the web
+    backend automatically.
+    """
+    backend = (_env_get("PYBASIC_GUI", "") or "").strip().lower()
+    if not backend and _script_wants_web(filename):
+        backend = "web"
+    if backend == "nice":
+        import nice
+        return nice.run_nice_gui(
+            source, filename=filename,
+            open_browser=(_env_get("PYBASIC_WEB_OPEN", "1") != "0"),
+            block=(_env_get("PYBASIC_WEB_BLOCK", "1") != "0"))
+    if backend in ("web", "webview", "html"):
+        import webgui
+        return webgui.run_web_gui(
+            source, filename=filename,
+            open_browser=(_env_get("PYBASIC_WEB_OPEN", "1") != "0"),
+            block=(_env_get("PYBASIC_WEB_BLOCK", "1") != "0"))
+    return _run_gui_common(source, filename)
+
+
+def _run_gui_common(source, filename="<gui>"):
+    """The wx-backend implementation of run_gui (also used by webgui)."""
     global _evaluator, _env
+
+    # Relative paths (saves, data files) resolve next to the script.
+    basic._chdir_to_script(filename)
 
     # 1. Reset global state (both the original dicts and the wx registry).
     _windows.clear()
@@ -8019,17 +9741,52 @@ def run_gui(source, filename="<gui>"):
     reset_module_state()
 
     # 2. Make sure the wx.App + DPI awareness are in place before any CREATE.
-    _enable_dpi_awareness()
-    _ensure_app()
+    if _WEB is None:
+        _enable_dpi_awareness()
+        _ensure_app()
 
     # 3. Build the evaluator and bind `gui` in the global env.
+    if _WEB is not None:
+        _evaluator = basic.Evaluator()
+        _evaluator.global_env.variables["gui"] = _gui_instance
+        for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR", "HOTKEY",
+                      "OPENFILE", "SAVEFILE", "ASK_INPUT", "COLOR_DIALOG",
+                      "FONT_DIALOG", "DIR_DIALOG", "DATE_DIALOG", "YES_NO",
+                      "MULTILINE_INPUT", "PASSWORD_INPUT", "CHOICE_DIALOG", "NUMBER_INPUT"):
+            _evaluator.global_env.variables[_name] = getattr(_gui_instance, _name)
+        return _run_gui_common_exec(source, filename)
+    try:
+        def _dispatch(fn, *a):
+            # When an event loop is pumping, marshal to the GUI thread.
+            # Before the loop starts (or between loops) nothing would ever
+            # deliver a CallAfter, so run the callback inline instead.
+            try:
+                loop_active = wx.EventLoopBase.GetActive() is not None
+            except (RuntimeError, Exception):
+                loop_active = False
+            if loop_active:
+                wx.CallAfter(lambda: _safe(fn, *a))
+            else:
+                _safe(fn, *a)
+        basic.set_main_thread_dispatch(_dispatch)
+    except AttributeError:
+        pass
     _evaluator = basic.Evaluator()
     _evaluator.global_env.variables["gui"] = _gui_instance
     # Expose the common action helpers as no-prefix builtins so event handlers
     # can write MSG(...) / ASK(...) / CLOSE(win) instead of gui.MSG(...) etc.
-    for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR"):
+    for _name in ("MSG", "ASK", "CLOSE", "SHOW", "RUN", "INPUT", "AWAIT", "ERROR", "HOTKEY",
+                  "OPENFILE", "SAVEFILE", "ASK_INPUT", "COLOR_DIALOG",
+                  "FONT_DIALOG", "DIR_DIALOG", "DATE_DIALOG", "YES_NO",
+                  "MULTILINE_INPUT", "PASSWORD_INPUT", "CHOICE_DIALOG", "NUMBER_INPUT"):
         _evaluator.global_env.variables[_name] = getattr(_gui_instance, _name)
 
+    return _run_gui_common_exec(source, filename)
+
+
+def _run_gui_common_exec(source, filename="<gui>"):
+    """Preprocess + parse + execute (both backends)."""
+    global _env
     # 4. Preprocess the source (CREATE -> _CREATE calls).
     rewritten = preprocess(source, _evaluator, _evaluator.global_env)
 
@@ -8041,9 +9798,12 @@ def run_gui(source, filename="<gui>"):
 
     env = basic.Environment(parent=_evaluator.global_env)
     _env = env
+    _evaluator._script_env = env
 
     try:
-        _evaluator._execute_block(stmts, env)
+        defs, rest = basic.hoist_definitions(stmts)
+        _evaluator._execute_block(defs, env)
+        _evaluator._execute_block(rest, env)
     except basic.ReturnSignal:
         pass
 
@@ -8058,10 +9818,19 @@ def run_file(path):
 
 def main():
     _enable_dpi_awareness()
-    if len(sys.argv) < 2:
-        print("Usage: python gui.py <script.pyb>", file=sys.stderr)
+    args = list(sys.argv[1:])
+    jit_requested = "--jit" in args
+    if "--web" in args:
+        os.environ["PYBASIC_GUI"] = "web"
+        args.remove("--web")
+    args = [a for a in args if a != "--jit"]
+    if not args:
+        print("Usage: python gui.py [--jit] <script.pyb>", file=sys.stderr)
         sys.exit(2)
-    path = sys.argv[1]
+    if jit_requested:
+        print("note: --jit does not apply to GUI-dialect scripts; running interpreted",
+              file=sys.stderr)
+    path = args[0]
     try:
         source = open(path, "r", encoding="utf-8").read()
     except OSError as e:

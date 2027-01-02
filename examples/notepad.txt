@@ -1,0 +1,491 @@
+# notepad.txt — a classic Notepad clone in PyBASIC.
+#
+#     python basic.py examples/notepad.txt
+#
+# Demonstrates: menu bar with accelerators, a plain-text EDITOR filling the
+# window, dirty tracking in the title, open/save/save-as, a non-modal
+# Find & Replace panel (wrap-around, Match case, Replace/Replace All,
+# remembers the last search), word-wrap toggle, font picker, time/date
+# stamp (F5), cursor position in the status bar, and a close veto when
+# there are unsaved changes.
+
+IMPORT gui
+IMPORT time AS tm
+IMPORT os
+
+S = {"path": "", "dirty": FALSE, "wrap": TRUE, "cursor": "Ln 1, Col 1",
+     "find_last": "", "find_pos": 0, "find_case": FALSE}
+
+# ---------------------------------------------------------------- helpers
+SUB baseNameOf(path)
+    p = REPLACE(path, "\\", "/")
+    parts = SPLIT(p, "/")
+    RETURN parts[LEN(parts) - 1]
+END SUB
+
+SUB readTextFile(path)
+    f = OPEN(path, "r")
+    text = f.read()
+    f.close()
+    RETURN text
+END SUB
+
+SUB writeTextFile(path, text)
+    f = OPEN(path, "w")
+    f.write(text)
+    f.close()
+END SUB
+
+SUB fileLabel()
+    IF S["path"] == "" THEN
+        RETURN "Untitled"
+    END IF
+    RETURN baseNameOf(S["path"])
+END SUB
+
+SUB setTitle()
+    cap = fileLabel()
+    IF S["dirty"] THEN
+        cap = cap + " *"
+    END IF
+    ui.TITLE = cap + " - PyBASIC Notepad"
+END SUB
+
+SUB setStatus(leftText)
+    sb.TEXT = leftText + "   |   " + S["cursor"]
+END SUB
+
+SUB markDirty()
+    IF NOT S["dirty"] THEN
+        S["dirty"] = TRUE
+        setTitle()
+    END IF
+END SUB
+
+SUB markClean()
+    S["dirty"] = FALSE
+    setTitle()
+END SUB
+
+# ---------------------------------------------------------------- file ops
+FUNCTION doSave()
+    IF S["path"] == "" THEN
+        RETURN doSaveAs()
+    END IF
+    TRY
+        writeTextFile(S["path"], ed.VALUE)
+        markClean()
+        setStatus("Saved " + S["path"])
+        RETURN TRUE
+    CATCH Exception AS e
+        ERROR("Could not save " + S["path"], "Save")
+        RETURN FALSE
+    END TRY
+END FUNCTION
+
+FUNCTION doSaveAs()
+    p = SAVEFILE("Save As", "Text files|*.txt|All files|*.*")
+    IF p == "" THEN
+        RETURN FALSE
+    END IF
+    TRY
+        writeTextFile(p, ed.VALUE)
+        S["path"] = p
+        markClean()
+        setStatus("Saved " + p)
+        RETURN TRUE
+    CATCH Exception AS e
+        ERROR("Could not save " + p, "Save As")
+        RETURN FALSE
+    END TRY
+END FUNCTION
+
+FUNCTION confirmDiscard()
+    IF NOT S["dirty"] THEN
+        RETURN TRUE
+    END IF
+    a = YES_NO("Notepad", "Save changes to " + fileLabel() + "?")
+    IF a == "cancel" THEN
+        RETURN FALSE
+    END IF
+    IF a == "no" THEN
+        RETURN TRUE
+    END IF
+    RETURN doSave()
+END FUNCTION
+
+SUB doNew()
+    IF NOT confirmDiscard() THEN
+        RETURN
+    END IF
+    ed.VALUE = ""
+    S["path"] = ""
+    markClean()
+    setStatus("New file")
+END SUB
+
+SUB doOpen()
+    IF NOT confirmDiscard() THEN
+        RETURN
+    END IF
+    p = OPENFILE("Open", "Text files|*.txt|All files|*.*")
+    IF p == "" THEN
+        RETURN
+    END IF
+    TRY
+        ed.VALUE = readTextFile(p)
+        S["path"] = p
+        markClean()
+        setStatus("Opened " + p)
+    CATCH Exception AS e
+        ERROR("Could not open " + p, "Open")
+    END TRY
+END SUB
+
+SUB mExit()
+    IF confirmDiscard() THEN
+        CLOSE(ui)
+    END IF
+END SUB
+
+# ---------------------------------------------------------------- edit ops
+SUB editUndo()
+    ed.UNDO()
+END SUB
+
+SUB editCut()
+    ed.CUT()
+END SUB
+
+SUB editCopy()
+    ed.COPY()
+END SUB
+
+SUB editPaste()
+    ed.PASTE()
+END SUB
+
+SUB editDelete()
+    ed.CLEAR_SELECTION()
+END SUB
+
+SUB editSelectAll()
+    ed.SELECT_ALL()
+END SUB
+
+SUB editTimeDate()
+    sel = ed.GET_SEL_RANGE()
+    stamp = tm.strftime("%H:%M %d-%m-%Y")
+    ed.INSERT_TEXT(sel[0], stamp)
+END SUB
+
+SUB editFind()
+    IF S["find_last"] != "" THEN
+        frFindBox.VALUE = S["find_last"]
+    END IF
+    frCase.CHECKED = S["find_case"]
+    S["find_pos"] = 0
+    frwin.widgetShow()
+    frFindBox.widgetFocus()
+END SUB
+
+SUB findFrom(startPos)
+    needle = S["find_last"]
+    IF needle == "" THEN
+        RETURN
+    END IF
+    text = ed.VALUE
+    IF S["find_case"] THEN
+        hay = text
+        nee = needle
+    ELSE
+        hay = text.lower()
+        nee = needle.lower()
+    END IF
+    pos = hay.find(nee, startPos)
+    IF pos == -1 THEN
+        pos = hay.find(nee, 0)
+        IF pos == -1 THEN
+            setStatus("Not found: " + needle)
+            RETURN
+        END IF
+        IF startPos > 0 THEN
+            setStatus("Search wrapped")
+        END IF
+    END IF
+    ln = LEN(SPLIT(text[:pos], "\n"))
+    ed.SELECT_POS(pos, LEN(needle))
+    S["find_pos"] = pos + LEN(needle)
+    setStatus("Found at line " + str(ln))
+END SUB
+
+SUB frFindNext()
+    needle = frFindBox.VALUE
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_case"] = frCase.CHECKED
+    ed.MARK_ALL(needle)
+    findFrom(S["find_pos"])
+END SUB
+
+SUB frReplaceOne()
+    needle = frFindBox.VALUE
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_case"] = frCase.CHECKED
+    sel = ed.GET_SEL_RANGE()
+    text = ed.VALUE
+    IF sel[1] > sel[0] AND sel[1] <= LEN(text) THEN
+        cur = text[sel[0]:sel[1]]
+        IF S["find_case"] THEN
+            same = cur == needle
+        ELSE
+            same = cur.lower() == needle.lower()
+        END IF
+        IF same THEN
+            ed.REPLACE_SELECTION(frReplaceBox.VALUE)
+            S["find_pos"] = sel[0] + LEN(frReplaceBox.VALUE)
+            findFrom(S["find_pos"])
+            RETURN
+        END IF
+    END IF
+    findFrom(S["find_pos"])
+END SUB
+
+SUB frReplaceAll()
+    needle = frFindBox.VALUE
+    IF needle == "" THEN
+        RETURN
+    END IF
+    S["find_last"] = needle
+    S["find_case"] = frCase.CHECKED
+    n = ed.REPLACE_ALL(needle, frReplaceBox.VALUE, S["find_case"])
+    IF n > 0 THEN
+        setStatus("Replaced " + str(n) + " occurrence(s)")
+    ELSE
+        setStatus("Not found: " + needle)
+    END IF
+END SUB
+
+SUB hideFindPanel()
+    frwin.widgetHide()
+END SUB
+
+# ---------------------------------------------------------------- format ops
+SUB fmtWordWrap()
+    S["wrap"] = NOT S["wrap"]
+    ed.SET_WRAP(S["wrap"])
+    IF S["wrap"] THEN
+        setStatus("Word wrap on")
+    ELSE
+        setStatus("Word wrap off")
+    END IF
+END SUB
+
+SUB fmtFont()
+    fd = FONT_DIALOG("Font", "Courier New,10")
+    IF fd == NULL THEN
+        RETURN
+    END IF
+    ed.SET_FONT(fd["name"], fd["size"])
+    setStatus("Font: " + fd["name"] + " " + str(fd["size"]))
+END SUB
+
+# ---------------------------------------------------------------- events
+SUB onChange()
+    markDirty()
+END SUB
+
+SUB onCursor(line, col)
+    S["cursor"] = "Ln " + str(line) + ", Col " + str(col)
+    nchars = LEN(ed.VALUE)
+    sb.TEXT = fileLabel() + "   |   " + S["cursor"] + "   |   " + str(nchars) + " chars"
+END SUB
+
+SUB onAbout()
+    MSG("PyBASIC Notepad\n\nA Notepad clone written in PyBASIC.\nF5 inserts the time/date.", "About")
+END SUB
+
+# ---------------------------------------------------------------- GUI
+CREATE WINDOW ui
+    TITLE = "Untitled - PyBASIC Notepad"
+    WIDTH = 900
+    HEIGHT = 650
+    CENTER = TRUE
+    ON CLOSE DO
+        IF confirmDiscard() THEN
+            RETURN
+        END IF
+        RETURN FALSE
+    END ON
+
+    CREATE MENUBAR menus
+        CREATE MENU mfile
+            TITLE = "File"
+            ITEMS = [["New", doNew, "CTRL+N"], ["Open...", doOpen, "CTRL+O"], ["Save", doSave, "CTRL+S"], ["Save As...", doSaveAs], ["Exit", mExit]]
+        END CREATE
+        CREATE MENU medit
+            TITLE = "Edit"
+            ITEMS = [["Undo", editUndo, "CTRL+Z"], ["Cut", editCut, "CTRL+X"], ["Copy", editCopy, "CTRL+C"], ["Paste", editPaste, "CTRL+V"], ["Delete", editDelete], ["Select All", editSelectAll, "CTRL+A"], ["Find...", editFind, "CTRL+F"], ["Time/Date", editTimeDate, "F5"]]
+        END CREATE
+        CREATE MENU mformat
+            TITLE = "Format"
+            ITEMS = [["Word Wrap", fmtWordWrap], ["Font...", fmtFont]]
+        END CREATE
+        CREATE MENU mhelp
+            TITLE = "Help"
+            ITEMS = [["About Notepad", onAbout]]
+        END CREATE
+    END CREATE
+
+    CREATE TOOLBAR tb
+        CREATE BUTTON tbNew
+            TEXT = "New"
+            ICON = "new"
+            ON CLICK DO
+                doNew()
+            END ON
+        END CREATE
+        CREATE BUTTON tbOpen
+            TEXT = "Open"
+            ICON = "open"
+            ON CLICK DO
+                doOpen()
+            END ON
+        END CREATE
+        CREATE BUTTON tbSave
+            TEXT = "Save"
+            ICON = "save"
+            ON CLICK DO
+                doSave()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tbSep1
+        END CREATE
+        CREATE BUTTON tbFind
+            TEXT = "Find"
+            ICON = "find"
+            ON CLICK DO
+                editFind()
+            END ON
+        END CREATE
+        CREATE BUTTON tbUndo
+            TEXT = "Undo"
+            ICON = "undo"
+            ON CLICK DO
+                editUndo()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tbSep2
+        END CREATE
+        CREATE BUTTON tbWrap
+            TEXT = "Word wrap"
+            ICON = "wrap"
+            ON CLICK DO
+                fmtWordWrap()
+            END ON
+        END CREATE
+        CREATE BUTTON tbHelp
+            TEXT = "About"
+            ICON = "help"
+            ON CLICK DO
+                onAbout()
+            END ON
+        END CREATE
+    END CREATE
+
+    CREATE VBOX root
+        PADDING = 0
+        SPACING = 0
+        CREATE EDITOR ed
+            FILL = "both"
+        END CREATE
+    END CREATE
+
+    CREATE STATUS_BAR sb
+        TEXT = "Untitled   |   Ln 1, Col 1   |   0 chars"
+    END CREATE
+END CREATE
+
+# ------------------------------------------------------- find & replace panel
+CREATE WINDOW frwin
+    TITLE = "Find & Replace"
+    WIDTH = 460
+    HEIGHT = 220
+    ON CLOSE DO
+        hideFindPanel()
+        RETURN FALSE
+    END ON
+
+    CREATE VBOX frv
+        PADDING = 8
+        SPACING = 6
+        CREATE HBOX frh1
+            CREATE LABEL frl1
+                TEXT = "Find:"
+            END CREATE
+            CREATE ENTRY frFindBox
+                ON CHANGE DO
+                    S["find_last"] = frFindBox.VALUE
+                    S["find_pos"] = 0
+                END ON
+            END CREATE
+        END CREATE
+        CREATE HBOX frh2
+            CREATE LABEL frl2
+                TEXT = "Replace:"
+            END CREATE
+            CREATE ENTRY frReplaceBox
+            END CREATE
+        END CREATE
+        CREATE CHECKBOX frCase
+            TEXT = "Match case"
+            VALUE = FALSE
+            ON CLICK DO
+                S["find_pos"] = 0
+            END ON
+        END CREATE
+        CREATE HBOX frh3
+            CREATE BUTTON frNext
+                TEXT = "Find Next"
+                ON CLICK DO
+                    frFindNext()
+                END ON
+            END CREATE
+            CREATE BUTTON frRepl
+                TEXT = "Replace"
+                ON CLICK DO
+                    frReplaceOne()
+                END ON
+            END CREATE
+            CREATE BUTTON frAll
+                TEXT = "Replace All"
+                ON CLICK DO
+                    frReplaceAll()
+                END ON
+            END CREATE
+            CREATE BUTTON frCloseBtn
+                TEXT = "Close"
+                ON CLICK DO
+                    hideFindPanel()
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+END CREATE
+
+# ---------------------------------------------------------------- start
+ed.SET_LANGUAGE("none")
+ed.SET_WRAP(TRUE)
+ed.SET_FONT("Courier New", 10)
+ed.ON_CHANGE(onChange)
+ed.ON_CURSOR(onCursor)
+HOTKEY("F5", editTimeDate)
+
+SHOW ui
+setStatus("Ready")
+RUN

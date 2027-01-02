@@ -1,74 +1,5 @@
-================================================================================
-PyBASIC KEYWORD REFERENCE
-================================================================================
-
-Every PyBASIC keyword is written in ALL CAPS. Lowercase words are identifiers
-(variable/function names), NOT keywords. If you write `if x > 0 then` in
-lowercase, PyBASIC sees the identifier `if` followed by `x`, then `>`, then
-`0`, then `then` — and reports "undefined variable: if".
-
-This file documents every keyword in the dialect. Each entry has:
-
-    SYNTAX       the canonical form
-    DESCRIPTION  what the keyword does
-    EXAMPLE      runnable snippet
-    NOTES        gotchas, dialect quirks, related keywords
-
 --------------------------------------------------------------------------------
-TABLE OF CONTENTS
 --------------------------------------------------------------------------------
- 1. CONTROL FLOW
-    1.1  IF / THEN / ELSEIF / ELSE / END IF
-    1.2  WHILE / DO / END WHILE
-    1.3  FOR (numeric) / DO / END FOR
-    1.4  FOR (collection) / DO / END FOR
-    1.5  BREAK
-    1.6  CONTINUE
-    1.7  EXIT (EXIT FOR, EXIT WHILE, EXIT DO, EXIT SUB, EXIT FUNCTION)
-    1.8  RETURN
-    1.9  SWITCH / CASE / DEFAULT / END SWITCH
-    1.10 SELECT CASE (alias for SWITCH)
-    1.11 END (generic block terminator)
- 2. CALLABLES
-    2.1  SUB ... END SUB
-    2.2  FUNCTION ... END FUNCTION
-    2.3  LAMBDA
- 3. CLASSES
-    3.1  CLASS ... END CLASS
-    3.2  EXTENDS
-    3.3  INHERITS (alias for EXTENDS)
-    3.4  SUPER / MYBASE / PARENT
- 4. EXCEPTIONS
-    4.1  TRY / CATCH / FINALLY / END TRY
-    4.2  RAISE
-    4.3  THROW (alias for RAISE)
- 5. IMPORTS
-    5.1  IMPORT
-    5.2  FROM ... IMPORT
-    5.3  AS
- 6. LITERALS AND CONSTANTS
-    6.1  TRUE / FALSE
-    6.2  NULL / NOTHING
- 7. OPERATORS
-    7.1  AND / OR / NOT
-    7.2  IN / NOT IN
-    7.3  IS / IS NOT
-    7.4  Arithmetic (+ - * / // % **)
-    7.5  Bitwise (|)
-    7.6  Matrix multiply (@)
-    7.7  Comparison (== != < <= > >=)
-    7.8  Range (..)
-    7.9  String interpolation (${...})
- 8. MISC KEYWORDS
-    8.1  ASYNC
-    8.2  AWAIT
-    8.3  ASSERT
-    8.4  PASS
-
-================================================================================
-1. CONTROL FLOW
-================================================================================
-
 --------------------------------------------------------------------------------
 1.1  IF / THEN / ELSEIF / ELSE / END IF
 --------------------------------------------------------------------------------
@@ -2164,6 +2095,785 @@ NOTES
 Related: (none)
 
 ================================================================================
+9. PROGRAM STRUCTURE
+================================================================================
+
+--------------------------------------------------------------------------------
+9.1  Hoisting (SUB / FUNCTION / CLASS)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    (no new syntax — a definition-order rule)
+
+DESCRIPTION
+    Top-level SUB, FUNCTION and CLASS definitions are collected and
+    executed BEFORE all other top-level statements, whatever their
+    position in the file. The rest of the program can therefore call
+    routines that are defined later.
+
+    This is what makes GUI-first programs possible: the CREATE window
+    tree, menu tables and start-up calls come first, the helper
+    routines live at the bottom of the file.
+
+EXAMPLE
+    IMPORT gui
+
+    CREATE WINDOW main
+        TITLE = "Hello"
+        CREATE VBOX root
+            CREATE BUTTON b
+                TEXT = "Ping"
+                ON CLICK DO
+                    ping()
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+    SHOW main
+    RUN
+
+    SUB ping()
+        MSG("pong", "Hoisted!")
+    END SUB
+
+NOTES
+    - Only TOP-LEVEL definitions are hoisted. A SUB defined inside an
+      IF block or another SUB is not, and still follows normal flow.
+    - Definitions with default parameter values have those defaults
+      evaluated at hoist time — a default that calls a later-defined
+      function will not work.
+    - The JIT compiles to Python, which resolves names at call time;
+      top-level calls that run before a later definition executes still
+      fail there, exactly as in Python. GUI scripts always run in the
+      interpreter, where hoisting applies.
+    - Module-level VARIABLES are NOT hoisted. A top-level assignment
+      runs in file order; handlers that run later (via the event loop)
+      see the final values.
+
+Related: SUB, FUNCTION, CLASS
+
+--------------------------------------------------------------------------------
+9.2  Comments (# / REM / ')
+--------------------------------------------------------------------------------
+
+SYNTAX
+    # comment to end of line
+    REM comment to end of line
+    ' comment to end of line
+
+DESCRIPTION
+    Three comment forms. # and REM are classic PyBASIC comments and are
+    tokenised anywhere outside strings. The apostrophe form is accepted
+    whenever a single quote does NOT open a terminated string: an
+    unterminated ' ... to the end of the line is treated as a comment.
+
+EXAMPLE
+    x = 5  # trailing hash comment
+    y = 2  REM trailing REM comment
+    PRINT x + y   ' → 7
+
+    ' A standalone apostrophe comment.
+    PRINT "done"  ' and a trailing one
+
+NOTES
+    - Single-quoted STRINGS still work when properly terminated:
+          PRINT 'hello'     ' → hello
+    - An apostrophe that runs to end-of-line without a closing quote is
+      a comment, not an unterminated-string error. This is why the
+      convention ' Output: ... works in the examples throughout this
+      reference.
+    - REM must be a whole word: REMOVE = 1 assigns a variable named
+      REMOVE rather than starting a comment.
+    - # and REM (but not ') are also stripped inside CREATE blocks by
+      the GUI preprocessor.
+
+Related: (none)
+
+================================================================================
+10. EXTENDED BUILTINS
+================================================================================
+
+Every name below is callable in both lowercase and UPPERCASE form
+(OPEN_DATABASE or open_database). The database, file and directory
+operations resolve relative paths against the SCRIPT'S directory, not
+the interpreter launch directory.
+
+--------------------------------------------------------------------------------
+10.1  Database (SQLite)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    OPEN_DATABASE(path)
+    DB_EXECUTE(sql [, params...])
+    DB_QUERY(sql [, params...])
+    DB_INSERT(table, valuesDict)
+    DB_FIND(table [, whereDict] [, single])
+    DB_UPDATE(table, valuesDict [, whereDict])
+    DB_DELETE(table [, whereDict])
+    DB_ADD_COLUMN(table, name, colType)
+    DB_CLOSE([path])
+
+DESCRIPTION
+    A thin, safe SQLite API. Every value is passed as a parameterised
+    argument (?) — never interpolated into the SQL text — so user data
+    cannot inject SQL. Identifiers (table and column names) are
+    validated against [A-Za-z_][A-Za-z0-9_]*.
+
+    - OPEN_DATABASE opens (creating if needed) a database file and makes
+      it the current connection. One file per path is cached.
+    - DB_EXECUTE runs DDL/DML and returns the affected row count (0 for
+      CREATE TABLE and friends). DB_QUERY runs a SELECT and returns a
+      LIST of row DICTs (column name → value).
+    - DB_INSERT takes a dict of column values and returns the new rowid.
+    - DB_FIND(table, {"col": value}) builds SELECT * FROM table WHERE
+      col = ? AND ...; with a third TRUE argument it returns the first
+      matching row, or NULL when there is none.
+    - DB_UPDATE takes the new values dict and an optional where dict and
+      returns the number of rows changed. DB_DELETE mirrors it.
+    - DB_ADD_COLUMN issues ALTER TABLE ... ADD COLUMN; colType is one of
+      TEXT, INTEGER, REAL, NUMERIC, BLOB (default TEXT).
+    - DB_CLOSE closes the current (or named) database and returns TRUE
+      if a connection was closed.
+
+EXAMPLE
+    OPEN_DATABASE("app.db")
+    DB_EXECUTE("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)")
+    id = DB_INSERT("people", {"name": "Ada", "age": 36})
+    rows = DB_FIND("people", {"name": "Ada"})
+    PRINT rows[0]["age"]                       ' → 36
+    grown = DB_QUERY("SELECT * FROM people WHERE age > ?", 18)
+    DB_UPDATE("people", {"age": 37}, {"id": id})
+    DB_DELETE("people", {"id": id})
+    DB_CLOSE()
+
+NOTES
+    - Calling any DB_* builtin without OPEN_DATABASE raises RuntimeError.
+    - INJECTION SAFE: DB_FIND("t", {"name": "x'; DROP TABLE t; --"})
+      simply finds no rows — the value stays a parameter.
+    - Table/column names come from the program, not the user; they are
+      validated but never parameterised (a limitation of SQL itself).
+
+Related: FILES (below), OPEN
+
+--------------------------------------------------------------------------------
+10.2  Files and directories
+--------------------------------------------------------------------------------
+
+SYNTAX
+    COPY_FILE(src, dst)
+    MOVE_FILE(src, dst)
+    DELETE_FILE(path)
+    MAKE_DIRECTORY(path)
+    REMOVE_DIRECTORY(path)
+    LIST_DIRECTORY([path])
+    FILE_SIZE(path)
+    FILE_EXISTS(path)
+    IS_FILE(path)
+    IS_DIRECTORY(path)
+    CURRENT_DIRECTORY()
+    CHANGE_DIRECTORY(path)
+
+DESCRIPTION
+    Filesystem verbs over os / shutil. COPY_FILE/MOVE_FILE/DELETE_FILE/
+    MAKE_DIRECTORY/REMOVE_DIRECTORY/CHANGE_DIRECTORY return TRUE on
+    success and FALSE on failure (instead of raising). LIST_DIRECTORY
+    returns a sorted LIST of entries (files and subdirectories) and []
+    when the path cannot be read. FILE_SIZE returns -1 for a missing
+    file. CURRENT_DIRECTORY returns the current working directory as a
+    STRING.
+
+EXAMPLE
+    MAKE_DIRECTORY("out")
+    COPY_FILE("a.txt", "out/a.txt")
+    PRINT LIST_DIRECTORY("out")        ' → ["a.txt"]
+    PRINT FILE_SIZE("out/a.txt")
+    PRINT IS_DIRECTORY("out")          ' → True
+    DELETE_FILE("out/a.txt")
+    REMOVE_DIRECTORY("out")
+
+NOTES
+    - REMOVE_DIRECTORY only removes EMPTY directories (like os.rmdir).
+      DELETE_FILE files first, then remove their directories.
+    - Whole-file text I/O remains via OPEN + f.read()/f.write().
+    - Relative paths resolve next to the running script (the interpreter
+      switches to the script's directory at start-up).
+
+Related: OPEN, Database
+
+--------------------------------------------------------------------------------
+10.3  Strings and collections
+--------------------------------------------------------------------------------
+
+SYNTAX
+    SPLIT(text, sep)
+    JOIN(list, sep)
+    REPLACE(text, old, new)
+    TRIM(text)
+    AVERAGE(list)
+    IS_NUMERIC(value)
+
+DESCRIPTION
+    Convenience builtins adapted from SEPL.
+
+    - SPLIT("a,b,c", ",") → ["a", "b", "c"] (Python str.split semantics)
+    - JOIN(["x", "y"], "-") → "x-y" (values are converted with str)
+    - REPLACE replaces every occurrence of old with new.
+    - TRIM strips surrounding whitespace.
+    - AVERAGE([2, 4, 6]) → 4.0; raises ValueError on an empty list.
+    - IS_NUMERIC returns TRUE for ints and floats (except booleans) and
+      for strings that parse as a number; FALSE otherwise.
+
+EXAMPLE
+    parts = SPLIT("1,2,3", ",")
+    PRINT JOIN(parts, "+")             ' → 1+2+3
+    PRINT REPLACE("a.b.c", ".", "-")   ' → a-b-c
+    PRINT AVERAGE([2, 4, 6])           ' → 4.0
+    PRINT IS_NUMERIC("3.14")           ' → True
+    PRINT IS_NUMERIC(TRUE)             ' → False
+
+NOTES
+    - TRIM(s) is equivalent to s.strip() via Python interop.
+    - Related string work can also use Python methods directly
+      (s.upper(), s.startswith(...), ...).
+
+Related: Operators (string + and *)
+
+--------------------------------------------------------------------------------
+10.4  Dates and times
+--------------------------------------------------------------------------------
+
+SYNTAX
+    NOW()
+    TODAY()
+    DATE_ADD(date, days = 0, months = 0)
+    DATE_DIFF(date1, date2)
+    DATE_FORMAT(date, fmt)
+
+DESCRIPTION
+    Dates are YYYY-MM-DD strings. NOW() returns "YYYY-MM-DD HH:MM:SS";
+    TODAY() returns "YYYY-MM-DD". DATE_ADD adds whole days and/or
+    months, clamping the day when the target month is shorter
+    (DATE_ADD("2024-01-31", months = 1) → "2024-02-29"). DATE_DIFF
+    returns date1 - date2 in whole days. DATE_FORMAT renders with a
+    strftime-style format string.
+
+EXAMPLE
+    PRINT TODAY()                          ' → 2025-06-15
+    PRINT NOW()                            ' → 2025-06-15 14:03:59
+    PRINT DATE_ADD("2024-01-31", months = 1)   ' → 2024-02-29
+    PRINT DATE_DIFF("2024-03-01", "2024-02-01") ' → 29
+    PRINT DATE_FORMAT("2024-02-29", "%d/%m/%Y") ' → 29/02/2024
+
+NOTES
+    - Invalid date strings raise ValueError with an "expected a
+      YYYY-MM-DD date" message.
+    - For richer needs, IMPORT datetime gives full Python interop.
+
+Related: IMPORT
+
+--------------------------------------------------------------------------------
+10.5  GUI dialect additions (gui.py)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    FOCUS = TRUE                       (widget property)
+    ON DROP DO ... END ON              (window event)
+    win.DROPPED_FILES
+    COLOR_DIALOG([title] [, default])
+    MARKDOWN_HTML(text)
+
+    CREATE SPLITTER id                 (declarative, resizable panes)
+        SPLIT = "horizontal"           "horizontal" = side by side,
+                                       "vertical" = stacked
+        SASH = 190                     initial sash position, pixels
+        GRAVITY = 0.0                  0.0 keeps pane 1 fixed on resize,
+                                       1.0 keeps pane 2 fixed; default is
+                                       derived from the children's WEIGHT
+        MIN_PANE = 140                 smallest pane size, pixels
+        CREATE <pane1> ... END CREATE
+        CREATE <pane2> ... END CREATE
+    END CREATE
+
+    sp.SET_SASH(px)        move the sash at runtime. All gui.*
+    sp.GET_POSITION()      functions whose first argument is a
+    sp.IS_SPLIT()          handle can also be called as methods on
+    sp.SASH_GRAVITY(g)     the handle; the gui.<fn>(handle, ...)
+    sp.ON_SASH_CHANGE(cb)  spelling is never required.
+
+    toolbar_icon(name)                  small built-in toolbar glyph
+    tb.ADD(label, cb [, bitmap, icon])   attach a tool
+    tb.ADD_TOGGLE(label [, cb])          checkable tool
+    tb.ADD_CONTROL(widget)               embed a widget
+
+    nb.ADD_EDITOR(title)     add a page holding a full-size EDITOR
+                             (returns the editor handle; the editor
+                             fills the page and resizes with it)
+    nb.ADD(title)            add an empty page (returns the page)
+    nb.SELECT(i) / nb.SELECTED()   switch / read the current page
+    nb.SET_TITLE(i, t)       rename a page
+    nb.REMOVE(i) / nb.COUNT()      close a page / count pages
+
+DESCRIPTION
+    Newer gui.py surface, usable from the declarative dialect:
+
+    RESIZE RULES (window resize / dynamic layout):
+    - Single-line controls (BUTTON, ENTRY, SEARCH, CHECKBOX, RADIO,
+      COMBOBOX, CHOICE, SPINBOX, SLIDER, PROGRESS, HYPERLINK,
+      DATEPICKER, SEPARATOR, STATUS_BAR) expand in width with
+      EXPAND = TRUE or WEIGHT but never grow in height inside a
+      vertical stack (VBOX / TAB / GROUPBOX / FRAME).
+    - Tall content widgets grow in height to use the remaining page
+      space: WEBVIEW, EDITOR, TEXTAREA, RICHTEXT, CANVAS, IMAGE,
+      TABLE, DATAGRID, LISTBOX, TREEVIEW, FILETREE.
+    - SPACER still absorbs free space (that is its purpose); container
+      rows (VBOX/HBOX) keep their natural height in a vertical stack.
+    - Notebook TAB pages stretch their content to the full page when it
+      fits and scroll only when it is taller than the page.
+
+    - FOCUS property: setting FOCUS = TRUE on any widget gives it the
+      keyboard focus (calls SetFocus).
+    - ON DROP: window-level file drag & drop. When files are dropped on
+      a WINDOW (or DIALOG), the handler runs and the dropped paths are
+      readable as a LIST via win.DROPPED_FILES.
+    - COLOR_DIALOG opens a native colour picker and returns "#rrggbb",
+      or NULL when cancelled. An optional default colour ("#rrggbb" or
+      a named colour) seeds the dialog.
+    - MARKDOWN_HTML converts a Markdown subset (headings, bold/italic,
+      inline code, fenced code blocks, links, bullet lists) to HTML —
+      intended for SET HTML on a WEBVIEW widget.
+    - SPLITTER: a container whose first two children become resizable
+      panes divided by a draggable sash — panes resize dynamically as
+      the user drags or as the window resizes. The panes keep their own
+      declarative layouts. See the syntax block above for the SPLIT,
+      SASH, GRAVITY and MIN_PANE properties.
+    - TOOLBAR icon buttons: toolbar_icon(name) draws a small built-in
+      glyph (new, open, save, find, goto, refresh, check, run, stop,
+      help, undo, back, forward, home, plus, minus) and
+      toolbar_add_button attaches it with a callback (or the handle
+      methods tb.ADD / tb.ADD_TOGGLE / tb.ADD_CONTROL);
+      toolbar_add_control embeds an existing widget (e.g. a search
+      ENTRY) on the toolbar. Buttons and separators can also be declared
+      right inside the toolbar with the same CREATE shape as every other
+      widget: CREATE BUTTON (TEXT, ICON, ON CLICK) and CREATE SEPARATOR
+      children of CREATE TOOLBAR become toolbar tools automatically.
+
+EXAMPLE
+    CREATE WINDOW main
+        TITLE = "Drop target"
+        ON DROP DO
+            files = main.DROPPED_FILES
+            lbl.TEXT = str(LEN(files)) + " file(s) dropped"
+        END ON
+        CREATE TOOLBAR bar
+        END CREATE
+        CREATE SPLITTER sp
+            SPLIT = "horizontal"
+            SASH = 180
+            GRAVITY = 0.0
+            CREATE PANEL leftp
+                CREATE LISTBOX files
+                END CREATE
+            END CREATE
+            CREATE PANEL rightp
+                CREATE EDITOR body
+                END CREATE
+                CREATE BUTTON pick
+                    TEXT = "Pick a colour"
+                    ON CLICK DO
+                        c = COLOR_DIALOG("Pick", "#ff0000")
+                        IF c != NULL THEN
+                            body.SET_TEXT = c
+                        END IF
+                    END ON
+                END CREATE
+            END CREATE
+        END CREATE
+    END CREATE
+    bar.ADD("Open", do_open, toolbar_icon("open"))
+    bar.ADD("Save", do_save, toolbar_icon("save"))
+    SHOW main
+
+NOTES
+    - DROP handlers receive no arguments; read the paths afterwards via
+      DROPPED_FILES. The list resets on each drop.
+    - Nested RUN loops are supported: a program started from inside
+      another program's event handler owns only the windows it creates
+      after the parent loop began.
+    - SPLITTER panes resize dynamically: drag the sash, and GRAVITY
+      decides which pane keeps its size when the window is resized
+      (GRAVITY = 0.0 pins pane 1 — e.g. a fixed-width navigation list).
+
+Related: WINDOW, WEBVIEW
+
+11. EXTENDED BUILTINS II — TASKS, NETWORK & TOOLING
+================================================================================
+
+Second wave of extended builtins (adapted from ABASIC). Like section 10,
+every name is callable in lower-case or UPPERCASE form. File paths resolve
+against the script's directory. Blocking calls (AWAIT, TASK_WAIT,
+PROCESS_OUTPUT, WSOCKET_RECV, HTTP_*) must not run on the GUI thread —
+use tasks or PROCESS_START instead.
+
+--------------------------------------------------------------------------------
+11.1  Background tasks (threads)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    TASK_RUN(taskId, "subName" [, arg...])
+    AWAIT(taskId)
+    TASK_RESULT(taskId)          TASK_ERROR(taskId)
+    TASK_DONE(taskId)            TASK_RUNNING(taskId)
+    TASK_CANCELLED(taskId)       TASK_CANCEL(taskId)
+    TASK_WAIT(taskId [, timeoutS])
+    TASK_YIELD()
+    TASK_ON(taskId, "DONE", sub)      TASK_ON(taskId, "ERROR", sub)
+    TASK_COUNT()
+
+DESCRIPTION
+    TASK_RUN starts the named SUB or FUNCTION in a daemon thread. The
+    result (or error) is stored under taskId:
+
+    - AWAIT(id) blocks until the task finishes and returns its result;
+      it raises RuntimeError when the task failed or the 300s default
+      timeout expires.
+    - TASK_YIELD() inside the task raises a cancellation signal at that
+      point when TASK_CANCEL(id) was requested.
+    - TASK_ON registers a handler fired on the GUI thread when the task
+      completes (handler(value)) or fails (handler(message)). It may be
+      called before TASK_RUN; when a GUI is running the handler is
+      marshalled through wx.CallAfter.
+    - TASK_COUNT() counts known tasks that have not finished.
+
+EXAMPLE
+    SUB fetch(n)
+        total = 0
+        FOR i = 1, n DO
+            total = total + i
+            TASK_YIELD()
+        END FOR
+        RETURN total
+    END SUB
+
+    SUB show_sum(v)
+        PRINT "got " + str(v)
+    END SUB
+
+    TASK_ON("sum", "DONE", show_sum)
+    TASK_RUN("sum", "fetch", 1000)
+    PRINT AWAIT("sum")            ' -> 500500
+
+NOTES
+    - Lambda handlers are not supported by TASK_ON; pass a named SUB.
+    - TASK_WAIT(id, s) returns TRUE when finished, FALSE on timeout.
+
+Related: 11.5 Processes
+
+--------------------------------------------------------------------------------
+11.2  HTTP client
+--------------------------------------------------------------------------------
+
+SYNTAX
+    HTTP_GET(url [, optionsDict])            -> body string
+    HTTP_POST(url, body [, optionsDict])     -> body string
+    HTTP_REQUEST(url, optionsDict)           -> response dict
+    HTTP_DOWNLOAD(url, path [, optionsDict]) -> TRUE/FALSE
+
+DESCRIPTION
+    Small urllib-based client. HTTP_REQUEST returns a dict with keys
+    status, headers, body and url. The options dict understands:
+
+    - METHOD   "GET" / "POST" / "PUT" / "DELETE" / "HEAD" (REQUEST only)
+    - BODY     string, or a dict/list which is sent as JSON
+    - HEADERS  dict of extra request headers
+    - TIMEOUT  seconds (default 30)
+
+    Any network failure (DNS, refusal, timeout, non-2xx for GET/POST/
+    DOWNLOAD) raises RuntimeError — wrap calls in TRY/CATCH.
+
+EXAMPLE
+    IMPORT json
+    TRY
+        r = HTTP_REQUEST("https://httpbin.org/json",
+                         {"TIMEOUT": 5})
+        PRINT r["status"]
+        data = json.loads(r["body"])
+    CATCH RuntimeError AS e
+        PRINT "network error: " + str(e)
+    END TRY
+
+Related: 11.3 WebSockets
+
+--------------------------------------------------------------------------------
+11.3  WebSocket client
+--------------------------------------------------------------------------------
+
+SYNTAX
+    WSOCKET_OPEN(name, url)            -> TRUE (raises RuntimeError)
+    WSOCKET_SEND(name, text)
+    WSOCKET_RECV(name [, timeoutS])    -> message or NULL on timeout
+    WSOCKET_OPENED(name)               -> TRUE/FALSE
+    WSOCKET_CLOSE(name)
+    WSOCKET_COUNT()
+
+DESCRIPTION
+    Minimal RFC 6455 client over raw sockets. url is ws://host:port/path
+    or wss:// for TLS. Messages are text frames. RECV returns NULL when
+    the timeout expires with no message.
+
+EXAMPLE
+    WSOCKET_OPEN("chat", "ws://localhost:8765/")
+    WSOCKET_SEND("chat", "hello")
+    msg = WSOCKET_RECV("chat", 5)
+    IF msg != NULL THEN
+        PRINT msg
+    END IF
+    WSOCKET_CLOSE("chat")
+
+Related: 11.2 HTTP client
+
+--------------------------------------------------------------------------------
+11.4  Persistent config
+--------------------------------------------------------------------------------
+
+SYNTAX
+    CONFIG_USE(appName)
+    CONFIG_SET(key, value)
+    CONFIG_GET(key [, default])
+    CONFIG_HAS(key)                  -> TRUE/FALSE
+    CONFIG_DELETE(key)
+
+DESCRIPTION
+    Per-user persistent settings stored as JSON in the platform config
+    directory (under pybasic/<app>.json; %APPDATA% on Windows,
+    $XDG_CONFIG_HOME or ~/.config elsewhere). Values must be
+    JSON-serialisable (numbers, strings, booleans, NULL, lists, dicts).
+    Each CONFIG_SET saves immediately.
+
+EXAMPLE
+    CONFIG_USE("myapp")
+    CONFIG_SET("volume", 7)
+    PRINT CONFIG_GET("volume", 5)     ' -> 7
+
+Related: 10. EXTENDED BUILTINS
+
+--------------------------------------------------------------------------------
+11.5  Processes
+--------------------------------------------------------------------------------
+
+SYNTAX
+    PROCESS_OUTPUT(cmd [, argsList] [, timeoutS])  -> stdout string
+    PROCESS_RUN(cmd [, argsList] [, timeoutS])     -> exit code
+    PROCESS_START(cmd [, argsList])                -> jobId
+    PROCESS_DONE(jobId)          -> TRUE/FALSE
+    PROCESS_READLINE(jobId)      -> line or NULL when drained
+    PROCESS_RESULT(jobId [, timeoutS])             -> exit code
+
+DESCRIPTION
+    Subprocess support. cmd is the program name; argsList the argument
+    list (both plain strings). PROCESS_START launches a background job
+    whose merged stdout/stderr can be read line by line with
+    PROCESS_READLINE (NULL marks end of stream).
+
+EXAMPLE
+    out = PROCESS_OUTPUT("python3", ["-c", "print(1+1)"])
+    PRINT out.strip()                 ' -> 2
+
+    job = PROCESS_START("python3", ["-c", "print(11)"])
+    WHILE NOT PROCESS_DONE(job) DO
+        TASK_YIELD()
+    END WHILE
+
+Related: 11.1 Background tasks
+
+--------------------------------------------------------------------------------
+11.6  Regular expressions
+--------------------------------------------------------------------------------
+
+SYNTAX
+    REGEX_MATCH(pattern, text)       -> TRUE/FALSE (start-anchored)
+    REGEX_FIND(pattern, text [, group])  -> first match or NULL
+    REGEX_FINDALL(pattern, text)     -> list of matches
+    REGEX_REPLACE(pattern, repl, text)
+
+EXAMPLE
+    IF REGEX_MATCH("[0-9]+", "123abc") THEN
+        PRINT REGEX_FIND("[0-9]+", "ab12cd34")      ' -> 12
+        PRINT REGEX_FINDALL("[0-9]+", "ab12cd34")   ' -> ["12", "34"]
+        PRINT REGEX_REPLACE("[0-9]+", "#", "a1b22") ' -> a#b#
+    END IF
+
+Related: 10.3 Strings and collections
+
+--------------------------------------------------------------------------------
+11.7  Zip archives
+--------------------------------------------------------------------------------
+
+SYNTAX
+    ZIP_CREATE(zipPath, firstFile)
+    ZIP_ADD(zipPath, filePath)       (stored under the file's basename)
+    ZIP_LIST(zipPath)                -> list of member names
+    ZIP_EXTRACT(zipPath, destDir)    -> TRUE (extracts everything)
+
+EXAMPLE
+    ZIP_CREATE("bundle.zip", "notes.txt")
+    ZIP_ADD("bundle.zip", "help.txt")
+    PRINT ZIP_LIST("bundle.zip")
+    ZIP_EXTRACT("bundle.zip", "unpacked")
+
+Related: 10.2 Files and directories
+
+--------------------------------------------------------------------------------
+11.8  Password strength
+--------------------------------------------------------------------------------
+
+SYNTAX
+    PASSWORD_STRENGTH(pw)            -> 0..100
+    PASSWORD_LABEL(pw)               -> "VERY WEAK" ... "EXCELLENT"
+    PASSWORD_VALID(pw, minLen)       -> TRUE/FALSE
+
+DESCRIPTION
+    Heuristic scoring over length and character classes (lower, upper,
+    digit, other). VALID requires at least the given length and three
+    of the four classes.
+
+EXAMPLE
+    PRINT PASSWORD_STRENGTH("Str0ng!Pass")   ' -> 100
+    PRINT PASSWORD_LABEL("abc")              ' -> VERY WEAK
+    PRINT PASSWORD_VALID("abc", 8)           ' -> False
+
+Related: 10.3 Strings and collections
+
+--------------------------------------------------------------------------------
+11.9  Type predicates and math
+--------------------------------------------------------------------------------
+
+SYNTAX
+    IS_NULL(v)   IS_NUMBER(v)   IS_STRING(v)   IS_BOOLEAN(v)
+    IS_LIST(v)   IS_DICT(v)
+    RND()  RND(n)                -> float in [0,1) / [0,n)
+    SQR(x)                       -> square root
+    LOG(x)                       -> base-10 logarithm
+    LN(x)                        -> natural logarithm
+
+DESCRIPTION
+    IS_NUMBER is FALSE for booleans; IS_BOOLEAN matches only TRUE/FALSE.
+    SQR/LOG/LN raise ValueError for invalid input (negative SQR,
+    non-positive LOG/LN).
+
+EXAMPLE
+    PRINT IS_NUMBER(42), IS_NUMBER(TRUE)     ' -> True False
+    PRINT IS_BOOLEAN(FALSE), IS_LIST([])     ' -> True True
+    PRINT SQR(16), LOG(100), LN(1)           ' -> 4.0 2.0 0.0
+
+Related: 7. OPERATORS
+
+--------------------------------------------------------------------------------
+11.10  Classic string builtins
+--------------------------------------------------------------------------------
+
+SYNTAX
+    LEFT(s, n)       first n characters
+    RIGHT(s, n)      last n characters
+    MID(s, start [, n])   1-based; without n: to the end
+    INSTR(s, sub [, start])   1-based position or 0
+    UPPER(s)  LOWER(s)
+
+EXAMPLE
+    PRINT LEFT("hello", 2)      ' -> he
+    PRINT RIGHT("hello", 2)     ' -> lo
+    PRINT MID("hello", 2, 3)    ' -> ell
+    PRINT INSTR("hello", "ll")  ' -> 3
+
+Related: 10.3 Strings and collections
+
+--------------------------------------------------------------------------------
+11.11  Printed reports -> PDF
+--------------------------------------------------------------------------------
+
+SYNTAX
+    PRINT_TEXT(line)
+    PRINT_PAGEBREAK()
+    PRINT_CLEAR()
+    PRINT_PDFSAVE(path [, title])    -> page count
+
+DESCRIPTION
+    Buffer plain-text lines into US-Letter pages (monospace Courier) and
+    save them as a minimal PDF 1.4 document. Text longer than a page
+    wraps; PRINT_PAGEBREAK starts a new page.
+
+EXAMPLE
+    PRINT_TEXT("Quarterly report")
+    PRINT_PAGEBREAK()
+    n = PRINT_PDFSAVE("report.pdf", "Q1")
+    PRINT str(n) + " page(s)"
+
+Related: 10.2 Files and directories
+
+--------------------------------------------------------------------------------
+11.12  GUI: hotkeys, accelerators, editor marks
+--------------------------------------------------------------------------------
+
+SYNTAX
+    HOTKEY("CTRL+S", sub)
+    ITEMS = [["Save", sub, "CTRL+S"], ...]     (menu accelerator)
+    n = ed.MARK_ALL(pattern [, caseInsensitive])   -> count
+    ed.CLEAR_MARKS()
+    ed.SET_CARET_STYLE("BLOCK" or "LINE")
+
+DESCRIPTION
+    - HOTKEY registers an application-wide keyboard shortcut. Combos
+      combine CTRL / ALT / SHIFT with a letter, digit, F-key or named
+      key (ESC, DEL, ENTER, TAB, INS, HOME, END, PAGEUP, PAGEDOWN and
+      arrows). The handler takes no arguments.
+    - Menu item declarations accept an optional third element, the
+      accelerator, shown in the menu and handled by wx.
+    - MARK_ALL highlights every occurrence of pattern in a
+      Scintilla EDITOR (yellow round-box indicator) and returns the
+      count; editor_clear_marks removes the highlights;
+      editor_set_caret_style switches the caret between block and line.
+    - SET_FOLDING(TRUE) adds a code-folding margin between
+      the line numbers and the code (click a folder marker to fold or
+      unfold the block); editor_set_current_line(ed) highlights the
+      line the caret is on; SET_FONT("Courier New", 10)
+      changes the editor font (and re-fits the line-number margin).
+
+EXAMPLE
+    HOTKEY("F5", do_run)
+    HOTKEY("CTRL+SHIFT+S", do_save_all)
+    n = ed.MARK_ALL("TODO")
+    ed.SET_CARET_STYLE("BLOCK")
+    ed.SET_FOLDING(TRUE)
+    ed.SET_CURRENT_LINE(TRUE)
+    ed.SET_FONT("Courier New", 10)
+
+Related: 10.5 GUI dialect additions
+
+--------------------------------------------------------------------------------
+11.13  CLI: --compile and --build
+--------------------------------------------------------------------------------
+
+SYNTAX
+    python basic.py --compile script.pyb [-o out.ast.json]
+    python basic.py out.ast.json
+    python basic.py --build script.pyb [-o app.pyz]
+    ./app.pyz  (or: python app.pyz)
+
+DESCRIPTION
+    - --compile parses the script once and stores the AST as JSON
+      (script.ast.json by default). Running the .ast.json file skips
+      the lex/parse step.
+    - --build packages the script into an executable zipapp (.pyz)
+      containing basic.py (plus gui.py when the script IMPORTs gui),
+      a manifest and the program. The archive resolves file paths
+      relative to the .pyz location.
+
+EXAMPLE
+    python basic.py --build examples/notes.txt -o notes.pyz
+    ./notes.pyz
+
+Related: 9. PROGRAM STRUCTURE
+
+================================================================================
 QUICK REFERENCE — KEYWORD INDEX
 ================================================================================
 
@@ -2264,6 +2974,1048 @@ A few patterns that come up frequently:
        PRINT TYPE("hello")    ' → string (not "str"!)
        PRINT TYPE([1,2])      ' → list
        PRINT TYPE(NULL)       ' → null (not "NoneType")
+
+================================================================================
+--------------------------------------------------------------------------------
+11.14  Misc core builtins
+--------------------------------------------------------------------------------
+
+SYNTAX
+    CHR(n)                       -> 1-char string from a code point
+    HEX(x)                       -> "0x..." string
+    REPR(x)                      -> debug string of the value
+    MIN(a, b, ...)  MAX(a, b, ...)   smallest / largest argument
+    REVERSED(iterable)           -> iterator in reverse order
+    GETATTR(x, name [, default]) read an attribute/value of an object
+    HASATTR(x, name)             -> TRUE when the attribute exists
+    ISSUBCLASS(a, b)             -> TRUE when class a derives from b
+    CLS()                        clear the console screen
+    LOCATE(row, col)             move the console cursor (1-based)
+
+DESCRIPTION
+    GETATTR/HASATTR work on objects with members (classes, handles,
+    dicts with string keys).  CLS/LOCATE target the text console.
+
+EXAMPLE
+    PRINT CHR(65)                 ' -> A
+    PRINT HEX(255), REPR([1, 2])  ' -> 0xff [1, 2]
+    PRINT MIN(3, 1, 2), MAX(3, 1, 2)
+    FOR c IN REVERSED([1, 2, 3]) DO
+        PRINT c
+    END FOR
+
+Related: 11.9 Type predicates and math
+
+12. GUI API REFERENCE (gui.py)
+================================================================================
+
+Every widget function whose first parameter is a handle is callable in
+either form: gui.<name>(handle, ...) or <handle>.<name>(...) - the
+gui.<name>(handle, ...) spelling is never required.  Properties are set
+directly on handles (btn.TEXT = ...); the no-prefix builtins (MSG, ASK,
+SHOW, RUN, OPENFILE, SAVEFILE, ASK_INPUT, COLOR_DIALOG, HOTKEY) are
+injected automatically when a script IMPORTs gui.
+
+WEB BACKEND: the same scripts can also run in a browser instead of wx.
+Set PYBASIC_GUI=web (or `python gui.py --web script.txt`) and the UI is
+served as HTML/CSS/JS on http://127.0.0.1:<port> (WebView2/Chrome/Edge);
+see webgui.py.  Windows, layouts, menus, toolbars, buttons, labels,
+entries, checkboxes, the editor, status bar, dialogs and hotkeys work;
+dialogs are page overlays and file dialogs prompt for a path.  wxPython
+is not required in web mode.  The generic widget + app surface in 12.2
+(enable/disable/show/hide/focus, tooltips, colors, font, size, tree
+queries, widget_destroy, bind_event family, call_after/call_later,
+quit, theme_apply_dark/light, scale/screen helpers, log_*) is supported
+in web mode as well.
+
+--------------------------------------------------------------------------------
+12.1  Windows
+--------------------------------------------------------------------------------
+
+SYNTAX
+    (declarative)  CENTER = TRUE             ' center the window on screen when shown
+    (declarative)  AUTOFIT = TRUE            ' grow the window if it is too small for its widgets
+    window_always_on_top(w, [on = True])
+    window_center(w)
+    window_client_size(w)
+    window_close(w)
+    window_fit(w)
+    window_focus(w)
+    window_fullscreen(w, [on = True])
+    window_get_position(w)
+    window_get_size(w)
+    window_icon(w, path)
+    window_is_always_on_top(w)
+    window_is_fullscreen(w)
+    window_is_maximized(w)
+    window_is_minimized(w)
+    window_is_open(w)
+    window_is_resizable(w)
+    window_is_visible(w)
+    window_lower(w)
+    window_maximize(w)
+    window_min_size(w, width, height)
+    window_minimize(w)
+    window_on_activate(w, cb)
+    window_on_close(w, cb)
+    window_on_close_veto(w, cb)           ' cb runs on close attempt; returning False vetoes the close
+    window_on_key(w, cb)
+    window_on_move(w, cb)
+    window_on_resize(w, cb)
+    window_raise(w)
+    window_request_user_attention(w)
+    window_restore(w)
+    window_set_icon(w, path)
+    window_title(w, [title = None])
+    window_title_set(w, title)
+
+
+EXAMPLE
+    CREATE WINDOW w
+        TITLE = "My App"
+        WIDTH = 640
+        HEIGHT = 480
+        CENTER = TRUE
+    END CREATE
+    SHOW w
+    w.window_min_size(400, 300)
+    RUN
+--------------------------------------------------------------------------------
+12.2  Generic widgets & app
+--------------------------------------------------------------------------------
+
+SYNTAX
+    widget_enable(h, [flag = True])
+    widget_disable(h)
+    widget_is_enabled(h)
+    widget_show(h)
+    widget_hide(h)
+    widget_is_visible(h)
+    widget_focus(h)
+    widget_tooltip(h, text)
+    widget_bgcolor(h, color)
+    widget_fgcolor(h, color)
+    widget_font(h, name, size)
+    widget_refresh(h)
+    widget_freeze(h)
+    widget_thaw(h)
+    widget_size(h, [width = None], [height = None])
+    widget_position(h, [x = None], [y = None])
+    widget_center_on_parent(h)
+    widget_reparent(h, new_parent)
+    widget_destroy(h)
+    widget_set_drop_target(h, target)
+    widget_get_drop_target(h)
+    kind_matches(handle, kinds)
+    walk_widgets(h)
+    find_widgets(h, kind)
+    widget_count([kind = None])
+    widget_kinds()
+    busy_cursor([on = True])
+    bind_enter(w, cb)
+    bind_event(widget, event_name, callback) ' Bind a generic low-level event by name.  callback receives (widget, evt)
+    bind_leave(w, cb)
+    bind_middle_click(w, cb)
+    bind_motion(w, cb)
+    bind_mouse_wheel(w, cb)
+    bind_right_click(w, cb)
+    unbind_event(widget, event_name)
+    call_after(fn, ...)                   ' Thread-safe: run fn(*args, **kwargs) on the GUI thread
+    call_later(delay_ms, fn)              ' Run fn once after delay_ms milliseconds.  Returns the wx.CallLater
+    call_later_cancel(timer)
+    run_on_idle(fn)
+    gui_yield()                           ' Process pending GUI events once (the wx equivalent of tk update)
+    quit()
+    bell()
+    cursor_position()
+    cursor_set(x, y)
+    dpi_scale()
+    scale(value)
+    half_x(x0, x1)
+    half_y(y0, y1)
+    screen_size()
+    screen_work_area()
+    theme_apply_dark([h = None], [bg = "#1e1e1e"], [fg = "#d4d4d4"])
+    theme_apply_light([h = None], [bg = "#ffffff"], [fg = "#000000"])
+    log_debug(msg, ...)
+    log_info(msg, ...)
+    log_warning(msg, ...)
+    log_error(msg, ...)
+    set_log_level(level)
+    destroy_all_children(h)
+    DROPPED_FILES(wid)                    ' Files dropped on a window since its last ON DROP firing
+    FOCUS(wid)
+    HOTKEY(combo, callback)               ' Register an application-wide keyboard shortcut, e.g. HOTKEY("CTRL+S", sub)
+    MARKDOWN_HTML(text)                   ' Convert a Markdown subset (headings, bold/italic, code, links,
+    COLOR_DIALOG([title = "Choose a colour"], [default = "#ffffff"]) ' Open a colour picker; returns '#rrggbb' or NULL on cancel
+
+
+EXAMPLE
+    btn.widget_disable()
+    btn.widget_tooltip("Click me")
+    lbl.widget_bgcolor("#eeeeee")
+    lbl.widget_font("Segoe UI", 12)
+    gui.bind_event(btn, "right_click", LAMBDA e: MSG("right click"))
+    HOTKEY("CTRL+G", LAMBDA: MSG("go"))
+    t = gui.call_later(1000, LAMBDA: gui.bell())
+--------------------------------------------------------------------------------
+12.3  Imperative layout
+--------------------------------------------------------------------------------
+
+SYNTAX
+    layout_add(sizer, widget, [padding = 5], [expand = True], [proportion = 0]) ' Add a widget or sub-sizer to a sizer; never raises on a cross-parent
+    layout_apply(parent)
+    layout_clear(sizer)
+    layout_column([parent = None], ..., [padding = 5], [expand = True])
+    layout_count(sizer)
+    layout_get(sizer, i)
+    layout_grid([parent = None], [rows = 1], [cols = 1])
+    layout_horizontal([parent = None])
+    layout_index_of(sizer, child)
+    layout_insert(sizer, index, child, [padding = 5], [expand = True], [proportion = 0])
+    layout_labeled_row(parent, label_text_, widget, [padding = 5], [expand = False]) ' A horizontal row: static text + widget, appended to parent's sizer
+    layout_remove(sizer, widget)
+    layout_replace(sizer, old, new)
+    layout_row([parent = None], ..., [padding = 5], [expand = False])
+    layout_set_top(parent, sizer)
+    layout_spacer(sizer, size)
+    layout_stretch_spacer(sizer, [proportion = 1])
+    layout_swap(sizer, i, j)
+    layout_vertical([parent = None])
+
+
+EXAMPLE
+    v = gui.layout_vertical(win)
+    row = gui.layout_horizontal()
+    gui.layout_add(v, lbl)
+    gui.layout_add(row, btn_ok)
+    gui.layout_add(row, btn_cancel)
+    gui.layout_add(v, row)
+    gui.layout_stretch_spacer(v, 1)
+    gui.layout_apply(win)
+--------------------------------------------------------------------------------
+12.4  Dialogs & prompts
+--------------------------------------------------------------------------------
+
+SYNTAX
+    openfile([title = "Open"], [filter_str = "All files|*.*"])
+    openfiles([title = "Open"], [filter_str = "All files|*.*"]) ' Multi-select file open dialog; returns a list of paths
+    savefile([title = "Save"], [filter_str = "All files|*.*"])
+    ask_input([title = "Input"], [text = ""])
+    ask_multiline([title = "Multiline"], [text = ""], [default = ""])
+    ask_number([title = "Number"], [text = ""], [default = 0], [min_val = None], [max_val = None])
+    ask_password([title = "Password"], [text = ""])
+    ask_yesno([title = "Question"], [text = ""])
+    ask_choice([title = "Choose"], [text = ""], [choices = None])
+    ask_color([title = "Choose Colour"], [default = "#ffffff"])
+    ask_date([title = "Date"])
+    ask_font([title = "Font"])
+    dialog_fit(h)
+
+
+EXAMPLE
+    path = OPENFILE("Open image", "Images|*.png;*.jpg|All files|*.*")
+    IF path != "" THEN
+        MSG("You chose: " + path)
+    END IF
+    IF ask_yesno("Confirm", "Delete the file?") == "yes" THEN
+        DELETE_FILE(path)
+    END IF
+    n = ask_number("How many copies?", "Count:", 1, 1, 99)
+--------------------------------------------------------------------------------
+12.5  Editor (Scintilla)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    editor_add_words(h, words)
+    editor_append_text(h, text)
+    editor_can_redo(h)
+    editor_can_undo(h)
+    editor_clear_all(h)
+    editor_clear_bookmarks(h)
+    editor_clear_breakpoints(h)
+    editor_clear_marks(h)
+    editor_convert_eols(h, mode)
+    editor_copy(h)
+    editor_count_matches(h, text, [match_case = False])
+    editor_cut(h)
+    editor_delete(h)                      ' Delete the selection if any, else the character after the cursor
+    editor_delete_line(h)
+    editor_duplicate_line(h)
+    editor_find(h, text, [match_case = False])
+    editor_fold_all(h)
+    editor_get_cursor(h)
+    editor_get_first_visible_line(h)
+    editor_get_keywords(h)
+    editor_get_line(h, line)
+    editor_get_line_count(h)
+    editor_get_modified(h)
+    editor_get_selected_or_word(h)        ' Return the selected text, or the word at the cursor if nothing selected
+    editor_get_selected_text(h)
+    editor_get_selection(h)
+    editor_get_text(h)
+    editor_get_zoom(h)
+    editor_goto_line(h, line)
+    editor_indent(h, [width = 4])
+    editor_insert_text(h, pos, text)
+    editor_mark_all(h, pattern, [case_insensitive = False]) ' Highlight every occurrence of pattern; returns the number marked
+    editor_move_line_down(h)
+    editor_move_line_up(h)
+    editor_on_change(h, cb)
+    editor_on_cursor(h, cb)
+    editor_paste(h)
+    editor_redo(h)
+    editor_replace_all(h, old_text, new_text, [match_case = False])
+    editor_reset_colors(h)
+    editor_scroll_to_line(h, line)
+    editor_select_all(h)
+    editor_select_all_text(h)
+    editor_set_autocomplete(h, words)
+    editor_set_bgcolor(h, color_hex)
+    editor_set_bookmark(h, [line = -1])
+    editor_set_breakpoint(h, [line = -1])
+    editor_set_caret_style(h, [style = "LINE"])
+    editor_set_current_line(h, [flag = True], [color = None]) ' Highlight the line the caret is on (ABASIC-style editing aid)
+    editor_set_eol_mode(h, mode)
+    editor_set_fgcolor(h, color_hex)
+    editor_set_folding(h, [flag = True])  ' Toggle a code-folding margin between the line numbers and the text
+    editor_set_font(h, face, [size = 12])
+    editor_set_keywords(h, keywords)
+    editor_set_language(h, lang)
+    editor_set_line_numbers(h, [flag = True])
+    editor_set_modified(h, [flag = True])
+    editor_set_readonly(h, [flag = True])
+    editor_set_selection(h, start, end)
+    editor_set_tab_width(h, n)
+    editor_set_text(h, text)
+    editor_set_theme(h, theme)
+    editor_set_use_tabs(h, [flag = True])
+    editor_set_wrap(h, [flag = True])
+    editor_set_zoom(h, zoom)
+    editor_show_autocomplete(h)
+    editor_to_lower(h)
+    editor_to_upper(h)
+    editor_toggle_fold(h, [line = None])
+    editor_undo(h)
+    editor_unfold_all(h)
+    editor_unindent(h, [width = 4])
+
+
+EXAMPLE
+    CREATE EDITOR ed
+        TEXT = "PRINT \"hello\"\nFOR i = 1, 3 DO\n    PRINT i\nEND FOR\n"
+        ROWS = 12
+    END CREATE
+    ed.SET_FONT("Courier New", 10)
+    ed.SET_LINE_NUMBERS(TRUE)
+    ed.SET_FOLDING(TRUE)
+    ed.SET_WRAP(FALSE)
+    n = ed.MARK_ALL("PRINT")
+    MSG(str(n) + " occurrences marked")
+--------------------------------------------------------------------------------
+12.6  Entry
+--------------------------------------------------------------------------------
+
+SYNTAX
+    entry_append(h, val)
+    entry_clear(h)
+    entry_font(h, name, size)
+    entry_get(h)
+    entry_on_change(h, cb)
+    entry_on_enter(h, cb)
+    entry_set(h, val)
+
+
+EXAMPLE
+    CREATE ENTRY name_box
+        PLACEHOLDER = "your name"
+        ON CHANGE DO
+            sb.TEXT = "typing: " + name_box.VALUE
+        END ON
+    END CREATE
+    name_box.entry_set("Ada")
+    MSG("Hello, " + name_box.entry_get())
+--------------------------------------------------------------------------------
+12.7  Textarea
+--------------------------------------------------------------------------------
+
+SYNTAX
+    textarea_append(h, val)
+    textarea_clear(h)
+    textarea_font(h, name, size)
+    textarea_get(h)
+    textarea_on_change(h, cb)
+    textarea_on_focus(h, cb)
+    textarea_set(h, val)
+
+
+EXAMPLE
+    CREATE TEXTAREA out
+        ROWS = 8
+    END CREATE
+    out.textarea_set("Log started\n")
+    out.textarea_append("line 2\n")
+    MSG(out.textarea_get())
+--------------------------------------------------------------------------------
+12.8  Richtext
+--------------------------------------------------------------------------------
+
+SYNTAX
+    richtext_align(h, align)
+    richtext_append(h, val)
+    richtext_bold(h)
+    richtext_clear(h)
+    richtext_clear_formatting(h)
+    richtext_color(h, fg_color, [bg_color = None])
+    richtext_font(h, face, size)
+    richtext_get_cursor(h)
+    richtext_get_text(h)
+    richtext_italic(h)
+    richtext_on_change(h, cb)
+    richtext_select_all(h)
+    richtext_set_cursor(h, pos)
+    richtext_set_text(h, val)
+    richtext_underline(h)
+
+
+EXAMPLE
+    CREATE RICHTEXT rtf
+        VALUE = "Hello"
+    END CREATE
+    rtf.richtext_append(" world")
+    rtf.richtext_bold()
+    rtf.richtext_color("#cc0000")
+--------------------------------------------------------------------------------
+12.9  Label
+--------------------------------------------------------------------------------
+
+SYNTAX
+    label_bold(h, [flag = True])
+    label_font(h, name, size)
+    label_italic(h, [flag = True])
+    label_on_click(h, cb)
+    label_on_double_click(h, cb)
+    label_on_focus(h, cb)
+    label_text(h, text)
+
+
+EXAMPLE
+    CREATE STATUS_LBL lbl
+        TEXT = "Ready"
+    END CREATE
+    lbl.label_text("Working...")
+    lbl.label_font("Segoe UI", 12)
+    lbl.label_bold(TRUE)
+    lbl.label_on_click(LAMBDA e: MSG("label clicked"))
+--------------------------------------------------------------------------------
+12.10  Buttons & checkboxes
+--------------------------------------------------------------------------------
+
+SYNTAX
+    button_on_click(h, cb)
+    button_text(h, text)
+    checkbox_get(h)
+    checkbox_set(h, val)
+    checkbox_on_click(h, cb)
+    radio_get(h)
+    radio_set(h, val)
+    radio_on_click(h, cb)
+
+
+EXAMPLE
+    CREATE BUTTON go_btn
+        TEXT = "Go"
+        ON CLICK DO
+            MSG("Go clicked")
+        END ON
+    END CREATE
+    CREATE CHECKBOX opt
+        TEXT = "Enable extras"
+    END CREATE
+    opt.checkbox_set(TRUE)
+    IF opt.checkbox_get() THEN
+        MSG("extras enabled")
+    END IF
+--------------------------------------------------------------------------------
+12.11  Choice & dropdown
+--------------------------------------------------------------------------------
+
+SYNTAX
+    choice_get(h)
+    choice_set(h, val)
+    choice_items(h)
+    choice_select_index(h, idx)
+    dropdown(parent, [items = None])
+    dropdown_add(h, item)
+    dropdown_get(h)
+    dropdown_set(h, val)
+    dropdown_items(h)
+    dropdown_selected_index(h)
+    dropdown_select_index(h, idx)
+    dropdown_on_select(h, cb)
+
+
+EXAMPLE
+    CREATE CHOICE shape_sel
+        ITEMS = ["circle", "square", "triangle"]
+    END CREATE
+    shape_sel.choice_select_index(1)
+    MSG(shape_sel.choice_get())
+
+    d = gui.dropdown(win, ["one", "two"])
+    d.dropdown_add("three")
+    d.dropdown_on_select(LAMBDA e: 0)
+--------------------------------------------------------------------------------
+12.12  Listbox
+--------------------------------------------------------------------------------
+
+SYNTAX
+    listbox_add(h, item)
+    listbox_clear(h)
+    listbox_get(h)
+    listbox_items(h)
+    listbox_on_double_click(h, cb)
+    listbox_on_select(h, cb)
+
+
+EXAMPLE
+    lb.listbox_add("first")
+    lb.listbox_add("second")
+    lb.listbox_on_select(LAMBDA e: MSG("picked: " + lb.listbox_get()))
+    lb.listbox_on_double_click(LAMBDA e: 0)
+--------------------------------------------------------------------------------
+12.13  Spinbox, slider, progress
+--------------------------------------------------------------------------------
+
+SYNTAX
+    spinbox_get(h)
+    spinbox_set(h, val)
+    spinbox_min(h, val)
+    spinbox_max(h, val)
+    spinbox_step(h, val)
+    spinbox_on_change(h, cb)
+    slider_get(h)
+    slider_set(h, val)
+    slider_min(h, val)
+    slider_max(h, val)
+    slider_on_change(h, cb)
+    progress_get(h)
+    progress_set(h, val)
+    progress_max(h, val)
+    progress_range(h, val)
+    progress_pulse(h)
+    progress_start_pulse(h, [interval_ms = 300])
+    progress_stop_pulse(h)
+    progress_is_indeterminate(h)
+    progress_indeterminate(h, [on = True])
+    progress_orientation(h, [vertical = True]) ' Recreate the gauge with the other orientation (wx.Gauge style is fixed
+
+
+EXAMPLE
+    sp.spinbox_set(7)
+    sp.spinbox_max(20)
+    sp.spinbox_on_change(LAMBDA e: 0)
+    sl.slider_set(60)
+    pg.progress_set(80)
+    pg.progress_start_pulse(200)
+    pg.progress_stop_pulse()
+--------------------------------------------------------------------------------
+12.14  Canvas
+--------------------------------------------------------------------------------
+
+SYNTAX
+    canvas_bgcolor(h, color)
+    canvas_circle(h, x, y, r, [color = "#000000"])
+    canvas_clear(h)
+    canvas_clear_rect(h, x, y, w_, h_)
+    canvas_font(h, name, size)
+    canvas_image(h, x, y, filepath)
+    canvas_line(h, x1, y1, x2, y2, [color = "#000000"])
+    canvas_line_width(h, width)           ' Set the default pen width used by subsequent canvas draw calls
+    canvas_on_click(h, cb)
+    canvas_on_double_click(h, cb)
+    canvas_on_move(h, cb)
+    canvas_on_right_click(h, cb)
+    canvas_oval(h, x1, y1, x2, y2, [color = "#000000"])
+    canvas_polygon(h, points, [fill = None], [outline = "#000000"])
+    canvas_rect(h, x, y, w_, h_, [color = "#000000"])
+    canvas_text(h, x, y, text, [color = "#000000"])
+
+
+EXAMPLE
+    cv.canvas_bgcolor("#ffffff")
+    cv.canvas_rect(10, 10, 100, 60, "#4477aa")
+    cv.canvas_circle(140, 40, 20, "#aa4444")
+    cv.canvas_line(10, 10, 110, 70, "#222222")
+    cv.canvas_text(14, 90, "drawn on the canvas", "#444444")
+--------------------------------------------------------------------------------
+12.15  Image
+--------------------------------------------------------------------------------
+
+SYNTAX
+    image_clear(h)
+    image_fit(h)                          ' Scale the bitmap to fit the widget's current client size (keep ratio)
+    image_flip_horizontal(h)
+    image_flip_vertical(h)
+    image_height(h)
+    image_load(h, filepath, [width = None], [height = None], [fit = "none"])
+    image_on_click(h, cb)
+    image_rotate(h, degrees)
+    image_save(h, path)
+    image_scale_to_height(h, height)
+    image_scale_to_width(h, width)
+    image_set_opacity(h, alpha)
+    image_size(h)
+    image_width(h)
+
+
+EXAMPLE
+    img.image_load("photo.png", 200, 150)
+    img.image_rotate(90)
+    img.image_fit()
+    img.image_save("photo_rot.png")
+--------------------------------------------------------------------------------
+12.16  Table (ListCtrl)
+--------------------------------------------------------------------------------
+
+SYNTAX
+    table_add_row(h, values)
+    table_autosize(h)
+    table_clear(h)
+    table_column_count(h)
+    table_column_width(h, col, width)
+    table_columns(h, columns)
+    table_deselect_all(h)
+    table_ensure_visible(h, row)
+    table_get(h, row, col)
+    table_get_row(h, row)
+    table_on_column_click(h, cb)
+    table_on_double_click(h, cb)
+    table_on_right_click(h, cb)
+    table_on_select(h, cb)
+    table_remove_row(h, row)
+    table_row_count(h)
+    table_rows(h)
+    table_select(h, row, [on = True])
+    table_select_all(h)
+    table_selected(h)
+    table_set(h, row, col, value)
+    table_set_row_bg(h, row, color)
+    table_set_row_fg(h, row, color)
+    table_sort(h, col, [descending = False])
+    table_update_row(h, row, values)
+
+
+EXAMPLE
+    tb.table_columns(["Name", "Age"])
+    tb.table_add_row(["Ada", 36])
+    tb.table_add_row(["Alan", 41])
+    tb.table_autosize()
+    tb.table_on_select(LAMBDA e: 0)
+    MSG(tb.table_get(0, 0))
+--------------------------------------------------------------------------------
+12.17  Tree & file tree
+--------------------------------------------------------------------------------
+
+SYNTAX
+    tree_add(h, text, [parent_key = None])
+    tree_text(h, key)
+    tree_get_text(h, key)
+    tree_set_data(h, key, data)
+    tree_get_data(h, key)
+    tree_selected(h)
+    tree_select(h, key)
+    tree_select_all(h)
+    tree_expand(h, [key = None])
+    tree_expand_all(h)
+    tree_collapse(h, [key = None])
+    tree_collapse_all(h)
+    tree_remove(h, key)
+    tree_children(h, [key = None])
+    tree_parent(h, key)
+    tree_count(h)
+    tree_ensure_visible(h, key)
+    tree_on_select(h, cb)
+    tree_on_double_click(h, cb)
+    tree_on_right_click(h, cb)
+    tree_on_expand(h, cb)
+    tree_clear(h)
+    file_tree(parent, [callback_on_activate = None])
+    file_tree_populate(h, root_path)
+    file_tree_get_path(h, item)
+
+
+EXAMPLE
+    root = tr.tree_add("Root")
+    kid = tr.tree_add("Child", root)
+    tr.tree_expand(root)
+    tr.tree_on_select(LAMBDA e: 0)
+
+    ft = gui.file_tree(win)
+    ft.file_tree_populate(".")
+--------------------------------------------------------------------------------
+12.18  Datagrid
+--------------------------------------------------------------------------------
+
+SYNTAX
+    datagrid_append_cols(h, [count = 1])
+    datagrid_append_rows(h, [count = 1])
+    datagrid_get_all_data(h)
+    datagrid_get_cell(h, row, col)
+    datagrid_get_col_label(h, col)
+    datagrid_get_formula(h, row, col)
+    datagrid_get_selection(h)
+    datagrid_load_csv(h, filepath, [delimiter = ","], [has_header = True])
+    datagrid_on_cell_change(h, cb)
+    datagrid_on_cell_select(h, cb)
+    datagrid_recalculate(h)
+    datagrid_save_csv(h, filepath, [delimiter = ","], [include_header = True])
+    datagrid_select_cell(h, row, col)
+    datagrid_set_all_data(h, data, [has_header = False])
+    datagrid_set_cell(h, row, col, value)
+    datagrid_set_col_count(h, count)
+    datagrid_set_col_label(h, col, label)
+    datagrid_set_col_width(h, col, width)
+    datagrid_set_formula(h, row, col, formula)
+    datagrid_set_row_count(h, count)
+
+
+EXAMPLE
+    dg.datagrid_set_col_count(2)
+    dg.datagrid_set_col_label(0, "Name")
+    dg.datagrid_set_col_label(1, "Age")
+    dg.datagrid_set_cell(1, 0, "Ada")
+    dg.datagrid_set_cell(1, 1, 36)
+    dg.datagrid_on_cell_change(LAMBDA e: 0)
+    dg.datagrid_save_csv("people.csv")
+--------------------------------------------------------------------------------
+12.19  Notebook tabs
+--------------------------------------------------------------------------------
+
+SYNTAX
+    tabs_add(h, title)
+    tabs_add_editor(h, title)             ' Add a NOTEBOOK page holding a full-size EDITOR (Scintilla, or a plain
+    tabs_count(h)
+    tabs_enable_page(h, idx, [flag = True])
+    tabs_find(h, title)
+    tabs_first(h)
+    tabs_last(h)
+    tabs_next(h)
+    tabs_on_change(h, cb)
+    tabs_on_page_close(h, cb)             ' Close-attempt handler.  Plain wx.Notebook has no per-page close, so this
+    tabs_page(h, idx)
+    tabs_page_title(h, idx)
+    tabs_prev(h)
+    tabs_remove(h, idx)
+    tabs_remove_all(h)
+    tabs_select(h, idx)
+    tabs_select_title(h, title)
+    tabs_selected(h)
+    tabs_set_title(h, idx, title)
+
+
+EXAMPLE
+    nb.tabs_add("Info")
+    nb.tabs_add_editor("Notes")
+    nb.tabs_select_title("Settings")
+    MSG(str(nb.tabs_count()) + " pages")
+    nb.tabs_on_change(LAMBDA idx: 0)
+--------------------------------------------------------------------------------
+12.20  Menus
+--------------------------------------------------------------------------------
+
+SYNTAX
+    menubar(owner)
+    menubar_add(h, menu, title)
+    menubar_find(h, title)
+    menubar_enable(h, title, [on = True])
+    menubar_remove(h, title)
+    menubar_clear(h)
+    menu()
+    menu_add(h, label, [callback = None], [id = None], [accel = None])
+    menu_add_separator(h)
+    menu_add_submenu(h, label, submenu)
+    menu_add_checkbox(h, label, [checked = False], [callback = None])
+    menu_add_radio(h, label, [group_items = None], [callback = None])
+    menu_item_check(h, item, [on = True])
+    menu_item_is_checked(h, item)
+    menu_item_enable(h, item, [on = True])
+    menu_item_disable(h, item)
+    menu_item_is_enabled(h, item)
+    menu_item_text(h, item, [text = None])
+    menu_item_get_text(h, item)
+    menu_item_id(h, item)
+    menu_remove(h, item)
+    menu_clear(h)
+
+
+EXAMPLE
+    mb = gui.menubar(win)
+    mfile = gui.menu()
+    gui.menu_add(mfile, "Open", do_open, "CTRL+O")
+    gui.menu_add_separator(mfile)
+    gui.menu_add(mfile, "Quit", LAMBDA: gui.quit())
+    gui.menubar_add(mb, mfile, "File")
+--------------------------------------------------------------------------------
+12.21  Toolbar
+--------------------------------------------------------------------------------
+
+SYNTAX
+    toolbar_add_button(h, label, [callback = None], [bitmap = None], [icon = None])
+    toolbar_add_control(h, widget)
+    toolbar_add_separator(h)
+    toolbar_add_toggle(h, label, [callback = None], [icon = None])
+    toolbar_icon(name, [size = 16])       ' A small named toolbar glyph (see the icon catalog below)
+
+ICON NAMES (declarative ICON = "name", or gui.toolbar_icon(name); wx built-in stock bitmaps via wx.ArtProvider, drawn-glyph fallback; catalog in assets/ICONS.md)
+    new, open, save, find, goto, refresh, check, run, stop, help,
+    undo, redo, back, forward, home, plus, minus, info, warning, error,
+    print, copy, cut, paste, up, down, left, right, exit, wrap
+    aliases: rescan -> refresh, search -> find, contents -> home
+    unknown names fall back to a neutral placeholder glyph
+
+EXAMPLE
+    tb = gui.toolbar(win)
+    tb.toolbar_add_button("New", do_new, gui.toolbar_icon("new"))
+    tb.toolbar_add_toggle("Bold", LAMBDA: 0)
+    tb.toolbar_add_separator()
+--------------------------------------------------------------------------------
+12.22  Status bar
+--------------------------------------------------------------------------------
+
+SYNTAX
+    statusbar_clear(h)
+    statusbar_get_fields(h)
+    statusbar_get_text(h, [field = 0])
+    statusbar_get_widths(h)
+    statusbar_on_click(h, cb)
+    statusbar_set_fields(h, num)
+    statusbar_set_style(h, styles)
+    statusbar_set_text(h, text, [field = 0])
+    statusbar_set_text_color(h, color, [field = 0])
+    statusbar_set_widths(h, widths)
+
+
+EXAMPLE
+    sb = gui.statusbar(win, 2)
+    sb.statusbar_set_text("Ready", 0)
+    sb.statusbar_set_text("Ln 1, Col 1", 1)
+    sb.statusbar_set_widths([-1, 120])
+--------------------------------------------------------------------------------
+12.23  Splitter
+--------------------------------------------------------------------------------
+
+SYNTAX
+    splitter_get_min_size(h)
+    splitter_get_position(h)
+    splitter_get_sash_gravity(h)
+    splitter_is_split(h)
+    splitter_min_size(h, px)
+    splitter_on_sash_change(h, cb)
+    splitter_sash_gravity(h, gravity)
+    splitter_set_sash(h, px)
+    splitter_split_horizontal(h, left_widget, right_widget, [sash = 0])
+    splitter_split_vertical(h, top_widget, bottom_widget, [sash = 0])
+    splitter_unsplit(h)
+
+
+EXAMPLE
+    sp = gui.splitter(win, "horizontal")
+    left = gui.panel(sp)
+    right = gui.panel(sp)
+    sp.splitter_split_horizontal(left, right, 200)
+    sp.splitter_sash_gravity(0.3)
+    MSG(str(sp.splitter_get_position()))
+--------------------------------------------------------------------------------
+12.24  Scrolling
+--------------------------------------------------------------------------------
+
+SYNTAX
+    scrollarea(parent, [scroll_x = True], [scroll_y = True])
+    scrollarea_vertical(h, [rate = 15])
+    scrollarea_horizontal(h, [rate = 15])
+    scrollarea_fit_inside(h)
+    scrollarea_set_scroll_rate(h, x_rate, y_rate)
+    scrollarea_get_virtual_size(h)
+    scrollarea_set_virtual_size(h, width, height)
+    scrollarea_get_view_start(h)
+    scrollarea_scroll_to(h, x, y)
+    scrollarea_scroll_by(h, dx, dy)
+    scrollarea_scroll_top(h)
+    scrollarea_scroll_bottom(h)
+    scrollpanel(parent, [scroll_x = True], [scroll_y = True])
+    scrollpanel_fit(h)
+    scrollpanel_layout(h, sizer)
+    scrollpanel_scroll_to(h, x, y)
+    scrollpanel_scroll_top(h)
+    scrollpanel_scroll_bottom(h)
+    scrollpanel_scroll_to_widget(h, child)
+    scroll_page(parent, [header_widget = None]) ' Build a browser-style fixed-header + scroll body.  Returns a dict
+
+
+EXAMPLE
+    sa = gui.scrollarea(win, TRUE, TRUE)
+    gui.label(sa, "lots of content here")
+    sa.scrollarea_set_virtual_size(600, 1200)
+    sa.scrollarea_scroll_top()
+--------------------------------------------------------------------------------
+12.25  Webview
+--------------------------------------------------------------------------------
+
+SYNTAX
+    webview_available()
+    webview_back(h)
+    webview_can_go_back(h)
+    webview_can_go_forward(h)
+    webview_clear_cache(h)
+    webview_find(h, text, [flags = 0])
+    webview_forward(h)
+    webview_get_status(h)
+    webview_get_title(h)
+    webview_get_url(h)
+    webview_get_zoom(h)
+    webview_is_editable(h)
+    webview_load_html(h, html, [base_url = ""])
+    webview_load_url(h, url)
+    webview_on_error(h, cb)
+    webview_on_loaded(h, cb)
+    webview_on_navigating(h, cb)
+    webview_on_new_window(h, cb)
+    webview_on_script_message(h, cb)
+    webview_on_status(h, cb)
+    webview_on_title(h, cb)
+    webview_print(h)
+    webview_reload(h)
+    webview_route_scheme(h, scheme, cb)   ' Intercept in-page navigations to a custom scheme (e.g. "help://") in
+    webview_run_script(h, script)
+    webview_run_script_async(h, script, [callback = None])
+    webview_set_editable(h, [flag = True])
+    webview_set_user_agent(h, user_agent)
+    webview_set_zoom(h, zoom)
+    webview_stop(h)
+
+
+EXAMPLE
+    wv.webview_load_html("<h1>Hello</h1>")
+    wv.webview_load_url("https://example.com")
+    wv.webview_set_zoom(1.25)
+    MSG(wv.webview_get_url())
+--------------------------------------------------------------------------------
+12.26  Clipboard
+--------------------------------------------------------------------------------
+
+SYNTAX
+    clipboard_clear()
+    clipboard_get_text()
+    clipboard_set_text(text)
+
+
+EXAMPLE
+    gui.clipboard_set_text("copied!")
+    MSG(gui.clipboard_get_text())
+--------------------------------------------------------------------------------
+12.27  Message boxes
+--------------------------------------------------------------------------------
+
+SYNTAX
+    MSG(text, [title = ""])
+    ASK(text, [title = ""])
+    ERROR(text, [title = ""])
+    INPUT(text, [title = ""], [default = ""])
+    message([title = "Message"], [text = ""])
+    info([title = "Information"], [text = ""])
+    warning([title = "Warning"], [text = ""])
+    error([title = "Error"], [text = ""])
+    confirm([title = "Confirm"], [text = ""])
+    notify(title, [text = ""], [timeout = 5])
+    toast(title, [text = ""], [timeout = 5])
+    folder([title = "Folder"])
+    app_about()
+    message_custom(title, text, [buttons = None], [icon = "info"]) ' Message box with custom buttons; returns the index of the pressed button
+
+
+EXAMPLE
+    MSG("Saved!", "Info")
+    IF ASK("Overwrite the file?") THEN
+        SAVEFILE("Save as")
+    END IF
+    name = INPUT("File name:", "Save")
+    IF name != "" THEN
+        ERROR("Could not open " + name)
+    END IF
+--------------------------------------------------------------------------------
+12.28  Pickers: date, time, calendar & toggle button
+--------------------------------------------------------------------------------
+
+SYNTAX
+    (declarative)  CREATE DATEPICKER name ... END CREATE
+    (declarative)  CREATE TIMEPICKER name ... END CREATE
+    (declarative)  CREATE CALENDAR name ... END CREATE
+    (declarative)  CREATE TOGGLEBUTTON name ... END CREATE
+    name.VALUE                       ' DATEPICKER: "YYYY-MM-DD" string; TIMEPICKER: "HH:MM" string;
+                                     ' CALENDAR: "YYYY-MM-DD" string; TOGGLEBUTTON: TRUE/FALSE
+    name.TEXT = "label"              ' TOGGLEBUTTON caption (read + write)
+    ON CHANGE DO ... END ON          ' fires on date/time/selection change (TIMEPICKER, CALENDAR, TOGGLEBUTTON)
+    ON CLICK DO ... END ON           ' TOGGLEBUTTON click (also fires CHANGE)
+    gui.bind_event(name, "CHANGE", cb) ' bind from imperative code
+
+NOTES
+    TIMEPICKER accepts "HH:MM" or "HH:MM:SS" on set and returns "HH:MM".
+    CALENDAR accepts "YYYY-MM-DD" on set and returns "YYYY-MM-DD".
+    CALENDAR grows with its container (it is a tall widget like LISTBOX).
+    If the running wx build lacks wx.adv.TimePickerCtrl, TIMEPICKER falls back
+    to a plain text entry (the VALUE stays a "HH:MM" string).
+
+
+EXAMPLE
+    CREATE TIMEPICKER wake
+        VALUE = "07:30"
+    END CREATE
+    CREATE CALENDAR cal
+        VALUE = "2026-01-15"
+    END CREATE
+    CREATE TOGGLEBUTTON tog
+        TEXT = "Enabled"
+    END CREATE
+    SHOW w
+    RUN
+    MSG(wake.VALUE + " on " + cal.VALUE)
+--------------------------------------------------------------------------------
+12.29  Common dialogs
+--------------------------------------------------------------------------------
+
+SYNTAX
+    MSG(text, [title = ""])               ' information box
+    ASK(text, [title = ""])               ' OK / Cancel question box
+    YES_NO(title, text)                   ' returns "yes" / "no" / "cancel"
+    INPUT(text, [title = ""], [default = ""]) ' single-line text entry
+    ASK_INPUT(title, text, [default = ""])
+    MULTILINE_INPUT(title, text, [default = ""])
+    PASSWORD_INPUT(title, text)
+    NUMBER_INPUT(title, text, [default = 0], [min = None], [max = None])
+    CHOICE_DIALOG(title, text, choices)   ' returns the selected string
+    DATE_DIALOG(title)                    ' returns "YYYY-MM-DD" or ""
+    COLOR_DIALOG([title], [default = "#ffffff"]) ' returns "#rrggbb" or ""
+    FONT_DIALOG([title], [default = "Name,size"]) ' returns {name, size, bold, italic, underline} or NULL
+    OPENFILE([title], [filter = "All files|*.*"]) ' returns the chosen path or ""
+    SAVEFILE([title], [filter = "All files|*.*"])
+    DIR_DIALOG(title, [start_path = ""])  ' folder chooser; returns the path or ""
+
+NOTES
+    Dialog functions are blocking: they return only after the user closes the
+    dialog.  Cancel returns the documented empty value ("" / NULL / "cancel").
+    FONT_DIALOG's result is a dict with the keys name, size, bold, italic and
+    underline; DIR_DIALOG accepts an optional starting folder.
+
+EXAMPLE
+    folder_path = DIR_DIALOG("Choose project folder")
+    fd = FONT_DIALOG("Editor font", "Consolas,12")
+    IF fd != NULL THEN
+        MSG(fd["name"] + " at " + str(fd["size"]))
+    END IF
+    IF YES_NO("Confirm", "Save changes?") == "yes" THEN
+        SAVEFILE("Save as")
+    END IF
 
 ================================================================================
 END OF REFERENCE

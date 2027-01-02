@@ -1,0 +1,652 @@
+# =============================================================================
+# demogui.txt  —  PyBASIC dialect demo for the refactored gui.py
+# =============================================================================
+# A single-window notebook app written entirely in the declarative GUI
+# dialect: every widget, every piece of data (menu items, table rows, tree
+# nodes, grid cells/formulas) and the lifecycle (SHOW / RUN) is expressed with
+# CREATE / SET / ADD / ON.  All access is through the three preferred shapes —
+# handle properties (name_box.VALUE), handle methods (web.LOAD_URL(...)) and
+# no-prefix builtins (MSG, CLOSE, CURRENT_DIRECTORY) — never gui.fn(handle, ...).
+#
+# Widget coverage across the six tabs + chrome:
+#   chrome:   MENUBAR, MENU, TOOLBAR (buttons + separator + SEARCH control)
+#   inputs:   LABEL, ENTRY, TEXTAREA, SPINBOX, SLIDER, PROGRESS, CHECKBOX,
+#             RADIO, COMBOBOX, CHOICE, DATEPICKER, BUTTON
+#   lists:    LISTBOX, TABLE, TREEVIEW
+#   canvas:   CANVAS
+#   rich:     EDITOR (Scintilla), RICHTEXT, DATAGRID (with =SUM formulas)
+#   layout:   SPLITTER, PANEL, GROUPBOX, FORM, GRID, SCROLLFRAME, SEPARATOR,
+#             SPACER, NOTEBOOK + TAB
+#   more:     HYPERLINK, SEARCH, FILETREE, DIALOG, WEBVIEW, IMAGE*
+#   window:   WINDOW, STATUS_BAR
+# (*IMAGE needs an existing picture file; add SOURCE = "path.png" to try it.)
+#
+# Parentage is by NESTING (CREATE blocks nest inside their container).
+#
+# Run with:   python gui.py examples/demogui.txt
+# (requires wxPython; on Linux also needs the wx/gtk runtime + a display.)
+# =============================================================================
+
+IMPORT gui
+
+# =============================================================================
+#  Window tree  (parentage is by nesting; data is set as properties)
+# =============================================================================
+CREATE WINDOW main
+    TITLE = "gui.py Demo — DPI-aware wxPython"
+    WIDTH = 720
+    HEIGHT = 520
+
+    # ---- menu bar with two menus; items are declared via ITEMS ----
+    CREATE MENUBAR mb
+        CREATE MENU mfile
+            TITLE = "File"
+            ITEMS = [["Quit", on_quit]]
+        END CREATE
+        CREATE MENU mhelp
+            TITLE = "Help"
+            ITEMS = [["About", on_about]]
+        END CREATE
+    END CREATE
+
+    # ---- toolbar: declared buttons + separator + a live SEARCH control ----
+    CREATE TOOLBAR tb
+        CREATE BUTTON tb_new
+            ICON = "new"
+            TEXT = "Clear"
+            ON CLICK DO
+                on_clear()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_about
+            ICON = "help"
+            TEXT = "About"
+            ON CLICK DO
+                on_about()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tb_sep
+        END CREATE
+        CREATE SEARCH tb_search
+            WIDTH = 150
+            ON CHANGE DO
+                on_search()
+            END ON
+        END CREATE
+    END CREATE
+
+    # ---- layout root ----
+    CREATE VBOX root
+        PADDING = 1
+        SPACING = 1
+
+        CREATE NOTEBOOK tabs
+
+            # ---- Tab 1: inputs ----
+            CREATE TAB t_inputs
+                TITLE = "Inputs"
+                CREATE VBOX v1
+                    PADDING = 5
+                    SPACING = 5
+
+                    CREATE LABEL heading
+                        TEXT = "Input widgets"
+                        FONT = "Segoe UI 16 bold"
+                    END CREATE
+
+                    CREATE HBOX r_name
+                        SPACING = 1
+                        CREATE LABEL l_name
+                            TEXT = "Name:"
+                        END CREATE
+                        CREATE ENTRY name_box
+                            PLACEHOLDER = "your name"
+                            VALUE = "Ada"
+                        END CREATE
+                    END CREATE
+
+                    CREATE TEXTAREA bio
+                        VALUE = "Lovelace, mathematician."
+                        ROWS = 10
+                    END CREATE
+
+                    CREATE HBOX r_age
+                        SPACING = 8
+                        CREATE LABEL l_age
+                            TEXT = "Age:"
+                        END CREATE
+                        CREATE SPINBOX age_box
+                            MIN = 0
+                            MAX = 120
+                            STEP = 1
+                            VALUE = 36
+                        END CREATE
+                    END CREATE
+
+                    CREATE HBOX r_vol
+                        SPACING = 8
+                        CREATE LABEL l_vol
+                            TEXT = "Volume:"
+                        END CREATE
+                        CREATE SLIDER vol
+                            MIN = 0
+                            MAX = 100
+                            VALUE = 50
+                            ON CHANGE DO
+                                on_vol_change()
+                            END ON
+                        END CREATE
+                        CREATE LABEL sval
+                            TEXT = "Vol: 50"
+                        END CREATE
+                    END CREATE
+
+                    CREATE PROGRESS prog
+                        VALUE = 50
+                        MAX = 100
+                    END CREATE
+
+                    CREATE HBOX r_checks
+                        SPACING = 12
+                        CREATE CHECKBOX bold
+                            TEXT = "Bold"
+                            CHECKED = TRUE
+                        END CREATE
+                        CREATE RADIO opt1
+                            TEXT = "Option A"
+                            CHECKED = TRUE
+                        END CREATE
+                        CREATE RADIO opt2
+                            TEXT = "Option B"
+                        END CREATE
+                    END CREATE
+
+                    CREATE HBOX r_pick
+                        SPACING = 8
+                        CREATE LABEL l_pick
+                            TEXT = "Color:"
+                        END CREATE
+                        CREATE COMBOBOX pick
+                            ITEMS = ["red", "green", "blue", "gold"]
+                            SEL = 0
+                            ON SELECT DO
+                                on_pick_select()
+                            END ON
+                        END CREATE
+                    END CREATE
+
+                    CREATE HBOX r_shape
+                        SPACING = 8
+                        CREATE LABEL l_shape
+                            TEXT = "Shape:"
+                        END CREATE
+                        CREATE CHOICE shape_sel
+                            ITEMS = ["circle", "square", "triangle"]
+                            SEL = 0
+                        END CREATE
+                        CREATE DATEPICKER dob
+                        END CREATE
+                        CREATE TIMEPICKER wake
+                            VALUE = "07:30"
+                        END CREATE
+                        CREATE CALENDAR cal
+                            VALUE = "2026-01-15"
+                        END CREATE
+                        CREATE TOGGLEBUTTON tog
+                            TEXT = "Toggle me"
+                        END CREATE
+                    END CREATE
+
+                    CREATE HBOX r_btns
+                        SPACING = 8
+                        CREATE BUTTON show_btn
+                            TEXT = "Show values"
+                            ON CLICK DO
+                                on_show_inputs()
+                            END ON
+                        END CREATE
+                        CREATE BUTTON clear_btn
+                            TEXT = "Clear"
+                            ON CLICK DO
+                                on_clear()
+                            END ON
+                        END CREATE
+                    END CREATE
+
+                END CREATE
+            END CREATE
+
+            # ---- Tab 2: lists ----
+            CREATE TAB t_lists
+                TITLE = "Lists"
+                CREATE HBOX v2
+                    SPACING = 10
+                    PADDING = 10
+
+                    CREATE VBOX col_lb
+                        SPACING = 6
+                        CREATE LABEL l_lb
+                            TEXT = "Listbox (ON SELECT)"
+                        END CREATE
+                        CREATE LISTBOX fruits
+                            ITEMS = ["apple", "banana", "cherry", "date", "elderberry"]
+                            ON SELECT DO
+                                on_fruit_select()
+                            END ON
+                        END CREATE
+                    END CREATE
+
+                    CREATE VBOX col_table
+                        SPACING = 6
+                        CREATE LABEL l_table
+                            TEXT = "Table (ListCtrl)"
+                        END CREATE
+                        CREATE TABLE people
+                            COLUMNS = ["Name", "Age"]
+                            ROWS = [["Ada", 36], ["Alan", 41], ["Grace", 85]]
+                        END CREATE
+                        CREATE BUTTON add_row
+                            TEXT = "Add row"
+                            ON CLICK DO
+                                on_add_row()
+                            END ON
+                        END CREATE
+                    END CREATE
+
+                    CREATE VBOX col_tree
+                        SPACING = 6
+                        CREATE LABEL l_tree
+                            TEXT = "Tree"
+                        END CREATE
+                        CREATE TREEVIEW tree
+                            NODES = [["Languages", ["Python", ["scrolled"]], "PyBASIC"]]
+                        END CREATE
+                    END CREATE
+
+                END CREATE
+            END CREATE
+
+            # ---- Tab 3: canvas ----
+            CREATE TAB t_canvas
+                TITLE = "Canvas"
+                CREATE VBOX v3
+                    PADDING = 10
+                    SPACING = 8
+
+                    CREATE LABEL l_cv
+                        TEXT = "Click the canvas to drop a dot, or press Draw scene."
+                    END CREATE
+
+                    CREATE CANVAS cv
+                        WIDTH = 400
+                        HEIGHT = 200
+                        ON CLICK_AT DO
+                            on_canvas_click(x, y)
+                        END ON
+                    END CREATE
+
+                    CREATE HBOX r_cvbtns
+                        SPACING = 8
+                        CREATE BUTTON draw_btn
+                            TEXT = "Draw scene"
+                            ON CLICK DO
+                                on_draw_scene()
+                            END ON
+                        END CREATE
+                        CREATE BUTTON clear_cv
+                            TEXT = "Clear"
+                            ON CLICK DO
+                                on_clear_canvas()
+                            END ON
+                        END CREATE
+                    END CREATE
+
+                END CREATE
+            END CREATE
+
+            # ---- Tab 4: rich text + grid ----
+            CREATE TAB t_rich
+                TITLE = "Rich"
+                CREATE VBOX v4
+                    PADDING = 10
+                    SPACING = 8
+
+                    CREATE LABEL l_code
+                        TEXT = "Editor (Scintilla, Python lexer)"
+                    END CREATE
+                    CREATE EDITOR code
+                        TEXT = "def greet(name):" + chr(10) + "    print('hi', name)" + chr(10) + chr(10) + "greet('world')"
+                        ROWS = 6
+                    END CREATE
+
+                    CREATE LABEL l_note
+                        TEXT = "Rich text"
+                    END CREATE
+                    CREATE RICHTEXT note
+                        VALUE = "Select some text and press Bold to format it."
+                        ROWS = 4
+                    END CREATE
+                    CREATE BUTTON bold_btn
+                        TEXT = "Bold selection"
+                        ON CLICK DO
+                            on_bold_note()
+                        END ON
+                    END CREATE
+
+                    CREATE LABEL l_grid
+                        TEXT = "Data grid (with =SUM formula)"
+                    END CREATE
+                    CREATE DATAGRID grid
+                        CELLS = [["Item", "Qty", "Price"], ["Widget", 3, 9.5], ["Gadget", 2, 12.75]]
+                        FORMULAS = [[3, 0, "Total"], [3, 1, "=SUM(B2:B3)"], [3, 2, "=SUM(C2:C3)"]]
+                    END CREATE
+
+                END CREATE
+            END CREATE
+
+            # ---- Tab 5: layout containers ----
+            CREATE TAB t_layout
+                TITLE = "Layout"
+                CREATE VBOX v5
+                    PADDING = 8
+                    SPACING = 8
+
+                    CREATE SPLITTER sp
+                        SPLIT = "horizontal"
+                        SASH = 200
+                        GRAVITY = 0.0
+                        CREATE PANEL sp_left
+                            CREATE VBOX spl
+                                CREATE LABEL l_split
+                                    TEXT = "SPLITTER pane 1 (fixed width)"
+                                END CREATE
+                                CREATE LISTBOX split_list
+                                    ITEMS = ["splitter", "groupbox", "form", "grid", "scrollframe"]
+                                END CREATE
+                            END CREATE
+                        END CREATE
+                        CREATE PANEL sp_right
+                            CREATE VBOX spr
+                                CREATE LABEL l_split2
+                                    TEXT = "SPLITTER pane 2 — drag the sash"
+                                END CREATE
+                            END CREATE
+                        END CREATE
+                    END CREATE
+
+                    CREATE GROUPBOX grp
+                        TITLE = "GROUPBOX + FORM (label/field pairs)"
+                        CREATE FORM fm
+                            CREATE LABEL f_user
+                                TEXT = "User:"
+                            END CREATE
+                            CREATE ENTRY f_user_e
+                                TEXT = "ada"
+                            END CREATE
+                            CREATE LABEL f_host
+                                TEXT = "Host:"
+                            END CREATE
+                            CREATE ENTRY f_host_e
+                                TEXT = "localhost"
+                            END CREATE
+                        END CREATE
+                    END CREATE
+
+                    CREATE HBOX r_grid
+                        CREATE GRID gb
+                            SPACING = 6
+                            CREATE BUTTON g_a
+                                TEXT = "1,1"
+                                ROW = 1
+                                COL = 1
+                            END CREATE
+                            CREATE BUTTON g_b
+                                TEXT = "1,2"
+                                ROW = 1
+                                COL = 2
+                            END CREATE
+                            CREATE BUTTON g_c
+                                TEXT = "2,1"
+                                ROW = 2
+                                COL = 1
+                            END CREATE
+                            CREATE BUTTON g_d
+                                TEXT = "2,2 (spans)"
+                                ROW = 2
+                                COL = 2
+                            END CREATE
+                        END CREATE
+                    END CREATE
+
+                    CREATE SCROLLFRAME scroll
+                        HEIGHT = 70
+                        CREATE VBOX scv
+                            CREATE LABEL sc1
+                                TEXT = "SCROLLFRAME line 1 — scroll me"
+                            END CREATE
+                            CREATE LABEL sc2
+                                TEXT = "SCROLLFRAME line 2"
+                            END CREATE
+                            CREATE LABEL sc3
+                                TEXT = "SCROLLFRAME line 3"
+                            END CREATE
+                            CREATE LABEL sc4
+                                TEXT = "SCROLLFRAME line 4"
+                            END CREATE
+                        END CREATE
+                    END CREATE
+
+                    CREATE SEPARATOR sep1
+                    END CREATE
+                    CREATE SPACER space1
+                        HEIGHT = 6
+                    END CREATE
+                END CREATE
+            END CREATE
+
+            # ---- Tab 6: more widgets + web ----
+            CREATE TAB t_more
+                TITLE = "More"
+                CREATE VBOX v6
+                    PADDING = 8
+                    SPACING = 8
+
+                    CREATE HYPERLINK link
+                        TEXT = "mistral.ai"
+                        URL = "https://mistral.ai"
+                    END CREATE
+
+                    CREATE SEARCH search2
+                        TEXT = ""
+                        ON CHANGE DO
+                            on_search()
+                        END ON
+                    END CREATE
+
+                    CREATE FILETREE ft
+                        PATH = CURRENT_DIRECTORY()
+                    END CREATE
+
+                    CREATE BUTTON dlg_btn
+                        TEXT = "Open a DIALOG"
+                        ON CLICK DO
+                            on_dialog()
+                        END ON
+                    END CREATE
+
+                    CREATE LABEL l_web
+                        TEXT = "WEBVIEW (real wxPython only)"
+                    END CREATE
+                    CREATE HBOX r_web
+                        CREATE ENTRY url_box
+                            TEXT = "https://mistral.ai"
+                            WEIGHT = 1
+                        END CREATE
+                        CREATE BUTTON go_btn
+                            TEXT = "Go"
+                            ON CLICK DO
+                                on_web_go()
+                            END ON
+                        END CREATE
+                        CREATE BUTTON home_btn
+                            ICON = "home"
+                            TEXT = "Home"
+                            ON CLICK DO
+                                on_web_home()
+                            END ON
+                        END CREATE
+                    END CREATE
+                    CREATE WEBVIEW web
+                        HEIGHT = 340
+                    END CREATE
+                END CREATE
+            END CREATE
+
+        END CREATE
+    END CREATE
+
+    # ---- status bar (nested in the window; attaches to the frame) ----
+    CREATE STATUS_BAR sb
+        TEXT = "Ready — close via File > Quit"
+    END CREATE
+
+END CREATE
+
+# ---- show and run (declarative lifecycle keywords) ----
+SHOW main
+RUN
+
+# ---- callback subroutines (hoisted: defined after the GUI tree) ----
+
+SUB on_quit()
+    IF ASK("Really close the demo?", "Confirm") THEN
+        CLOSE(main)
+    END IF
+END SUB
+
+SUB on_about()
+    info = "gui.py demo" + chr(10) + chr(10)
+    info = info + "DPI-aware wxPython backend for the PyBASIC" + chr(10)
+    info = info + "declarative GUI dialect (CREATE / SET / ADD / ON)."
+    MSG(info, "About")
+END SUB
+
+SUB on_show_inputs()
+    info = "Name:   " + name_box.VALUE + chr(10)
+    info = info + "Age:    " + str(age_box.VALUE) + chr(10)
+    info = info + "Volume: " + str(vol.VALUE) + chr(10)
+    info = info + "Bold:   " + str(bold.CHECKED) + chr(10)
+    info = info + "Color:  " + pick.VALUE + chr(10)
+    info = info + "Shape:  " + shape_sel.VALUE + chr(10)
+    info = info + "Date:   " + str(dob.VALUE) + chr(10)
+    info = info + "Time:   " + wake.VALUE + chr(10)
+    info = info + "Day:    " + cal.VALUE + chr(10)
+    info = info + "Toggle: " + str(tog.VALUE)
+    MSG(info, "Current input values")
+    sb.TEXT = "Showed input values"
+END SUB
+
+SUB on_clear()
+    name_box.VALUE = ""
+    bio.VALUE = ""
+    age_box.VALUE = 0
+    vol.VALUE = 50
+    bold.CHECKED = FALSE
+    prog.VALUE = 50
+    sb.TEXT = "Inputs cleared"
+END SUB
+
+SUB on_vol_change()
+    v = vol.VALUE
+    sval.TEXT = "Vol: " + str(v)
+    prog.VALUE = v
+END SUB
+
+SUB on_pick_select()
+    sb.TEXT = "Color: " + pick.VALUE
+END SUB
+
+SUB on_fruit_select()
+    sb.TEXT = "Fruit: " + fruits.SELECTION
+END SUB
+
+SUB on_canvas_click(x, y)
+    # CLICK_AT handlers receive (x, y).  Forward them from the ON block:
+    #     ON CLICK_AT DO
+    #         on_canvas_click(x, y)
+    #     END ON
+    cv.CIRCLE(x, y, 8, fill="#e67e22", outline="#a04000")
+END SUB
+
+SUB on_draw_scene()
+    cv.CLEAR()
+    # sky
+    cv.RECT(0, 0, 400, 120, fill="#aed6f1", outline="#aed6f1")
+    # ground
+    cv.RECT(0, 120, 400, 200, fill="#27ae60", outline="#27ae60")
+    # sun
+    cv.CIRCLE(340, 40, 22, fill="#f1c40f", outline="#b7950b")
+    # house body
+    cv.RECT(120, 90, 230, 180, fill="#e74c3c", outline="#922b21")
+    # roof (triangle made of lines)
+    cv.LINE(110, 90, 175, 40, color="#7b241c")
+    cv.LINE(175, 40, 240, 90, color="#7b241c")
+    cv.LINE(110, 90, 240, 90, color="#7b241c")
+    # door
+    cv.RECT(160, 140, 190, 180, fill="#6e2c00", outline="#4a1e00")
+    # label
+    cv.TEXT(130, 70, "My House", color="#ffffff")
+    sb.TEXT = "Drew a scene"
+END SUB
+
+SUB on_clear_canvas()
+    cv.CLEAR()
+    sb.TEXT = "Canvas cleared"
+END SUB
+
+SUB on_add_row()
+    people.APPEND(["New " + str(people.ITEM_COUNT), "?"])
+    sb.TEXT = "Added table row"
+END SUB
+
+SUB on_bold_note()
+    note.BOLD()
+    sb.TEXT = "Toggled bold"
+END SUB
+
+SUB on_search()
+    sb.TEXT = "Search: " + tb_search.VALUE
+END SUB
+
+SUB on_dialog()
+    CREATE DIALOG dlog
+        TITLE = "Dialog demo"
+        WIDTH = 320
+        HEIGHT = 160
+        CREATE VBOX dv
+            PADDING = 10
+            SPACING = 8
+            CREATE LABEL dl
+                TEXT = "A DIALOG declared inside a SUB — the same CREATE shape as a window."
+            END CREATE
+            CREATE BUTTON dclose
+                TEXT = "Close"
+                ON CLICK DO
+                    CLOSE(dlog)
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+    SHOW dlog
+    sb.TEXT = "Dialog opened"
+END SUB
+
+SUB on_web_go()
+    web.LOAD_URL(url_box.VALUE)
+    sb.TEXT = "Loading " + url_box.VALUE
+END SUB
+
+SUB on_web_home()
+    web.LOAD_HTML("<h2>PyBASIC WEBVIEW</h2><p>Loaded with LOAD_HTML — no URL needed.</p>")
+    sb.TEXT = "Home page loaded"
+END SUB
