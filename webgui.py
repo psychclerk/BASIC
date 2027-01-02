@@ -1562,20 +1562,20 @@ function registerBasicLanguage(){
     keywords: BASIC_KEYWORDS,
     tokenizer: {
       root: [
-        [/REM\b.*$/, "comment"],
+        [/REM\\b.*$/, "comment"],
         [/'[^'\\n]*$/, "comment"],
         [/"([^"\\\\]|\\\\.)*"/, "string"],
         [/\\$\\{[^}\\n]*\\}/, "string"],
-        [/\b(\d+\.?\d*|0x[0-9a-fA-F]+)\b/, "number"],
-        [/[A-Za-z_][\w]*/, {
+        [/\\b(\\d+\\.?\\d*|0x[0-9a-fA-F]+)\\b/, "number"],
+        [/[A-Za-z_][\\w]*/, {
           cases: {
             "@keywords": "keyword",
             "@builtins": "type.identifier",
             "@default": "identifier"
           }
         }],
-        [/[=+\-*/<>!&|]/, "operators"],
-        [/[()\[\],.:]/, "delimiter"]
+        [/[=+\\-*/<>!&|]/, "operators"],
+        [/[()\\[\\],.:]/, "delimiter"]
       ]
     }
   });
@@ -1653,11 +1653,7 @@ function fallbackTextarea(entry, wid, text){
 }
 
 function syncMonacoTheme(ed){
-  const dark = !document.body.classList.contains("theme-light") &&
-               !document.body.classList.contains("theme-winxp") &&
-               !document.body.classList.contains("theme-win7") &&
-               !document.body.classList.contains("theme-macos");
-  try{ monaco.editor.setTheme(dark ? "vs-dark" : "vs"); }catch(e){}
+  try{ monaco.editor.setTheme("vs-dark"); }catch(e){}
 }
 
 function buildMonacoHost(n){
@@ -1673,7 +1669,20 @@ function buildMonacoHost(n){
                       n.props.FONT, n.props.READONLY);
   } else {
     host.appendChild(entry.host);
-    if(entry.ed){ syncMonacoTheme(entry.ed); }
+    if(entry.ed){
+      syncMonacoTheme(entry.ed);
+      const wantLn = (n.props.LINE_NUMBERS === false) ? "off" : "on";
+      const wantWrap = (n.props.WRAP === false) ? "off" : "on";
+      const wantFont = Math.max(9, (n.props.FONT && n.props.FONT[1]) || 14);
+      const wantFam = (n.props.FONT && n.props.FONT[0]) || "Consolas, monospace";
+      if(entry.ln !== wantLn || entry.wrap !== wantWrap ||
+         entry.fs !== wantFont || entry.fam !== wantFam){
+        entry.ln = wantLn; entry.wrap = wantWrap;
+        entry.fs = wantFont; entry.fam = wantFam;
+        try{ entry.ed.updateOptions({lineNumbers: wantLn, wordWrap: wantWrap,
+          fontSize: wantFont, fontFamily: wantFam}); }catch(e){}
+      }
+    }
     if(entry.ed && entry.rev !== n.text_rev && !(est[n.id] && est[n.id].dirty)){
       entry.rev = n.text_rev;
       entry.ed.setValue(n.text || "");

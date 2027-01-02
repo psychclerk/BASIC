@@ -38,7 +38,7 @@ S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "cursor": "Ln 1, Col 1", "status_left": "Ready",
      "help_routed": FALSE, "help_hist": [], "help_pos": -1,
      "recent": [], "buffers": [], "cur": 0, "closing": FALSE,
-     "show_lineno": TRUE, "wrap": FALSE, "find_case": FALSE}
+     "show_lineno": TRUE, "wrap": FALSE, "find_case": FALSE, "fontsize": 12}
 
 # ---------------------------------------------------------------- help pages
 welcome_page = """
@@ -291,7 +291,7 @@ CREATE WINDOW ui
         END CREATE
         CREATE MENU mview
             TITLE = "View"
-            ITEMS = [["Toggle Line Numbers", view_lineno], ["Toggle Wrap Lines", view_wrap]]
+            ITEMS = [["Toggle Line Numbers", view_lineno], ["Toggle Wrap Lines", view_wrap], ["Increase Font", font_up], ["Decrease Font", font_down]]
         END CREATE
         CREATE MENU mrun
             TITLE = "Run"
@@ -670,7 +670,7 @@ END SUB
 SUB view_lineno()
     S["show_lineno"] = NOT S["show_lineno"]
     FOR i = 0, LEN(S["buffers"]) - 1 DO
-        S["buffers"][i].ed.SET_LINE_NUMBERS(S["show_lineno"])
+        S["buffers"][i]["ed"].SET_LINE_NUMBERS(S["show_lineno"])
     END FOR
     IF S["show_lineno"] THEN
         set_status("Line numbers on")
@@ -682,13 +682,36 @@ END SUB
 SUB view_wrap()
     S["wrap"] = NOT S["wrap"]
     FOR i = 0, LEN(S["buffers"]) - 1 DO
-        S["buffers"][i].ed.SET_WRAP(S["wrap"])
+        S["buffers"][i]["ed"].SET_WRAP(S["wrap"])
     END FOR
     IF S["wrap"] THEN
         set_status("Wrap lines on")
     ELSE
         set_status("Wrap lines off")
     END IF
+END SUB
+
+# zoom the code font across every open buffer
+FUNCTION font_apply(delta)
+    S["fontsize"] = S["fontsize"] + delta
+    IF S["fontsize"] < 9 THEN
+        S["fontsize"] = 9
+    END IF
+    IF S["fontsize"] > 28 THEN
+        S["fontsize"] = 28
+    END IF
+    FOR i = 0, LEN(S["buffers"]) - 1 DO
+        S["buffers"][i]["ed"].SET_FONT("Courier New", S["fontsize"])
+    END FOR
+    set_status("Font size: " + STR(S["fontsize"]))
+END FUNCTION
+
+SUB font_up()
+    dummy = font_apply(1)
+END SUB
+
+SUB font_down()
+    dummy = font_apply(-1)
 END SUB
 
 SUB comment_pos(t)
