@@ -1016,15 +1016,14 @@ body { margin:0; background:#111; color:var(--fg);
        font: 13px/1.4 "Segoe UI",system-ui,sans-serif; }
 .win { position:absolute; background:var(--panel); border:1px solid var(--line);
        border-radius:6px; box-shadow:0 8px 30px rgba(0,0,0,.5);
-       display:flex; flex-direction:column; overflow:hidden;
+       display:flex; flex-direction:column; overflow:auto;
        resize:both; }
 .win.hidden { display:none; }
 .titlebar { background:#333; padding:4px 8px; font-weight:600;
             display:flex; justify-content:space-between; }
 .titlebar .x { cursor:pointer; padding:0 6px; }
 .titlebar .x:hover { background:#c44; }
-.wbody { flex:1; display:flex; flex-direction:column; min-height:0;
-         overflow:auto; }
+.wbody { flex:1; display:flex; flex-direction:column; }
 .vbox { display:flex; flex-direction:column; flex:1; min-height:0; }
 .hbox { display:flex; flex-direction:row; align-items:center; }
 button.pbtn { background:var(--btn); color:var(--fg); border:1px solid var(--line);
@@ -1387,7 +1386,7 @@ function renderWindow(w){
   if(w.props.WIDTH) win.style.width = w.props.WIDTH+"px";
   if(w.props.HEIGHT) win.style.height = w.props.HEIGHT+"px";
   if(w.props.RESIZABLE){
-    win.style.resize = "both"; win.style.overflow = "hidden";
+    win.style.resize = "both"; win.style.overflow = "auto";
     win.style.minWidth = "200px"; win.style.minHeight = "120px";
   }
   const tb = el("div","titlebar");
