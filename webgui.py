@@ -1356,11 +1356,13 @@ function flushEdits(){
 let hotkeysKnown = [];
 let selFocus = null, selPos = null;
 let openMenuId = null;
+let menuPinned = null;
 let dragWin = null;
 const winPos = {};
 document.addEventListener("mousedown", (e) => {
   if (openMenuId && !e.target.closest(".menu")) {
     openMenuId = null;
+    menuPinned = null;
     document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
   }
 });
@@ -1475,9 +1477,7 @@ function renderAll(j){
     const hasSize = w.props.WIDTH && w.props.HEIGHT;
     if(!pos){
       if(i === 0 && !hasSize){
-        pos = {x: 12, y: 12};
-        win.style.width = "calc(100% - 24px)";
-        win.style.minHeight = "calc(100vh - 24px)";
+        pos = {x: 0, y: 0};
       } else if(w.props.CENTER){
         pos = {x: Math.max(0, Math.round((window.innerWidth - (w.props.WIDTH || 640)) / 2)),
                y: Math.max(0, Math.round((window.innerHeight - (w.props.HEIGHT || 480)) / 2))};
@@ -1497,9 +1497,15 @@ function renderAll(j){
       winPos[w.id] = pos;
     }
     win.style.left = pos.x + "px"; win.style.top = pos.y + "px";
-    if(i === 0 && !hasSize && win.style.width.indexOf("100%") === -1){
-      win.style.width = "calc(100% - 24px)";
-      win.style.minHeight = "calc(100vh - 24px)";
+    if(i === 0 && !hasSize){
+      if(win.style.width !== "100%"){
+        win.style.width = "100%";
+        win.style.height = "100vh";
+        win.style.minHeight = "0";
+        win.style.borderRadius = "0";
+        win.style.resize = "none";
+      }
+      win.style.height = "100vh";
     }
     if(w.visible === false){ win.classList.add("hidden"); }
     else { win.classList.remove("hidden"); }
@@ -1971,12 +1977,30 @@ function renderNode(n){
         dd.appendChild(item);
       }
       m.appendChild(mt); m.appendChild(dd);
+      const closeAllMenus = () => {
+        document.querySelectorAll(".menu.open").forEach(x => x.classList.remove("open"));
+        openMenuId = null;
+        menuPinned = null;
+      };
+      // hover opens and switches menus; click pins so the dropdown stays
+      mt.addEventListener("mouseenter", () => {
+        if (openMenuId === c.id) return;
+        closeAllMenus();
+        openMenuId = c.id;
+        m.classList.add("open");
+      });
       mt.onclick = (ev) => {
         ev.stopPropagation();
-        const wasOpen = (openMenuId === c.id);
-        document.querySelectorAll(".menu.open").forEach(x => x.classList.remove("open"));
-        openMenuId = wasOpen ? null : c.id;
-        if (!wasOpen) m.classList.add("open");
+        if (openMenuId === c.id && menuPinned !== c.id) {
+          menuPinned = c.id;          // opened by hover: click pins it
+        } else if (openMenuId === c.id) {
+          closeAllMenus();            // second click closes
+        } else {
+          closeAllMenus();
+          openMenuId = c.id;
+          menuPinned = c.id;
+          m.classList.add("open");
+        }
       };
       d.appendChild(m);
     }
@@ -2756,6 +2780,7 @@ function renderDialog(d){
 document.addEventListener("keydown", (e)=>{
   if(e.key === "Escape" && openMenuId){
     openMenuId = null;
+    menuPinned = null;
     document.querySelectorAll(".menu.open").forEach(x => x.classList.remove("open"));
   }
   if(e.key === "F5"){ e.preventDefault(); }
