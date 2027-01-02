@@ -286,7 +286,7 @@ class WebBackend:
             if node is not None and node["kind"] == "NOTEBOOK":
                 if "index" in payload:
                     node["props"]["selected"] = int(payload["index"])
-                    self.bump()
+                    self.with_cond()
                 cb = self.handlers.get((wid, "CHANGE"))
                 if cb is not None:
                     try:
@@ -949,6 +949,8 @@ class W:
             items = node["props"].get("items") or []
             if items and isinstance(items[0], (list, tuple)):
                 return [it[0] for it in items]
+            if node["kind"] == "FILETREE":
+                return list(node["props"].get("_entries") or [])
             return list(items)
         api_fn = WEB_API.get(name)
         if api_fn is not None:

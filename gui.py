@@ -3219,6 +3219,11 @@ def _FOCUS(wid):
 # ==================== DIALOGS / MESSAGE BOXES ====================
 def COLOR_DIALOG(title="Choose a colour", default="#ffffff"):
     """Open a colour picker; returns '#rrggbb' or NULL on cancel."""
+    if _WEB is not None:
+        v = _WEB.dlg_prompt("Colour as #rrggbb:", title, default or "#ffffff")
+        if v and re.match(r"^#[0-9a-fA-F]{6}$", str(v).strip()):
+            return str(v).strip().lower()
+        return None
     parent = _safe_parent()
     col = _to_wx_color(default) or wx.Colour(255, 255, 255)
     try:
