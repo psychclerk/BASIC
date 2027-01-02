@@ -110,6 +110,11 @@ class WebBackend:
         return out
 
     def _serialize(self, node):
+        sel_cmd = node["sel_cmd"]
+        focus_cmd = node["focus_cmd"]
+        if sel_cmd is not None or focus_cmd:
+            node["sel_cmd"] = None
+            node["focus_cmd"] = False
         return {
             "id": node["id"],
             "kind": node["kind"],
@@ -119,8 +124,8 @@ class WebBackend:
             "sel": list(node["sel"]),
             "text_rev": node["text_rev"],
             "visible": node["visible"],
-            "sel_cmd": node["sel_cmd"],
-            "focus_cmd": node["focus_cmd"],
+            "sel_cmd": sel_cmd,
+            "focus_cmd": focus_cmd,
             "children": [self._serialize(self.nodes[c]) for c in node["children"]
                          if c in self.nodes],
         }
@@ -281,16 +286,26 @@ class WebBackend:
             if node is not None and node["kind"] == "NOTEBOOK":
                 if "index" in payload:
                     node["props"]["selected"] = int(payload["index"])
+                    self.bump()
                 cb = self.handlers.get((wid, "CHANGE"))
                 if cb is not None:
                     try:
-                        cb()
+                        idx = int(payload.get("index", 0))
+                        params = getattr(cb, "params", None)
+                        if params is not None and len(params) >= 1:
+                            cb(idx)
+                        else:
+                            cb()
                     except Exception as e:
                         self._fail(e)
                 return {"ok": True}
             if node is not None:
                 if "text" in payload:
                     node["text"] = payload["text"]
+                if "value" in payload and node["kind"] in (
+                        "SPINBOX", "SLIDER", "PROGRESS", "CALENDAR",
+                        "DATEPICKER", "TIMEPICKER"):
+                    node["props"]["VALUE"] = payload["value"]
                 node["sel"] = payload.get("sel") or node["sel"]
             cb = self.handlers.get((wid, "CHANGE"))
             if cb is None:
@@ -315,6 +330,8 @@ class WebBackend:
         if event == "CLICK" and node is not None and node["kind"] == "CHECKBOX":
             if "checked" in payload:
                 node["checked"] = bool(payload["checked"])
+        if event == "SELECT" and node is not None and "sel" in payload:
+            node["sel"] = payload["sel"] or node["sel"]
         if event == "HOTKEY":
             cb = self.hotkeys.get(str(payload.get("combo", "")).upper())
             if cb is None:
@@ -434,6 +451,9 @@ class WebBackend:
             node["text"] = "" if value is None else str(value)
         elif up == "VALUE" and kind in ("EDITOR", "TEXTAREA", "ENTRY"):
             self.set_text(node, "" if value is None else str(value))
+        elif up == "VALUE" and kind in ("SPINBOX", "SLIDER", "PROGRESS",
+                                        "CALENDAR", "DATEPICKER", "TIMEPICKER"):
+            node["props"]["VALUE"] = value
         elif up in ("VALUE", "CHECKED"):
             node["checked"] = bool(value)
         elif up == "TITLE":
@@ -456,6 +476,22 @@ class WebBackend:
             node["props"]["ICON"] = str(value)
         elif up == "PLACEHOLDER":
             node["props"]["PLACEHOLDER"] = str(value)
+        elif up == "SEL" and kind in ("LISTBOX", "COMBOBOX", "CHOICE"):
+            try:
+                idx = int(value)
+            except (TypeError, ValueError):
+                idx = -1
+            node["sel"] = [idx] if idx >= 0 else []
+        elif up == "PATH" and kind == "FILETREE":
+            node["props"]["PATH"] = str(value)
+            try:
+                import os as _os
+                p = str(value)
+                node["props"]["_entries"] = sorted(
+                    (e + ("/" if _os.path.isdir(_os.path.join(p, e)) else ""))
+                    for e in _os.listdir(p))[:200]
+            except OSError:
+                node["props"]["_entries"] = []
         elif up in ("WIDTH", "HEIGHT", "PADDING", "SPACING", "ROWS"):
             try:
                 node["props"][up] = int(value)
@@ -743,6 +779,54 @@ class WebBackend:
                 self.bump()
                 return None
 
+        # ---- canvas drawing ----
+        if kind == "CANVAS":
+            if up == "CLEAR":
+                def do():
+                    node["props"]["draw"] = []
+                self.with_cond(do)
+                return None
+            if up in ("RECT", "CIRCLE", "LINE", "TEXT", "POINT"):
+                cmd = {"op": up.lower()}
+                for i, key in enumerate(("x", "y", "w", "h", "x2", "y2")):
+                    if len(a) > i:
+                        cmd[key] = a[i]
+                if up == "CIRCLE" and len(a) >= 3:
+                    cmd["r"] = a[2]
+                if up == "TEXT" and len(a) >= 3:
+                    cmd["text"] = str(a[2])
+                fill = kwargs.get("fill") or kwargs.get("colour") or kwargs.get("color")
+                outline = kwargs.get("outline") or kwargs.get("pen")
+                if fill:
+                    cmd["fill"] = str(fill)
+                if outline:
+                    cmd["outline"] = str(outline)
+                def do():
+                    node["props"].setdefault("draw", []).append(cmd)
+                self.with_cond(do)
+                return None
+
+        # ---- table ----
+        if kind == "TABLE":
+            if up == "APPEND":
+                def do():
+                    node["props"].setdefault("ROWS", []).append(
+                        [str(c) for c in (arg(0) or [])])
+                self.with_cond(do)
+                return None
+            if up == "CLEAR":
+                def do():
+                    node["props"]["ROWS"] = []
+                self.with_cond(do)
+                return None
+
+        # ---- richtext (minimal styling ops) ----
+        if kind == "RICHTEXT" and up in ("BOLD", "ITALIC", "UNDERLINE"):
+            def do():
+                node["props"].setdefault("styles", []).append(up.lower())
+            self.with_cond(do)
+            return None
+
         # ---- generic ----
         if up in ("SET_TEXT", "SET_LABEL", "LABEL_TEXT"):
             node["text"] = str(arg(0, ""))
@@ -822,8 +906,36 @@ class W:
         if up == "VALUE":
             if node["kind"] in ("EDITOR", "TEXTAREA", "ENTRY"):
                 return node["text"]
+            if node["kind"] == "SEARCH":
+                return node["text"]
+            if node["kind"] in ("COMBOBOX", "CHOICE", "LISTBOX"):
+                items = node["props"].get("items") or []
+                sel = node["sel"] or []
+                if items and sel:
+                    idx = sel[0]
+                    if isinstance(idx, int) and 0 <= idx < len(items):
+                        return items[idx]
+                return ""
             return node["props"].get("VALUE")
-        if up == "TEXT":
+        if up == "SELECTION":
+            sel = node["sel"] or []
+            items = node["props"].get("items") or []
+            if items and sel:
+                idx = sel[0]
+                if isinstance(idx, int) and 0 <= idx < len(items):
+                    return items[idx]
+            return ""
+        if up == "SEL" and node["kind"] in ("LISTBOX", "COMBOBOX", "CHOICE"):
+            sel = node["sel"] or []
+            return sel[0] if sel else -1
+        if up == "SELECTIONS":
+            items = node["props"].get("items") or []
+            return [items[i] for i in (node["sel"] or [])
+                    if isinstance(i, int) and 0 <= i < len(items)]
+        if up == "ITEM_COUNT":
+            rows = node["props"].get("ROWS") or node["props"].get("items") or []
+            return len(rows)
+        if up == "TEXT" and node["kind"] != "CANVAS":
             return node["text"]
         if up == "TITLE":
             return node["props"].get("TITLE", "")
@@ -899,6 +1011,20 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
              padding:3px 8px; font-size:12px; color:#9a9a9a; }
 .spacer { flex:1; }
 .sep { border-top:1px solid var(--line); margin:4px 0; }
+.plb { background:var(--panel); color:inherit; border:1px solid var(--line);
+  padding:3px; min-width:140px; }
+.ptable table { border-collapse:collapse; }
+.ptable th, .ptable td { border:1px solid var(--line); padding:2px 8px;
+  font-size:12px; }
+.ptable tr { cursor:default; }
+.ptable tr:hover { background:#2a2a2a; }
+.ptree-row { padding:2px 4px; cursor:pointer; white-space:pre; }
+.ptree-row:hover { background:#2a2a2a; }
+.plink { color:#6cb2ff; text-decoration:underline; cursor:pointer; }
+.prich { padding:4px; }
+.pprogress { background:var(--panel); border:1px solid var(--line);
+  height:12px; width:180px; }
+.pprogress .pbar { background:var(--accent); height:100%; }
 #dlgoverlay { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:100;
               display:flex; align-items:center; justify-content:center; }
 .dlg { background:var(--panel); border:1px solid var(--line); border-radius:8px;
@@ -1187,16 +1313,229 @@ function renderNode(n){
     return d;
   }
   if(k === "LISTBOX"){
+    const items = n.props.items || n.props.ITEMS || [];
     const s = el("select","plb", n.id); s.multiple = true; s.size =
-      Math.min(Math.max((n.props.ITEMS || n.items || []).length, 2), 12);
-    (n.props.ITEMS || n.items || []).forEach((it, i)=>{
+      Math.min(Math.max(items.length, 2), 12);
+    items.forEach((it, i)=>{
       const o = document.createElement("option"); o.value = i; o.textContent = it;
       if((n.sel || []).includes(i)) o.selected = true;
       s.appendChild(o);
     });
-    s.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
+    s.onchange = ()=>rpc({op:"event", wid:n.id, event:"SELECT",
       payload:{sel:[...s.selectedOptions].map(o=>+o.value)}});
     return s;
+  }
+  if(k === "COMBOBOX" || k === "CHOICE"){
+    const items = n.props.items || n.props.ITEMS || [];
+    const s = el("select","pe", n.id);
+    items.forEach((it, i)=>{
+      const o = document.createElement("option"); o.value = i; o.textContent = it;
+      s.appendChild(o);
+    });
+    if((n.sel||[]).length && n.sel[0] < items.length) s.value = String(n.sel[0]);
+    s.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
+      payload:{sel:[+s.value]}});
+    return s;
+  }
+  if(k === "SPINBOX"){
+    const wrap = el("div","pslider", n.id);
+    const r = document.createElement("input"); r.type = "number";
+    r.className = "pe"; r.style.width = "90px";
+    r.min = n.props.MIN ?? 0; r.max = n.props.MAX ?? 100;
+    r.value = n.props.VALUE ?? 0;
+    r.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
+      payload:{value:+r.value}});
+    wrap.appendChild(r);
+    return wrap;
+  }
+  if(k === "TOGGLEBUTTON"){
+    const btn = el("button","pbtn", n.id);
+    btn.textContent = n.text || n.id;
+    btn.setAttribute("aria-pressed", n.checked ? "true" : "false");
+    if(n.checked) btn.style.background = "var(--accent)";
+    btn.onclick = ()=>rpc({op:"event", wid:n.id, event:"CLICK",
+      payload:{checked: !n.checked}});
+    return btn;
+  }
+  if(k === "TABLE"){
+    const d = el("div","ptable", n.id);
+    const cols = n.props.COLUMNS || [];
+    const rows = n.props.ROWS || [];
+    const t = document.createElement("table");
+    if(cols.length){
+      const tr = document.createElement("tr");
+      cols.forEach(cname=>{ const th = document.createElement("th");
+        th.textContent = cname; tr.appendChild(th); });
+      t.appendChild(tr);
+    }
+    rows.forEach((row, ri)=>{
+      const tr = document.createElement("tr");
+      (row||[]).forEach(cell=>{ const td = document.createElement("td");
+        td.textContent = String(cell); tr.appendChild(td); });
+      tr.onclick = ()=>rpc({op:"event", wid:n.id, event:"CLICK",
+        payload:{args:[ri]}});
+      t.appendChild(tr);
+    });
+    d.appendChild(t);
+    return d;
+  }
+  if(k === "TREEVIEW"){
+    const d = el("div","ptree", n.id);
+    const build = (nodes, parent, depth)=>{
+      (nodes||[]).forEach((nd)=>{
+        const kids = Array.isArray(nd) ? nd.slice(1) : [];
+        const label = Array.isArray(nd) ? String(nd[0]) : String(nd);
+        const row = el("div","ptree-row");
+        row.style.paddingLeft = (depth*14+4) + "px";
+        row.textContent = (kids.length ? "\\u25b8 " : "\\u2022 ") + label;
+        row.onclick = ()=>rpc({op:"event", wid:n.id, event:"SELECT",
+          payload:{args:[label]}});
+        parent.appendChild(row);
+        const kidBox = el("div");
+        kidBox.style.display = "none";
+        build(kids, kidBox, depth+1);
+        if(kids.length){
+          row.onclick = ()=>{
+            const open = kidBox.style.display !== "none";
+            kidBox.style.display = open ? "none" : "block";
+            row.textContent = (open ? "\\u25b8 " : "\\u25be ") + label;
+          };
+        }
+        parent.appendChild(kidBox);
+      });
+    };
+    build(n.props.NODES || n.props.nodes || [], d, 0);
+    return d;
+  }
+  if(k === "DATAGRID"){
+    const d = el("div","ptable", n.id);
+    const cells = n.props.CELLS || [];
+    const formulas = n.props.FORMULAS || [];
+    const grid = cells.map(r => (r||[]).slice());
+    (formulas||[]).forEach(f=>{
+      const [r, c, expr] = f;
+      if(typeof expr === "string" && expr.startsWith("=SUM(")){
+        try{
+          const range = expr.slice(5, -1).split(":");
+          const parse = (ref)=>{ const m = ref.match(/^([A-Z]+)(\\d+)$/);
+            return m ? [parseInt(m[2],10)-1, m[1].charCodeAt(0)-65] : [0,0]; };
+          const [r1,c1] = parse(range[0]); const [r2,c2] = parse(range[1]);
+          let s = 0;
+          for(let ri=r1; ri<=r2; ri++)
+            for(let ci=c1; ci<=c2; ci++){
+              const v = grid[ri] ? grid[ri][ci] : 0;
+              const num = typeof v === "number" ? v : parseFloat(v);
+              if(!isNaN(num)) s += num;
+            }
+          while(grid.length <= r) grid.push([]);
+          grid[r][c] = s;
+        }catch(e){}
+      } else if(typeof expr === "string" && !expr.startsWith("=")){
+        while(grid.length <= r) grid.push([]);
+        grid[r][c] = expr;
+      }
+    });
+    const t = document.createElement("table");
+    grid.forEach(row=>{
+      const tr = document.createElement("tr");
+      (row||[]).forEach(cell=>{ const td = document.createElement("td");
+        td.textContent = String(cell); tr.appendChild(td); });
+      t.appendChild(tr);
+    });
+    d.appendChild(t);
+    return d;
+  }
+  if(k === "HYPERLINK"){
+    const a = document.createElement("a");
+    a.className = "plink"; a.dataset.wid = n.id;
+    a.textContent = n.text || n.props.URL || "";
+    a.href = "#";
+    a.onclick = (e)=>{ e.preventDefault();
+      rpc({op:"event", wid:n.id, event:"CLICK", payload:{}}); };
+    return a;
+  }
+  if(k === "SEARCH"){
+    const i = el("input","pe", n.id); i.type = "search";
+    i.placeholder = n.props.PLACEHOLDER || "Search...";
+    i.value = n.text || "";
+    i.oninput = debounce(()=>{ n.text = i.value;
+      rpc({op:"event", wid:n.id, event:"CHANGE",
+        payload:{text:i.value}}); },250);
+    return i;
+  }
+  if(k === "CALENDAR" || k === "DATEPICKER"){
+    const i = el("input","pe", n.id); i.type = "date";
+    if(n.props.VALUE) i.value = String(n.props.VALUE);
+    i.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
+      payload:{value:i.value}});
+    return i;
+  }
+  if(k === "TIMEPICKER"){
+    const i = el("input","pe", n.id); i.type = "time";
+    if(n.props.VALUE) i.value = String(n.props.VALUE);
+    i.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
+      payload:{value:i.value}});
+    return i;
+  }
+  if(k === "RICHTEXT"){
+    const d = el("div","prich", n.id);
+    d.contentEditable = "true";
+    d.innerHTML = n.text || n.props.VALUE || "";
+    d.style.minHeight = "48px"; d.style.border = "1px solid #444";
+    return d;
+  }
+  if(k === "WEBVIEW"){
+    const f = document.createElement("iframe");
+    f.dataset.wid = n.id; f.className = "pweb";
+    if(n.props.html) f.srcdoc = n.props.html;
+    else if(n.props.url) f.src = n.props.url;
+    f.style.width = "100%"; f.style.minHeight = "160px";
+    f.style.border = "1px solid #444"; f.style.background = "#fff";
+    return f;
+  }
+  if(k === "GROUPBOX"){
+    const fs = document.createElement("fieldset");
+    fs.className = "pgroup"; fs.dataset.wid = n.id;
+    const lg = document.createElement("legend"); lg.textContent = n.text || "";
+    fs.appendChild(lg);
+    for(const c of n.children) fs.appendChild(renderNode(c));
+    return fs;
+  }
+  if(k === "FORM"){
+    const d = el("div","pform", n.id);
+    for(const c of n.children) d.appendChild(renderNode(c));
+    return d;
+  }
+  if(k === "SPLITTER"){
+    const d = el("div","psplit", n.id);
+    d.style.display = "flex"; d.style.gap = "6px"; d.style.minHeight = "120px";
+    n.children.forEach((c, i)=>{
+      const pane = el("div","vbox");
+      pane.style.flex = (i === 0 && n.props.SASH) ? "0 0 " + n.props.SASH + "px" : "1";
+      pane.style.overflow = "auto";
+      pane.appendChild(renderNode(c));
+      d.appendChild(pane);
+    });
+    return d;
+  }
+  if(k === "SCROLLFRAME"){
+    const d = el("div","pscroll", n.id);
+    d.style.overflow = "auto";
+    if(n.props.HEIGHT) d.style.height = n.props.HEIGHT + "px";
+    for(const c of n.children) d.appendChild(renderNode(c));
+    return d;
+  }
+  if(k === "GRID"){
+    const d = el("div","pgrid", n.id);
+    d.style.display = "grid";
+    d.style.gap = (n.props.SPACING ?? 4) + "px";
+    for(const c of n.children){
+      const cell = renderNode(c);
+      if(c.props && c.props.ROW) cell.style.gridRow = c.props.ROW;
+      if(c.props && c.props.COL) cell.style.gridColumn = c.props.COL;
+      d.appendChild(cell);
+    }
+    return d;
   }
   if(k === "CANVAS"){
     const c = el("canvas","pcanvas", n.id);
@@ -1214,6 +1553,31 @@ function renderNode(n){
       ctx.stroke(); });
     c.addEventListener("mouseup", ()=>{ drawing = false;
       rpc({op:"event", wid:n.id, event:"RELEASE", payload:{args:[]}}); });
+    const replay = ()=>{
+      const cx = c.getContext("2d");
+      (n.props.draw || []).forEach(cmd=>{
+        if(cmd.op === "clear"){ cx.clearRect(0, 0, c.width, c.height); return; }
+        if(cmd.op === "rect"){
+          cx.fillStyle = cmd.fill || "#888";
+          cx.strokeStyle = cmd.outline || cmd.fill || "#888";
+          cx.fillRect(cmd.x||0, cmd.y||0, cmd.w||0, cmd.h||0);
+          cx.strokeRect(cmd.x||0, cmd.y||0, cmd.w||0, cmd.h||0);
+        } else if(cmd.op === "circle"){
+          cx.beginPath();
+          cx.arc(cmd.x||0, cmd.y||0, cmd.r||4, 0, Math.PI*2);
+          cx.fillStyle = cmd.fill || "#888"; cx.fill();
+          cx.strokeStyle = cmd.outline || "#888"; cx.stroke();
+        } else if(cmd.op === "line"){
+          cx.beginPath(); cx.moveTo(cmd.x||0, cmd.y||0);
+          cx.lineTo(cmd.w||0, cmd.h||0);
+          cx.strokeStyle = cmd.outline || cmd.fill || "#888"; cx.stroke();
+        } else if(cmd.op === "text"){
+          cx.fillStyle = cmd.fill || "#eee";
+          cx.fillText(cmd.text||"", cmd.x||0, cmd.y||0);
+        }
+      });
+    };
+    replay();
     return c;
   }
   if(k === "SLIDER"){
@@ -1247,6 +1611,23 @@ function renderNode(n){
     const t = document.createElement("span"); t.textContent = " " + (n.text||"");
     lab.appendChild(t);
     return lab;
+  }
+  if(k === "FILETREE"){
+    const d = el("div","ptree", n.id);
+    const root = el("div","ptree-row");
+    root.textContent = "\\u25be " + (n.props.PATH || "/");
+    d.appendChild(root);
+    const box = el("div");
+    (n.props._entries || []).forEach(e=>{
+      const row = el("div","ptree-row");
+      row.textContent = (e.endsWith("/") ? "\\u25b8 " : "  ") + e;
+      row.style.paddingLeft = "18px";
+      box.appendChild(row);
+    });
+    root.onclick = ()=>{ box.style.display =
+      box.style.display === "none" ? "block" : "none"; };
+    d.appendChild(box);
+    return d;
   }
   if(k === "SEPARATOR"){ return el("div","sep", n.id); }
   if(k === "SPACER"){ return el("div","spacer", n.id); }
