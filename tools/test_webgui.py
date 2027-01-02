@@ -58,12 +58,14 @@ def main():
 
     r = rpc({"op": "event", "wid": "ed", "event": "CHANGE",
              "payload": {"text": "alpha beta gamma beta", "sel": [0, 0]}})
-    assert find(r["tree"], "ed")["text"] == "alpha beta gamma beta"
-    assert find(r["tree"], "ui")["props"].get("TITLE", "").startswith("Untitled *")
+    snap = rpc({"op": "hello"})
+    assert find(snap, "ed")["text"] == "alpha beta gamma beta"
+    assert find(snap, "ui")["props"].get("TITLE", "").startswith("Untitled *")
 
-    r = rpc({"op": "event", "wid": "ed", "event": "CURSOR",
-             "payload": {"args": [2, 5], "sel": [4, 4]}})
-    assert "Ln 2" in find(r["tree"], "sb")["text"]
+    rpc({"op": "event", "wid": "ed", "event": "CURSOR",
+         "payload": {"args": [2, 5], "sel": [4, 4]}})
+    snap = rpc({"op": "hello"})
+    assert "Ln 2" in find(snap, "sb")["text"]
 
     rpc({"op": "event", "wid": "tb_find", "event": "CLICK"})
     snap = rpc({"op": "hello"})
@@ -76,19 +78,23 @@ def main():
     rpc({"op": "event", "wid": "fr_replace_box", "event": "CHANGE",
          "payload": {"text": "omega", "sel": [0, 0]}})
     r = rpc({"op": "event", "wid": "fr_repl", "event": "CLICK"})
-    assert find(r["tree"], "ed")["text"] == "alpha beta gamma omega"
+    snap = rpc({"op": "hello"})
+    assert find(snap, "ed")["text"] == "alpha beta gamma omega"
     r = rpc({"op": "event", "wid": "fr_all", "event": "CLICK"})
-    assert find(r["tree"], "ed")["text"] == "alpha omega gamma omega"
-    assert "Replaced 1" in find(r["tree"], "sb")["text"]
+    snap = rpc({"op": "hello"})
+    assert find(snap, "ed")["text"] == "alpha omega gamma omega"
+    assert "Replaced 1" in find(snap, "sb")["text"]
 
     r = rpc({"op": "event", "wid": "frwin", "event": "CLOSE"})
-    assert r["veto"] is True and not find(r["tree"], "frwin")["visible"]
+    snap = rpc({"op": "hello"})
+    assert r["veto"] is True and not find(snap, "frwin")["visible"]
 
     tmp = os.path.join(tempfile.mkdtemp(), "saved.txt")
 
     def saver():
         resp = rpc({"op": "event", "wid": "tb_save", "event": "CLICK"})
-        assert "Saved" in find(resp["tree"], "sb")["text"]
+        s = rpc({"op": "hello"})
+        assert "Saved" in find(s, "sb")["text"]
 
     th = threading.Thread(target=saver)
     th.start()

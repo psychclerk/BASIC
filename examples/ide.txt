@@ -1640,6 +1640,7 @@ SUB on_edit()
     END IF
     mark_dirty()
     cur_ed().CLEAR_MARKS()
+    refresh_status()
 END SUB
 
 SUB edit_undo()

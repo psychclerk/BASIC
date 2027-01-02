@@ -1602,7 +1602,6 @@ function buildMonacoEditor(wid, host, text, lang, font, readonly){
     });
     entry.ed = ed;
     est[wid] = est[wid] || {rev: -1, text: text, dirty: false};
-    entry.rev = entry.rev < 0 ? text.length + 1 : entry.rev;
     ed.onDidChangeModelContent(debounce(()=>{
       const val = ed.getValue();
       est[wid] = {rev: entry.rev, text: val, dirty: false};
@@ -1667,6 +1666,7 @@ function buildMonacoHost(n){
     host.appendChild(entry.host);
     buildMonacoEditor(n.id, host, n.text || "", entry.lang,
                       n.props.FONT, n.props.READONLY);
+    entry.rev = n.text_rev;   // built from this server revision
   } else {
     host.appendChild(entry.host);
     if(entry.ed){
@@ -3098,7 +3098,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 resp = be.run_event(msg.get("wid"), msg.get("event", ""),
                                     msg.get("payload") or {})
                 resp["seq"] = be.seq
-                resp["tree"] = be.snapshot()
                 self._json(resp)
                 return
             self._json(be.snapshot())
