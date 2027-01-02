@@ -416,30 +416,39 @@ CREATE WINDOW ui
                         END ON
                     END CREATE
                 END CREATE
-                CREATE VBOX outcol
-                    FILL = "both"
-                    CREATE HBOX outrun
-                        CREATE BUTTON outclear
-                            TEXT = "Clear"
-                            ON CLICK DO
-                                cliOut.SET_TEXT("")
-                            END ON
-                        END CREATE
-                        CREATE SPACER sp2
-                            FILL = "x"
-                        END CREATE
-                    END CREATE
-                    CREATE TEXTAREA cliOut
+        CREATE VBOX outcol
+            FILL = "both"
+            CREATE NOTEBOOK outnb
+                FILL = "both"
+                CREATE TAB outpage
+                    TITLE = "Output"
+                    CREATE VBOX outvbox
                         FILL = "both"
-                        HEIGHT = 120
-                        READONLY = TRUE
-                        WRAP = FALSE
-                        TEXT = ""
+                        CREATE HBOX outrun
+                            CREATE BUTTON outclear
+                                TEXT = "Clear"
+                                ON CLICK DO
+                                    cliOut.SET_TEXT("")
+                                END ON
+                            END CREATE
+                            CREATE SPACER sp2
+                                FILL = "x"
+                            END CREATE
+                        END CREATE
+                        CREATE TEXTAREA cliOut
+                            FILL = "both"
+                            HEIGHT = 120
+                            READONLY = TRUE
+                            WRAP = FALSE
+                            TEXT = ""
+                        END CREATE
                     END CREATE
                 END CREATE
             END CREATE
         END CREATE
-    END CREATE
+        END CREATE
+        END CREATE
+        END CREATE
 
     CREATE STATUS_BAR sb
         TEXT = "Ready"
@@ -1362,6 +1371,7 @@ SUB runCaptureWorker()
         line = PROCESS_READLINE(job)
         IF line != NULL THEN
             buf.append(line)
+            PRINT line
             cliOut.SET_TEXT(JOINL(buf, NL))
             spins = 0
         ELSE
@@ -1403,6 +1413,7 @@ SUB cliAppend(t)
     ELSE
         cliOut.SET_TEXT(t)
     END IF
+    PRINT t
 END SUB
 
 FUNCTION JOINL(lines, sep)
