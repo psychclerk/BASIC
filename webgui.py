@@ -1031,6 +1031,91 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
 .pprogress { background:var(--panel); border:1px solid var(--line);
   height:12px; width:180px; }
 .pprogress .pbar { background:var(--accent); height:100%; }
+
+/* ---- named themes ---- */
+.win.theme-win7 { border-radius:8px 8px 4px 4px; border:1px solid #7da2c4;
+  box-shadow:0 8px 28px rgba(0,20,40,.45); }
+.win.theme-win7 .titlebar { color:var(--title-fg);
+  background:linear-gradient(180deg,#dceaf7 0%,#c1d9ee 6%,#a3c8e6 22%,#8db8dc 50%,#a9cce8 78%,#dceaf7 100%);
+  border-bottom:1px solid #6d94bb; text-shadow:0 1px 0 rgba(255,255,255,.7); }
+.win.theme-win7 .titlebar .x { border-radius:3px; }
+.win.theme-win7 .titlebar .x:hover { background:#d3504c; color:#fff; }
+.win.theme-win7 button.pbtn { background:linear-gradient(180deg,#f8f8f8,#e4e8ec);
+  border:1px solid #adbbc4; color:#1a1a1a; border-radius:3px; }
+.win.theme-win7 button.pbtn:hover { background:linear-gradient(180deg,#eaf4fd,#d3e9fb);
+  border-color:#5f97d1; }
+.win.theme-win7 input.pe, .win.theme-win7 textarea.pta,
+.win.theme-win7 select.pe, .win.theme-win7 .plb {
+  background:var(--field); color:#1a1a1a; border:1px solid #abadb3; }
+.win.theme-win7 .menubar, .win.theme-win7 .toolbar,
+.win.theme-win7 .statusbar { background:#f0f5fa; }
+
+.win.theme-winxp { border-radius:9px 9px 4px 4px; border:1px solid #0831d9;
+  box-shadow:0 8px 28px rgba(0,20,60,.5); }
+.win.theme-winxp .titlebar { color:var(--title-fg); font-weight:bold;
+  background:linear-gradient(180deg,#0058ee 0%,#3a81f3 8%,#2b6fe0 40%,#1050d8 88%,#003ecc 100%);
+  border-bottom:1px solid #0831d9; }
+.win.theme-winxp .titlebar .x { border-radius:3px; font-weight:bold; }
+.win.theme-winxp .titlebar .x:hover { background:#e04343; color:#fff; }
+.win.theme-winxp button.pbtn { background:linear-gradient(180deg,#fdfdfd,#e7e4d6);
+  border:1px solid #7f9db9; color:#000; border-radius:3px; }
+.win.theme-winxp button.pbtn:hover { background:linear-gradient(180deg,#fffdf3,#f4e8b8);
+  border-color:#e0b84f; }
+.win.theme-winxp input.pe, .win.theme-winxp textarea.pta,
+.win.theme-winxp select.pe, .win.theme-winxp .plb {
+  background:var(--field); color:#000; border:1px solid #7f9db9; }
+.win.theme-winxp .menubar { background:#ece9d8; }
+.win.theme-winxp .toolbar, .win.theme-winxp .statusbar { background:#dfe8f4; }
+.win.theme-winxp .menu.open .mt { background:#316ac5; color:#fff; }
+
+.win.theme-macos { border-radius:10px; border:1px solid #c8c8c8;
+  box-shadow:0 12px 34px rgba(0,0,0,.4); }
+.win.theme-macos .titlebar { color:var(--title-fg);
+  background:linear-gradient(#ececec,#dcdcdc);
+  border-bottom:1px solid #c0c0c4; }
+.win.theme-macos .titlebar .tl { width:12px; height:12px; border-radius:50%;
+  display:inline-block; margin-left:7px; cursor:pointer;
+  box-shadow:inset 0 0 2px rgba(0,0,0,.25); }
+.win.theme-macos .titlebar .tl-close { background:#ff5f57; }
+.win.theme-macos .titlebar .tl-min { background:#febc2e; }
+.win.theme-macos .titlebar .tl-max { background:#28c840; }
+.win.theme-macos button.pbtn { background:var(--btn); border:1px solid #d1d1d6;
+  color:#1d1d1f; border-radius:6px; }
+.win.theme-macos button.pbtn:hover { background:#f0f0f3; }
+.win.theme-macos input.pe, .win.theme-macos textarea.pta,
+.win.theme-macos select.pe, .win.theme-macos .plb {
+  background:var(--field); color:#1d1d1f; border:1px solid #d1d1d6;
+  border-radius:6px; }
+.win.theme-macos .menubar, .win.theme-macos .toolbar {
+  background:#f0eff4; }
+.win.theme-macos .statusbar { background:#f0eff4; }
+.win.theme-macos .menu.open .mt { background:var(--accent); color:#fff; }
+
+/* body-level theme (dialogs follow the main window's theme) */
+.win.theme-light .titlebar { color:var(--title-fg);
+  background:linear-gradient(#f6f6f6,#e8e8e8); border-bottom:1px solid #c8c8c8; }
+.win.theme-light button.pbtn { background:var(--btn); color:#1a1a1a;
+  border:1px solid #c8c8c8; border-radius:4px; }
+.win.theme-light input.pe, .win.theme-light textarea.pta,
+.win.theme-light select.pe, .win.theme-light .plb {
+  background:var(--field); color:#1a1a1a; border:1px solid #c8c8c8; }
+body.theme-win7 .dlg input.pe, body.theme-winxp .dlg input.pe,
+body.theme-macos .dlg input.pe, body.theme-light .dlg input.pe,
+body.theme-win7 .dlg textarea.pta, body.theme-winxp .dlg textarea.pta,
+body.theme-macos .dlg textarea.pta, body.theme-light .dlg textarea.pta {
+  background:#fff; color:#1a1a1a; border:1px solid #abadb3; }
+body.theme-win7, body.theme-winxp, body.theme-macos { font-size:13px; }
+body.theme-win7 .dlg, body.theme-winxp .dlg { background:#f0f0f0; color:#1a1a1a;
+  border:1px solid #7da2c4; }
+body.theme-macos .dlg { background:#f6f6f6; color:#1d1d1f;
+  border:1px solid #c8c8c8; border-radius:10px; }
+body.theme-win7 .dlg .tt, body.theme-winxp .dlg .tt { color:#17364e; }
+body.theme-macos .dlg .tt { color:#3a3a3a; }
+body.theme-winxp .dlg .pbtn, body.theme-win7 .dlg .pbtn {
+  background:linear-gradient(180deg,#f8f8f8,#e4e8ec); color:#1a1a1a;
+  border:1px solid #adbbc4; }
+body.theme-macos .dlg .pbtn { background:#fff; color:#1d1d1f;
+  border:1px solid #d1d1d6; border-radius:6px; }
 #dlgoverlay { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:100;
               display:flex; align-items:center; justify-content:center; }
 .dlg { background:var(--panel); border:1px solid var(--line); border-radius:8px;
@@ -1164,7 +1249,13 @@ function renderAll(j){
     i += 1;
   }
   const main = j.windows.find(x => x.visible !== false);
-  if (main) document.title = main.props.TITLE || "PyBASIC";
+  if (main){
+    document.title = main.props.TITLE || "PyBASIC";
+    if(typeof main.props.THEME === "string")
+      applyDocumentTheme(main.props.THEME);
+    else
+      applyDocumentTheme("dark");
+  }
   renderDialog(j.dialog);
   hotkeysKnown = j.hotkeys || [];
   restoreFocus();
@@ -1173,7 +1264,12 @@ function renderAll(j){
 function renderWindow(w){
   const win = el("div","win"); win.id = "win-"+w.id;
   win.dataset.wid = w.id;
-  if (w.props.THEME) {
+  const thm = (typeof w.props.THEME === "string" && THEMES[w.props.THEME])
+    ? w.props.THEME : null;
+  if (thm){
+    win.classList.add("theme-" + thm);
+    applyThemeVars(win, thm);
+  } else if (w.props.THEME) {
     win.style.background = w.props.THEME[1];
     win.style.color = w.props.THEME[2];
     win.style.setProperty("--panel", w.props.THEME[1]);
@@ -1187,12 +1283,33 @@ function renderWindow(w){
   }
   const tb = el("div","titlebar");
   const t = el("span"); t.textContent = w.props.TITLE || w.id;
-  const x = el("span","x"); x.textContent = "\\u2715";
-  x.onclick = () => rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
-     if(!resp.veto) win.remove(); });
-  tb.appendChild(t); tb.appendChild(x);
+  tb.appendChild(t);
+  if(thm === "macos"){
+    const mk = (cls, fn) => { const d = el("span","tl "+cls);
+      if(fn) d.onclick = fn; return d; };
+    tb.appendChild(mk("tl-close", () =>
+      rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
+        if(!resp.veto) win.remove(); })));
+    tb.appendChild(mk("tl-min", () => { win.classList.add("hidden"); }));
+    tb.appendChild(mk("tl-max", () => {
+      if(win.style.width === "100vw"){
+        win.style.width = (w.props.WIDTH||640)+"px";
+        win.style.height = (w.props.HEIGHT||480)+"px";
+      } else {
+        win.style.width = "100vw"; win.style.height = "100vh";
+        win.style.left = "0px"; win.style.top = "0px";
+      }
+    }));
+  } else {
+    const x = el("span","x"); x.textContent = "\\u2715";
+    x.onclick = () => rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
+       if(!resp.veto) win.remove(); });
+    tb.appendChild(x);
+  }
   tb.addEventListener("mousedown", (e)=>{
-    if(e.target === x) return;
+    if(e.target.classList && (e.target.classList.contains("x") ||
+       e.target.classList.contains("tl")))
+      return;
     dragWin = {win: win, id: w.id, dx: e.clientX - win.offsetLeft, dy: e.clientY - win.offsetTop};
     e.preventDefault();
   });
@@ -1205,6 +1322,51 @@ function renderWindow(w){
 
 function el(tag, cls, wid){ const e = document.createElement(tag);
   if(cls) e.className = cls; if(wid) e.dataset.wid = wid; return e; }
+
+// ---- themes --------------------------------------------------------------
+const THEMES = {
+  dark: {
+    vars: { "--bg": "#1e1e1e", "--fg": "#d4d4d4", "--panel": "#252526",
+            "--line": "#3a3a3a", "--accent": "#4477aa", "--btn": "#2d2d30",
+            "--field": "#1b1b1b", "--title-fg": "#d4d4d4" },
+    font: "'Segoe UI', sans-serif"
+  },
+  light: {
+    vars: { "--bg": "#ffffff", "--fg": "#1a1a1a", "--panel": "#f3f3f3",
+            "--line": "#c8c8c8", "--accent": "#2a6fc9", "--btn": "#e8e8e8",
+            "--field": "#ffffff", "--title-fg": "#1a1a1a" },
+    font: "'Segoe UI', sans-serif"
+  },
+  win7: {
+    vars: { "--bg": "#f0f0f0", "--fg": "#1a1a1a", "--panel": "#f0f0f0",
+            "--line": "#adbbc4", "--accent": "#3399ff", "--btn": "#f2f2f2",
+            "--field": "#ffffff", "--title-fg": "#17364e" },
+    font: "'Segoe UI', Tahoma, sans-serif"
+  },
+  winxp: {
+    vars: { "--bg": "#ece9d8", "--fg": "#000000", "--panel": "#ece9d8",
+            "--line": "#7f9db9", "--accent": "#316ac5", "--btn": "#f4f2ea",
+            "--field": "#ffffff", "--title-fg": "#ffffff" },
+    font: "Tahoma, 'Segoe UI', sans-serif"
+  },
+  macos: {
+    vars: { "--bg": "#f6f6f6", "--fg": "#1d1d1f", "--panel": "#f6f6f6",
+            "--line": "#d1d1d6", "--accent": "#007aff", "--btn": "#ffffff",
+            "--field": "#ffffff", "--title-fg": "#3a3a3a" },
+    font: "-apple-system, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif"
+  }
+};
+function applyThemeVars(el, name){
+  const th = THEMES[name];
+  if(!th) return;
+  for(const k in th.vars) el.style.setProperty(k, th.vars[k]);
+  el.style.fontFamily = th.font;
+}
+function applyDocumentTheme(name){
+  if(!THEMES[name]) return;
+  applyThemeVars(document.documentElement, name);
+  document.body.className = "theme-" + name;
+}
 
 function renderNode(n){
   const k = n.kind;

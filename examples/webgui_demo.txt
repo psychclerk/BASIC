@@ -27,6 +27,10 @@ CREATE WINDOW main
             TITLE = "Dialogs"
             ITEMS = [["Message", d_msg], ["Confirm", d_confirm], ["Input", d_input], ["Password", d_pass], ["Multiline", d_multi], ["Choice", d_choice], ["Number", d_number], ["Colour", d_color], ["Font", d_font], ["Open File", d_open], ["Save File", d_save], ["Folder", d_dir], ["Date", d_date]]
         END CREATE
+        CREATE MENU mtheme
+            TITLE = "Theme"
+            ITEMS = [["Dark", t_dark], ["Light", t_light], ["Windows 7", t_win7], ["Windows XP", t_winxp], ["macOS", t_mac]]
+        END CREATE
         CREATE MENU mhelp
             TITLE = "Help"
             ITEMS = [["Keyboard Map", m_keys, "F1"], ["About", m_about]]
@@ -547,6 +551,36 @@ END SUB
 SUB d_date()
     v = DATE_DIALOG("Date")
     sb.TEXT = "Date: " + str(v)
+END SUB
+
+SUB t_dark()
+    main.THEME = "dark"
+    palette.THEME = "dark"
+    sb.TEXT = "Theme: dark"
+END SUB
+
+SUB t_light()
+    main.THEME = "light"
+    palette.THEME = "light"
+    sb.TEXT = "Theme: light"
+END SUB
+
+SUB t_win7()
+    main.THEME = "win7"
+    palette.THEME = "win7"
+    sb.TEXT = "Theme: Windows 7 Aero"
+END SUB
+
+SUB t_winxp()
+    main.THEME = "winxp"
+    palette.THEME = "winxp"
+    sb.TEXT = "Theme: Windows XP Luna"
+END SUB
+
+SUB t_mac()
+    main.THEME = "macos"
+    palette.THEME = "macos"
+    sb.TEXT = "Theme: macOS"
 END SUB
 
 HOTKEY("F1", m_keys)
