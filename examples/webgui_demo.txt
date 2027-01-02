@@ -11,6 +11,8 @@
 S = {"color": "#3498db"}
 PAL = ["#e74c3c", "#27ae60", "#3498db", "#f1c40f"]
 
+IMPORT gui
+
 # ------------------------------------------------------------------ main ----
 CREATE WINDOW main
     TITLE = "PyBASIC WebGUI Showcase"
