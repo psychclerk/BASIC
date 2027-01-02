@@ -41,7 +41,7 @@ S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "cursor": "Ln 1, Col 1", "status_left": "Ready",
      "help_routed": FALSE, "help_hist": [], "help_pos": -1,
      "recent": [], "buffers": [], "cur": 0, "closing": FALSE,
-     "show_lineno": TRUE, "wrap": FALSE, "find_case": FALSE, "fontsize": 12}
+     "show_lineno": TRUE, "wrap": FALSE, "find_case": FALSE, "fontsize": 15}
 
 # ---------------------------------------------------------------- help pages
 welcomePage = """
@@ -262,6 +262,7 @@ MARK_ALL(pattern) marks every match (returns the count),
 CLEAR_MARKS() clears them, SET_BOOKMARK(line) sets a bookmark.
 Notebook runtime: docs.ADD_EDITOR(title) adds an editor tab,
 docs.SET_TITLE(i, t), docs.REMOVE(i), docs.SELECTED(), docs.COUNT().
+Tab 0 is the fixed Output tab; buffer i lives at tab i+1.
 App-wide shortcut keys: HOTKEY("CTRL+S").  Menu accelerators:
 ITEMS = [["Save", sub, "CTRL+S"]].
 
@@ -402,26 +403,15 @@ CREATE WINDOW ui
 
         CREATE VBOX edcol
             FILL = "both"
-            CREATE SPLITTER outsplit
-                SPLIT = "vertical"
-                SASH = 4800
-                GRAVITY = 1.0
-                MIN_PANE = 190
-                CREATE VBOX edtop
-                    FILL = "both"
-                    CREATE NOTEBOOK docs
-                        FILL = "both"
-                        ON CHANGE DO
-                            onTabChange()
-                        END ON
-                    END CREATE
-                END CREATE
-        CREATE VBOX outcol
-            FILL = "both"
-            CREATE NOTEBOOK outnb
+            CREATE NOTEBOOK docs
                 FILL = "both"
+                CLOSABLE = TRUE
+                ON CHANGE DO
+                    onTabChange()
+                END ON
                 CREATE TAB outpage
                     TITLE = "Output"
+                    FIXED = TRUE
                     CREATE VBOX outvbox
                         FILL = "both"
                         CREATE HBOX outrun
@@ -437,7 +427,6 @@ CREATE WINDOW ui
                         END CREATE
                         CREATE TEXTAREA cliOut
                             FILL = "both"
-                            HEIGHT = 120
                             READONLY = TRUE
                             WRAP = FALSE
                             TEXT = ""
@@ -446,9 +435,8 @@ CREATE WINDOW ui
                 END CREATE
             END CREATE
         END CREATE
-        END CREATE
-        END CREATE
-        END CREATE
+    END CREATE
+
 
     CREATE STATUS_BAR sb
         TEXT = "Ready"
@@ -580,6 +568,7 @@ loadRecents()
 SHOW ui
 doNew()
 docs.ON_CHANGE(onTabChanged)
+docs.ON_TAB_CLOSE(onTabClose)
 setStatus("Ready - F5 runs the program, F1 opens help, Help menu for the full reference")
 RUN
 
@@ -633,7 +622,7 @@ SUB bufferSetTitle(idx)
     IF b["dirty"] THEN
         cap = cap + " *"
     END IF
-    docs.SET_TITLE(idx, cap)
+    docs.SET_TITLE(idx + 1, cap)
 END SUB
 
 SUB baseNameOf(path)
@@ -751,7 +740,7 @@ FUNCTION fontApply(delta)
         S["fontsize"] = 28
     END IF
     FOR i = 0, LEN(S["buffers"]) - 1 DO
-        S["buffers"][i]["ed"].SET_FONT("Courier New", S["fontsize"])
+        S["buffers"][i]["ed"].SET_FONT("Consolas", S["fontsize"])
     END FOR
     setStatus("Font size: " + STR(S["fontsize"]))
 END FUNCTION
@@ -1016,7 +1005,9 @@ SUB onTabChanged(idx)
     IF S["closing"] THEN
         RETURN
     END IF
+    idx = idx - 1
     IF idx < 0 OR idx >= LEN(S["buffers"]) THEN
+        setStatus("Output")
         RETURN
     END IF
     S["cur"] = idx
@@ -1052,14 +1043,14 @@ SUB loadFile(path)
     IF idx > -1 THEN
         S["cur"] = idx
         S["cur_path"] = path
-        docs.tabsSelect(idx)
+        docs.tabsSelect(idx + 1)
         setTitle()
         scanOutline()
         refreshStatus()
         RETURN
     END IF
     bufferAdd(baseNameOf(path), path, readTextFile(path))
-    docs.tabsSelect(S["cur"])
+    docs.tabsSelect(S["cur"] + 1)
     markClean()
     scanOutline()
     jumpToLine(1)
@@ -1084,7 +1075,7 @@ SUB doNew()
         marker = "<untitled" + title[8:LEN(title) - 4] + ">"
     END IF
     bufferAdd(title, marker, "# " + title + "\n# A fresh PyBASIC program.\n\nPRINT \"Hello from PyBASIC\"\n")
-    docs.tabsSelect(S["cur"])
+    docs.tabsSelect(S["cur"] + 1)
     markClean()
     scanOutline()
     jumpToLine(1)
@@ -1132,9 +1123,13 @@ SUB doSaveAs()
     rememberRecent(path)
 END SUB
 
-SUB mCloseTab()
-    IF LEN(S["buffers"]) == 0 THEN
+SUB closeTabAt(idx)
+    IF idx < 0 OR idx >= LEN(S["buffers"]) THEN
         RETURN
+    END IF
+    IF idx != S["cur"] THEN
+        S["cur"] = idx
+        docs.tabsSelect(idx + 1)
     END IF
     b = curBuf()
     IF b == NULL THEN
@@ -1152,8 +1147,7 @@ SUB mCloseTab()
         END IF
     END IF
     S["closing"] = TRUE
-    idx = S["cur"]
-    docs.REMOVE(idx)
+    docs.REMOVE(idx + 1)
     S["buffers"].pop(idx)
     S["closing"] = FALSE
     IF LEN(S["buffers"]) == 0 THEN
@@ -1164,18 +1158,27 @@ SUB mCloseTab()
         S["cur"] = LEN(S["buffers"]) - 1
     END IF
     S["cur_path"] = curBuf()["path"]
-    docs.tabsSelect(S["cur"])
+    docs.tabsSelect(S["cur"] + 1)
     setTitle()
     scanOutline()
     refreshStatus()
+END SUB
+
+SUB mCloseTab()
+    closeTabAt(S["cur"])
+END SUB
+
+SUB onTabClose(tabIdx)
+    closeTabAt(tabIdx - 1)
 END SUB
 
 SUB onTabChange()
     IF "closing" IN S AND S["closing"] THEN
         RETURN
     END IF
-    idx = docs.SELECTED()
+    idx = docs.SELECTED() - 1
     IF idx < 0 OR idx >= LEN(S["buffers"]) THEN
+        setStatus("Output")
         RETURN
     END IF
     S["cur"] = idx
@@ -1358,6 +1361,7 @@ FUNCTION launchRun(jit)
     END IF
     cliAppend(runLabel + " ---")
     setStatus("Running: " + S["cur_path"])
+    docs.tabsSelect(0)
     TASK_RUN("idecli", "runCaptureWorker")
     RETURN TRUE
 END FUNCTION

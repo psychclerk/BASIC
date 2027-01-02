@@ -444,6 +444,27 @@ class WebBackend:
                 self._fail(e)
             return {"ok": True, "handled": True}
 
+        if event == "TABCLOSE" and node is not None and node["kind"] == "NOTEBOOK":
+            cb = self.handlers.get((wid, "TABCLOSE"))
+            if cb is None:
+                # default: just remove the page
+                pages = [self.nodes[c] for c in node["children"]]
+                idx = int(payload.get("index", -1))
+                if 0 <= idx < len(pages):
+                    self.destroy(pages[idx]["id"])
+                    self.bump()
+                return {"ok": True}
+            try:
+                idx = int(payload.get("index", -1))
+                params = getattr(cb, "params", None)
+                if params and len(params) >= 1:
+                    cb(idx)
+                else:
+                    cb()
+            except Exception as e:
+                self._fail(e)
+            return {"ok": True}
+
         if event == "MENUITEM":
             items = (node or {}).get("props", {}).get("items", [])
             label = payload.get("label")
@@ -999,6 +1020,9 @@ class WebBackend:
         if up == "ON_CLICK":
             self.handlers[(wid, "CLICK")] = arg(0)
             return None
+        if up in ("ON_TAB_CLOSE", "ONTABCLOSE"):
+            self.handlers[(wid, "TABCLOSE")] = arg(0)
+            return None
         raise NotImplementedError(
             "web backend: .%s() on %s is not supported yet" % (up, kind))
 
@@ -1110,6 +1134,7 @@ body { margin:0; background:#111; color:var(--fg);
 .titlebar { background:#333; padding:4px 8px; font-weight:600;
             display:flex; justify-content:space-between; }
 .titlebar .x { cursor:pointer; padding:0 6px; }
+      .titlebar .x.inert, .titlebar .x.inert:hover { cursor: default; background: transparent; opacity: .45; }
 .titlebar .x:hover { background:#c44; }
 .wbody { flex:1; display:flex; flex-direction:column; }
 .vbox { display:flex; flex-direction:column; flex:1; min-height:0; }
@@ -1299,6 +1324,13 @@ body.theme-win7 .dlg, body.theme-winxp .dlg { background:#f0f0f0; color:#1a1a1a;
 body.theme-macos .dlg { background:#f6f6f6; color:#1d1d1f;
   border:1px solid #c8c8c8; border-radius:10px; }
 body.theme-win7 .dlg .tt, body.theme-winxp .dlg .tt { color:#17364e; }
+.dlg .tt { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dlg .tt .dlgmax { cursor: pointer; padding: 0 6px; border-radius: 4px; opacity: .7; }
+.dlg .tt .dlgmax:hover { opacity: 1; background: var(--hover, #333); }
+#dlgoverlay .dlg.maxed { width: 96vw; max-width: none; height: 92vh; display: flex; flex-direction: column; overflow: auto; }
+#dlgoverlay .dlg.maxed .pfile-list { height: auto; flex: 1; min-height: 240px; }
+.pbtn .tabx { margin-left: 7px; opacity: .55; padding: 0 2px; }
+.pbtn .tabx:hover { opacity: 1; color: #e66; }
 body.theme-macos .dlg .tt { color:#3a3a3a; }
 body.theme-winxp .dlg .pbtn, body.theme-win7 .dlg .pbtn {
   background:linear-gradient(180deg,#f8f8f8,#e4e8ec); color:#1a1a1a;
@@ -1476,7 +1508,7 @@ function renderAll(j){
     } else {
       const old = document.getElementById("win-" + w.id);
       if (old) old.remove();
-      win = renderWindow(w);
+      win = renderWindow(w, i === 0);
       winCache[w.id] = {key: key, el: win};
     }
     let pos = winPos[w.id];
@@ -1560,7 +1592,7 @@ function hasTallWidget(n){
   return (n.children||[]).some(hasTallWidget);
 }
 
-function renderWindow(w){
+function renderWindow(w, isMain){
   const win = el("div","win"); win.id = "win-"+w.id;
   win.dataset.wid = w.id;
   const thm = (typeof w.props.THEME === "string" && THEMES[w.props.THEME])
@@ -1586,7 +1618,7 @@ function renderWindow(w){
     const grp = el("span","tl-group");
     const mk = (cls, fn) => { const d = el("span","tl "+cls);
       if(fn) d.onclick = fn; return d; };
-    grp.appendChild(mk("tl-close", () =>
+    grp.appendChild(mk("tl-close", isMain ? null : () =>
       rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
         if(!resp.veto) win.remove(); })));
     grp.appendChild(mk("tl-min", () => { win.classList.add("hidden"); }));
@@ -1608,8 +1640,13 @@ function renderWindow(w){
   } else {
     tb.appendChild(t);
     const x = el("span","x"); x.textContent = "\\u2715";
-    x.onclick = () => rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
-       if(!resp.veto) win.remove(); });
+    if(!isMain){
+      x.onclick = () => rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
+        if(!resp.veto) win.remove(); });
+    } else {
+      x.classList.add("inert");
+      x.title = "";
+    }
     tb.appendChild(x);
   }
   tb.addEventListener("mousedown", (e)=>{
@@ -2117,20 +2154,35 @@ function renderNode(n){
     const d = el("div","vbox", n.id);
     const pages = n.children;
     const selIdx = Math.min(n.props.selected || 0, pages.length - 1);
+    const closable = !!(n.props && n.props.CLOSABLE);
     const bar = el("div","toolbar");
     pages.forEach((p, i) => {
       const t = el("button","pbtn", p.id);
       t.textContent = p.text || (p.props && p.props.TITLE) || ("tab " + (i+1));
       if(i === selIdx) t.style.background = "var(--accent)";
-      t.onclick = () => rpc({op:"event", wid:n.id, event:"CHANGE",
-        payload:{index:i}});
+      if(closable && !(p.props && p.props.FIXED)){
+        const xc = el("span","tabx");
+        xc.textContent = "\\u00d7";
+        xc.title = "Close tab";
+        xc.onclick = async (ev) => {
+          ev.stopPropagation();
+          await flushEdits();
+          rpc({op:"event", wid:n.id, event:"TABCLOSE", payload:{index:i}});
+        };
+        t.appendChild(xc);
+      }
+      t.onclick = () => rpc({op:"event", wid:n.id, event:"CHANGE", payload:{index:i}});
       bar.appendChild(t);
     });
     d.appendChild(bar);
     const page = pages[selIdx];
-    if(page){ const pc = el("div","vbox");
+    if(page){
+      const pc = el("div","vbox");
+      pc.style.flex = "1 1 auto";
+      pc.style.minHeight = "0";
       for(const c of page.children) pc.appendChild(renderNode(c));
-      d.appendChild(pc); }
+      d.appendChild(pc);
+    }
     return d;
   }
   if(k === "LISTBOX"){
@@ -2635,7 +2687,25 @@ function renderDialog(d){
   document.addEventListener("keydown", dlgKeyHandler, true);
   const ov = el("div"); ov.id = "dlgoverlay";
   const box = el("div","dlg"+(d.type==="error"?" err":""));
-  const tt = el("div","tt"); tt.textContent = d.title || ""; box.appendChild(tt);
+  const tt = el("div","tt");
+  const ttTitle = document.createElement("span");
+  ttTitle.textContent = d.title || "";
+  tt.appendChild(ttTitle);
+  // Sizable dialogs (not small fixed notices) get a maximize/restore button.
+  const MAXABLE = ["file", "font", "color", "date", "choice", "prompt", "number"];
+  if (MAXABLE.includes(d.type)) {
+    const mx = el("span", "dlgmax");
+    mx.textContent = "\\u2922";
+    mx.title = "Maximize";
+    mx.onclick = () => {
+      const on = !box.classList.contains("maxed");
+      box.classList.toggle("maxed", on);
+      mx.textContent = on ? "\\u2923" : "\\u2922";
+      mx.title = on ? "Restore" : "Maximize";
+    };
+    tt.appendChild(mx);
+  }
+  box.appendChild(tt);
   const DLG_ICONS = {msg: "\\u2139\\uFE0F", error: "\\u26D4\\uFE0F",
                      confirm: "\\u2753", number: "\\u2753\\uFE0F",
                      color: "\\u{1F3A8}", font: "\\u{1F524}",
