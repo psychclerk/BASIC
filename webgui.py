@@ -1231,7 +1231,26 @@ const ICONS = {new:"\\u{1F4C4}",open:"\\u{1F4C2}",save:"\\u{1F4BE}",find:"\\u{1F
  exit:"\\u{1F6AA}",wrap:"\\u{1F501}"};
 
 let seq = 0;
-const est = {};            // id -> {rev, text} browser-side value cache
+let docTheme = "winxp";    // default theme for windows without their own THEME
+const est = {};            // id -> {rev, text, dirty} browser-side value cache
+
+// Send any pending (debounced) text edits immediately, so a button click
+// that reads .VALUE/.TEXT sees what the user typed (e.g. Save Notes).
+function flushEdits(){
+  const jobs = [];
+  for (const wid in est){
+    if (!est[wid].dirty) continue;
+    est[wid].dirty = false;
+    const elm = document.querySelector('[data-wid="' + wid + '"]');
+    if (!elm || !("value" in elm)) continue;
+    jobs.push(fetch("/rpc", {method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({op: "event", wid: wid, event: "CHANGE",
+        payload: {text: elm.value,
+                  sel: [elm.selectionStart || 0, elm.selectionEnd || 0]}})}));
+  }
+  return Promise.all(jobs);
+}
 let hotkeysKnown = [];
 let selFocus = null, selPos = null;
 let openMenuId = null;
@@ -1354,7 +1373,7 @@ function renderAll(j){
     if(typeof main.props.THEME === "string")
       applyDocumentTheme(main.props.THEME);
     else
-      applyDocumentTheme("dark");
+      applyDocumentTheme("winxp");
   }
   renderDialog(j.dialog);
   hotkeysKnown = j.hotkeys || [];
@@ -1373,7 +1392,7 @@ function renderWindow(w){
   const win = el("div","win"); win.id = "win-"+w.id;
   win.dataset.wid = w.id;
   const thm = (typeof w.props.THEME === "string" && THEMES[w.props.THEME])
-    ? w.props.THEME : null;
+    ? w.props.THEME : docTheme;
   if (thm){
     win.classList.add("theme-" + thm);
     applyThemeVars(win, thm);
@@ -1484,6 +1503,7 @@ function applyThemeVars(el, name){
 }
 function applyDocumentTheme(name){
   if(!THEMES[name]) return;
+  docTheme = name;
   applyThemeVars(document.documentElement, name);
   document.body.className = "theme-" + name;
 }
@@ -1513,8 +1533,9 @@ function renderNode(n){
         if(it[0] === "-"){ dd.appendChild(el("div","sep")); continue; }
         const item = el("div","itm"); item.textContent = it[0];
         if(it[1]){ item.style.opacity = ".45"; item.style.pointerEvents = "none"; }
-        item.onclick = (ev)=>{ ev.stopPropagation();
+        item.onclick = async (ev)=>{ ev.stopPropagation();
           openMenuId = null;
+          await flushEdits();
           rpc({op:"event", wid:c.id, event:"MENUITEM", payload:{label:it[0]}});
           renderAll(lastTree); };
         dd.appendChild(item);
@@ -1536,7 +1557,8 @@ function renderNode(n){
         const b = el("button","pbtn", c.id);
         b.textContent = (ICONS[c.props.ICON]||"") + (c.text ? " "+c.text : "");
         b.title = c.props.TOOLTIP || c.text || c.id;
-        b.onclick = ()=>rpc({op:"event", wid:c.id, event:"CLICK"});
+        b.onclick = async ()=>{ await flushEdits();
+          rpc({op:"event", wid:c.id, event:"CLICK"}); };
         if(c.props.DISABLED) b.disabled = true;
         d.appendChild(b);
       } else { d.appendChild(renderNode(c)); }
@@ -1548,7 +1570,8 @@ function renderNode(n){
   if(k === "BUTTON"){
     const b = el("button","pbtn", n.id);
     b.textContent = (ICONS[n.props.ICON] ? ICONS[n.props.ICON]+" " : "") + n.text;
-    b.onclick = ()=>rpc({op:"event", wid:n.id, event:"CLICK"});
+    b.onclick = async ()=>{ await flushEdits();
+      rpc({op:"event", wid:n.id, event:"CLICK"}); };
     if(n.props.DISABLED) b.disabled = true;
     if(n.props.TOOLTIP) b.title = n.props.TOOLTIP;
     return b;
@@ -1559,8 +1582,9 @@ function renderNode(n){
     if(n.props.PLACEHOLDER) i.placeholder = n.props.PLACEHOLDER;
     if(n.props.DISABLED) i.disabled = true;
     i.value = (est[n.id] && est[n.id].rev === n.text_rev) ? est[n.id].text : (n.text||"");
-    est[n.id] = {rev:n.text_rev, text:i.value};
-    i.oninput = debounce(()=>{ est[n.id].text = i.value;
+    est[n.id] = {rev:n.text_rev, text:i.value, dirty:(est[n.id] && est[n.id].dirty) || false};
+    i.addEventListener("input", ()=>{ est[n.id].dirty = true; });
+    i.oninput = debounce(()=>{ est[n.id].text = i.value; est[n.id].dirty = false;
       rpc({op:"event", wid:n.id, event:"CHANGE",
         payload:{text:i.value, sel:[i.selectionStart||0, i.selectionEnd||0]}}); },200);
     return i;
@@ -1585,11 +1609,12 @@ function renderNode(n){
     if(n.props.READONLY) t.readOnly = true;
     const st = est[n.id];
     t.value = (st && st.rev === n.text_rev) ? st.text : (n.text||"");
-    est[n.id] = {rev:n.text_rev, text:t.value};
+    est[n.id] = {rev:n.text_rev, text:t.value, dirty:(st && st.dirty) || false};
+    t.addEventListener("input", ()=>{ est[n.id].dirty = true; });
     if(n.sel_cmd){ try{ t.setSelectionRange(n.sel_cmd[0], n.sel_cmd[1]); }catch(e){}
       t.focus(); }
     if(n.focus_cmd){ t.focus(); }
-    t.addEventListener("input", debounce(()=>{ est[n.id].text = t.value;
+    t.addEventListener("input", debounce(()=>{ est[n.id].text = t.value; est[n.id].dirty = false;
       rpc({op:"event", wid:n.id, event:"CHANGE",
         payload:{text:t.value, sel:[t.selectionStart, t.selectionEnd]}}); },200));
     const cur = debounce(()=>{
@@ -1628,6 +1653,8 @@ function renderNode(n){
     const items = n.props.items || n.props.ITEMS || [];
     const s = el("select","plb", n.id); s.multiple = true; s.size =
       Math.min(Math.max(items.length, 2), 12);
+    s.style.minHeight = Math.min(Math.max(items.length, 14), 24) * 22 + "px";
+    s.style.width = "100%";
     items.forEach((it, i)=>{
       const o = document.createElement("option"); o.value = i;
       o.textContent = Array.isArray(it) ? it[0] : it;
