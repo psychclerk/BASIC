@@ -2760,7 +2760,9 @@ def _db_get(path):
     key = os.path.abspath(str(path))
     conn = _db_connections.get(key)
     if conn is None:
-        conn = _sqlite3.connect(str(path))
+        # check_same_thread=False: event callbacks (wx/web) run on threads
+        # other than the one that opened the DB; sqlite3 serializes access.
+        conn = _sqlite3.connect(str(path), check_same_thread=False)
         conn.row_factory = _sqlite3.Row
         _db_connections[key] = conn
     _db_current["conn"] = conn
