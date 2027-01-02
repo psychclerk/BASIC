@@ -101,7 +101,7 @@ class WebBackend:
             if k == "items" and isinstance(v, list):
                 out[k] = [
                     [it[0], bool(it[3]) if len(it) > 3 else False]
-                    if isinstance(it, (list, tuple)) else [str(it), False]
+                    if isinstance(it, (list, tuple)) else str(it)
                     for it in v]
             elif callable(v):
                 out[k] = "<fn>"
@@ -1317,7 +1317,9 @@ function renderNode(n){
     const s = el("select","plb", n.id); s.multiple = true; s.size =
       Math.min(Math.max(items.length, 2), 12);
     items.forEach((it, i)=>{
-      const o = document.createElement("option"); o.value = i; o.textContent = it;
+      const o = document.createElement("option"); o.value = i;
+      o.textContent = Array.isArray(it) ? it[0] : it;
+      if(Array.isArray(it) && it[1]) o.disabled = true;
       if((n.sel || []).includes(i)) o.selected = true;
       s.appendChild(o);
     });
@@ -1329,7 +1331,9 @@ function renderNode(n){
     const items = n.props.items || n.props.ITEMS || [];
     const s = el("select","pe", n.id);
     items.forEach((it, i)=>{
-      const o = document.createElement("option"); o.value = i; o.textContent = it;
+      const o = document.createElement("option"); o.value = i;
+      o.textContent = Array.isArray(it) ? it[0] : it;
+      if(Array.isArray(it) && it[1]) o.disabled = true;
       s.appendChild(o);
     });
     if((n.sel||[]).length && n.sel[0] < items.length) s.value = String(n.sel[0]);
@@ -1512,7 +1516,6 @@ function renderNode(n){
     n.children.forEach((c, i)=>{
       const pane = el("div","vbox");
       pane.style.flex = (i === 0 && n.props.SASH) ? "0 0 " + n.props.SASH + "px" : "1";
-      pane.style.overflow = "auto";
       pane.appendChild(renderNode(c));
       d.appendChild(pane);
     });
