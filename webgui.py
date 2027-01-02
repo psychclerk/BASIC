@@ -22,6 +22,8 @@ Enable with PYBASIC_GUI=web, or `python gui.py --web examples/notepad.txt`.
 
 import http.server
 import json
+import os
+import re
 import threading
 import time
 import webbrowser
@@ -249,9 +251,10 @@ class WebBackend:
         return v
 
     def dlg_number(self, text, title, default, min_val, max_val):
-        v = self.dialog({"type": "prompt", "title": title or "Number",
+        v = self.dialog({"type": "number", "title": title or "Number",
                          "message": "" if text is None else str(text),
-                         "value": str(default)})
+                         "value": str(default),
+                         "min": min_val, "max": max_val})
         try:
             n = float(v)
             n = int(n) if float(n).is_integer() else n
@@ -264,18 +267,49 @@ class WebBackend:
         return n
 
     def dlg_font(self, title, default):
-        v = self.dialog({"type": "prompt", "title": title or "Font",
-                         "message": "Font name, size:",
+        v = self.dialog({"type": "font", "title": title or "Font",
+                         "message": "",
                          "value": "Consolas,12" if not default else str(default)})
-        if not v or "," not in v:
+        if isinstance(v, dict):
+            try:
+                sz = int(v.get("size", 12))
+            except (TypeError, ValueError):
+                sz = 12
+            return {"name": str(v.get("name", "Consolas")), "size": sz,
+                    "bold": bool(v.get("bold")), "italic": bool(v.get("italic")),
+                    "underline": bool(v.get("underline"))}
+        if not v or "," not in str(v):
             return None
-        name, size = v.rsplit(",", 1)
+        name, size = str(v).rsplit(",", 1)
         try:
             sz = int(size.strip())
         except ValueError:
             return None
         return {"name": name.strip(), "size": sz, "bold": False,
                 "italic": False, "underline": False}
+
+    def dlg_color(self, title, default="#ffffff"):
+        v = self.dialog({"type": "color", "title": title or "Colour",
+                         "message": "",
+                         "value": str(default or "#ffffff")})
+        if isinstance(v, str) and re.match(r"^#[0-9a-fA-F]{6}$", v.strip()):
+            return v.strip().lower()
+        return None
+
+    def dlg_file(self, mode="open", title="File", path=""):
+        v = self.dialog({"type": "file", "mode": str(mode),
+                         "title": title or "File", "message": "",
+                         "value": str(path or "")})
+        if isinstance(v, str) and v.strip():
+            return v
+        return None
+
+    def dlg_date(self, title, value=""):
+        v = self.dialog({"type": "date", "title": title or "Date",
+                         "message": "", "value": str(value or "")})
+        if isinstance(v, str) and v.strip():
+            return v
+        return None
 
     # -- events (cond held) ---------------------------------------------------
     def run_event(self, wid, event, payload):
@@ -1034,6 +1068,56 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
   height:12px; width:180px; }
 .pprogress .pbar { background:var(--accent); height:100%; }
 
+/* ---- calendar / date / time ---- */
+.pcal { background:var(--panel); border:1px solid var(--line); border-radius:6px;
+  padding:6px; user-select:none; }
+.pcal-head { display:flex; align-items:center; justify-content:space-between;
+  margin-bottom:4px; }
+.pcal-label { font-weight:600; }
+.pcal-nav { cursor:pointer; padding:2px 8px; border-radius:4px; }
+.pcal-nav:hover { background:var(--hover, #2a2a2a); }
+.pcal-grid { display:grid; grid-template-columns:28px repeat(6, 28px);
+  gap:1px; }
+.pcal-dow { font-size:10px; color:#888; text-align:center; font-weight:600; }
+.pcal-day { text-align:center; padding:4px 0; cursor:pointer; border-radius:4px;
+  font-size:12px; }
+.pcal-day:hover { background:var(--hover, #2a2a2a); }
+.pcal-day.pcal-sel { background:var(--accent); color:#fff; font-weight:600; }
+.pcal-empty { cursor:default; }
+.pcal-wrap { display:inline-block; }
+.pdp { position:relative; display:inline-block; }
+.pdp-btn { font-size:12px; }
+.pdp-pop { position:absolute; top:100%; left:0; z-index:60; margin-top:4px;
+  box-shadow:0 8px 24px rgba(0,0,0,.5); }
+.ptp select.pe { width:64px; margin-right:4px; }
+
+/* ---- file browser dialog ---- */
+.pfile { display:flex; flex-direction:column; gap:4px; }
+.pfile-path { font:11px monospace; background:var(--field); color:var(--fg);
+  border:1px solid var(--line); border-radius:4px; padding:3px 6px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pfile-list { height:240px; overflow:auto; border:1px solid var(--line);
+  border-radius:4px; }
+.pfile-item { padding:3px 8px; cursor:pointer; white-space:nowrap;
+  font-size:13px; }
+.pfile-item:hover { background:var(--hover, #2a2a2a); }
+.pfile-namerow { display:flex; gap:6px; }
+
+/* ---- color / font dialogs ---- */
+.pcolor { display:flex; flex-direction:column; gap:8px; align-items:flex-start; }
+.pcolor input[type="color"] { width:56px; height:32px; padding:0;
+  border:1px solid var(--line); border-radius:4px; background:none; }
+.pcolor-presets { display:flex; gap:5px; }
+.pswatch { width:20px; height:20px; border-radius:4px; cursor:pointer;
+  display:inline-block; border:1px solid var(--line); }
+.pfont { display:flex; flex-direction:column; gap:8px; }
+.pfont-styles { display:flex; gap:14px; }
+.pfont-preview { border:1px solid var(--line); border-radius:4px;
+  padding:8px; min-height:40px; background:var(--field); }
+.pchoice { display:flex; flex-direction:column; gap:4px; margin-bottom:8px; }
+.dlg-ic { font-size:20px; margin-right:10px; }
+.dlg .msg { display:flex; align-items:center; }
+
 /* ---- named themes ---- */
 .win.theme-win7 { border-radius:8px 8px 4px 4px; border:1px solid #7da2c4;
   box-shadow:0 8px 28px rgba(0,20,40,.45); }
@@ -1679,19 +1763,52 @@ function renderNode(n){
         payload:{text:i.value}}); },250);
     return i;
   }
-  if(k === "CALENDAR" || k === "DATEPICKER"){
-    const i = el("input","pe", n.id); i.type = "date";
-    if(n.props.VALUE) i.value = String(n.props.VALUE);
-    i.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
-      payload:{value:i.value}});
-    return i;
+  if(k === "CALENDAR"){
+    const d = el("div","pcal-wrap", n.id);
+    d.appendChild(buildCalendar(n.props.VALUE || null, (iso)=>{
+      n.props.VALUE = iso;
+      rpc({op:"event", wid:n.id, event:"CHANGE", payload:{value:iso}});
+    }));
+    return d;
+  }
+  if(k === "DATEPICKER"){
+    const wrap = el("span","pdp", n.id);
+    const btn = el("button","pe pdp-btn");
+    btn.textContent = n.props.VALUE || "\\u{1F4C5} pick date...";
+    const pop = el("div","pdp-pop");
+    pop.style.display = "none";
+    btn.onclick = (e)=>{ e.stopPropagation();
+      pop.style.display = pop.style.display === "none" ? "block" : "none"; };
+    pop.appendChild(buildCalendar(n.props.VALUE || null, (iso)=>{
+      btn.textContent = iso; n.props.VALUE = iso;
+      pop.style.display = "none";
+      rpc({op:"event", wid:n.id, event:"CHANGE", payload:{value:iso}});
+    }));
+    wrap.appendChild(btn); wrap.appendChild(pop);
+    return wrap;
   }
   if(k === "TIMEPICKER"){
-    const i = el("input","pe", n.id); i.type = "time";
-    if(n.props.VALUE) i.value = String(n.props.VALUE);
-    i.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
-      payload:{value:i.value}});
-    return i;
+    const wrap = el("span","ptp", n.id);
+    const cur = String(n.props.VALUE || "08:30").split(":");
+    const h = el("select","pe"); const m = el("select","pe");
+    for(let i = 0; i < 24; i++){
+      const o = document.createElement("option");
+      o.value = String(i).padStart(2,"0"); o.textContent = o.value;
+      if(String(cur[0]).padStart(2,"0") === o.value) o.selected = true;
+      h.appendChild(o);
+    }
+    for(let i = 0; i < 60; i++){
+      const o = document.createElement("option");
+      o.value = String(i).padStart(2,"0"); o.textContent = o.value;
+      if(String(cur[1]).padStart(2,"0") === o.value) o.selected = true;
+      m.appendChild(o);
+    }
+    const send = ()=>{ const v = h.value + ":" + m.value;
+      n.props.VALUE = v;
+      rpc({op:"event", wid:n.id, event:"CHANGE", payload:{value:v}}); };
+    h.onchange = send; m.onchange = send;
+    wrap.appendChild(h); wrap.appendChild(m);
+    return wrap;
   }
   if(k === "RICHTEXT"){
     const d = el("div","prich", n.id);
@@ -1859,6 +1976,43 @@ function renderNode(n){
 
 // ---- dialogs ----
 let dlgKeyHandler = null;
+
+function buildCalendar(sel, onpick){
+  const box = el("div","pcal");
+  let view = sel ? new Date(sel + "T12:00:00") : new Date();
+  view = new Date(view.getFullYear(), view.getMonth(), 1);
+  const head = el("div","pcal-head");
+  const prev = el("span","pcal-nav"); prev.textContent = "\\u25c0";
+  const label = el("span","pcal-label");
+  const next = el("span","pcal-nav"); next.textContent = "\\u25b6";
+  const grid = el("div","pcal-grid");
+  function render(){
+    label.textContent = view.toLocaleString("en",
+      {month:"long", year:"numeric"});
+    grid.textContent = "";
+    ["S","M","T","W","T","F","S"].forEach(d => {
+      const c = el("div","pcal-dow"); c.textContent = d; grid.appendChild(c); });
+    const first = new Date(view.getFullYear(), view.getMonth(), 1);
+    const days = new Date(view.getFullYear(), view.getMonth()+1, 0).getDate();
+    for(let i=0; i<first.getDay(); i++)
+      grid.appendChild(el("div","pcal-day pcal-empty"));
+    for(let d=1; d<=days; d++){
+      const c = el("div","pcal-day"); c.textContent = d;
+      const iso = view.getFullYear() + "-" +
+        String(view.getMonth()+1).padStart(2,"0") + "-" + String(d).padStart(2,"0");
+      if(iso === sel) c.classList.add("pcal-sel");
+      c.onclick = ()=>onpick(iso);
+      grid.appendChild(c);
+    }
+  }
+  prev.onclick = ()=>{ view = new Date(view.getFullYear(), view.getMonth()-1, 1); render(); };
+  next.onclick = ()=>{ view = new Date(view.getFullYear(), view.getMonth()+1, 1); render(); };
+  head.appendChild(prev); head.appendChild(label); head.appendChild(next);
+  box.appendChild(head); box.appendChild(grid);
+  render();
+  return box;
+}
+
 function renderDialog(d){
   const host = document.getElementById("overlays");
   host.textContent = "";
@@ -1870,7 +2024,10 @@ function renderDialog(d){
   dlgKeyHandler = (e)=>{
     if(!document.getElementById("dlgoverlay")) return;
     const tag = (e.target && e.target.tagName) || "";
-    if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const tt = (e.target && e.target.type) || "";
+    const isTextEntry = tag === "TEXTAREA" || tag === "SELECT" ||
+      (tag === "INPUT" && !["radio","checkbox","button"].includes(tt));
+    if(isTextEntry) return;
     const btns = [...document.querySelectorAll("#dlgoverlay .dlg .row .pbtn")];
     if(!btns.length) return;
     if(e.key === "Enter"){
@@ -1887,7 +2044,18 @@ function renderDialog(d){
   const ov = el("div"); ov.id = "dlgoverlay";
   const box = el("div","dlg"+(d.type==="error"?" err":""));
   const tt = el("div","tt"); tt.textContent = d.title || ""; box.appendChild(tt);
-  if(d.message){ const m = el("div","msg"); m.textContent = d.message; box.appendChild(m); }
+  const DLG_ICONS = {msg: "\\u2139\\uFE0F", error: "\\u26D4\\uFE0F",
+                     confirm: "\\u2753", number: "\\u2753\\uFE0F",
+                     color: "\\u{1F3A8}", font: "\\u{1F524}",
+                     date: "\\u{1F4C5}", file: "\\u{1F4C4}"};
+  if(d.message){
+    const m = el("div","msg");
+    if(DLG_ICONS[d.type]){ const ic = el("span","dlg-ic");
+      ic.textContent = DLG_ICONS[d.type]; m.appendChild(ic); }
+    const span = document.createElement("span");
+    span.textContent = d.message; m.appendChild(span);
+    box.appendChild(m);
+  }
   const row = el("div","row");
   const btn = (label, val) => {
     const b = el("button","pbtn"); b.textContent = label;
@@ -1898,14 +2066,159 @@ function renderDialog(d){
     for(const b of d.buttons)
       row.appendChild(btn(b.toUpperCase(), b));
   } else if(d.type === "choice"){
-    const sel = document.createElement("select"); sel.className="pe";
-    (d.items||[]).forEach((it,idx)=>{ const o=document.createElement("option");
-      o.value=it; o.textContent=it; sel.appendChild(o); });
-    if(d.items && d.items.length) sel.value = String(d.value ?? d.items[0]);
-    box.appendChild(sel);
+    const radios = el("div","pchoice");
+    (d.items||[]).forEach((it, i)=>{
+      const lab = el("label","lbl");
+      const r = document.createElement("input");
+      r.type = "radio"; r.name = "dlgchoice"; r.value = i;
+      r.checked = (i === (d.value ?? 0));
+      lab.appendChild(r);
+      const sp = document.createElement("span"); sp.textContent = " " + it;
+      lab.appendChild(sp);
+      radios.appendChild(lab);
+    });
+    box.appendChild(radios);
     row.appendChild(btn("Cancel", null));
-    const ok = btn("OK", null); ok.onclick = ()=>rpc({op:"dialog", value: sel.value});
+    const ok = btn("OK", null);
+    ok.onclick = ()=>{ const sel = radios.querySelector("input:checked");
+      rpc({op:"dialog", value: (d.items && sel) ? d.items[+sel.value] : null}); };
     row.appendChild(ok);
+  } else if(d.type === "number"){
+    const inp = el("input","pe"); inp.type = "number";
+    inp.value = d.value || "";
+    if(d.min !== null && d.min !== undefined) inp.min = d.min;
+    if(d.max !== null && d.max !== undefined) inp.max = d.max;
+    inp.onkeydown = (e)=>{ if(e.key==="Enter")
+      rpc({op:"dialog", value: inp.value}); };
+    box.appendChild(inp);
+    row.appendChild(btn("Cancel", null));
+    const ok = btn("OK", null); ok.onclick = ()=>rpc({op:"dialog", value: inp.value});
+    row.appendChild(ok);
+    setTimeout(()=>inp.focus(), 50);
+  } else if(d.type === "color"){
+    const wrap = el("div","pcolor");
+    const ci = document.createElement("input"); ci.type = "color";
+    ci.value = /^#[0-9a-fA-F]{6}$/.test(d.value || "") ? d.value : "#ffffff";
+    const tx = el("input","pe"); tx.type = "text"; tx.maxLength = 7;
+    tx.value = ci.value; tx.style.width = "110px";
+    ci.oninput = ()=> tx.value = ci.value;
+    tx.onchange = ()=>{ if(/^#[0-9a-fA-F]{6}$/.test(tx.value)) ci.value = tx.value; };
+    tx.onkeydown = (e)=>{ if(e.key==="Enter" &&
+      /^#[0-9a-fA-F]{6}$/.test(tx.value)) rpc({op:"dialog", value: tx.value}); };
+    wrap.appendChild(ci); wrap.appendChild(tx);
+    const presets = el("div","pcolor-presets");
+    ["#e74c3c","#e67e22","#f1c40f","#27ae60","#3498db","#9b59b6",
+     "#34495e","#ffffff","#7f8c8d","#000000"].forEach(c=>{
+      const s = el("span","pswatch"); s.style.background = c;
+      s.title = c;
+      s.onclick = ()=>{ ci.value = c; tx.value = c; };
+      presets.appendChild(s);
+    });
+    wrap.appendChild(presets);
+    box.appendChild(wrap);
+    row.appendChild(btn("Cancel", null));
+    const ok = btn("OK", null); ok.onclick = ()=>rpc({op:"dialog", value: tx.value});
+    row.appendChild(ok);
+  } else if(d.type === "font"){
+    const [fn, fs] = String(d.value || "Consolas,12").split(",");
+    const wrap = el("div","pfont");
+    const fam = el("select","pe"); fam.style.marginRight = "8px";
+    ["Consolas","Segoe UI","Arial","Tahoma","Courier New","Georgia",
+     "Times New Roman","Verdana","Helvetica","Comic Sans MS"].forEach(f=>{
+      const o = document.createElement("option"); o.value = f; o.textContent = f;
+      if(f === (fn || "Consolas")) o.selected = true;
+      fam.appendChild(o);
+    });
+    const size = el("select","pe");
+    ["8","9","10","11","12","14","16","18","20","24","28","36"].forEach(s=>{
+      const o = document.createElement("option"); o.value = s; o.textContent = s;
+      if(s === String((fs||"12").trim())) o.selected = true;
+      size.appendChild(o);
+    });
+    wrap.appendChild(fam); wrap.appendChild(size);
+    const styles = el("div","pfont-styles");
+    const mkc = (label, on) => { const lab = el("label","lbl");
+      const c = document.createElement("input"); c.type = "checkbox";
+      c.checked = !!on; lab.appendChild(c);
+      const sp = document.createElement("span"); sp.textContent = " " + label;
+      lab.appendChild(sp); return [lab, c]; };
+    const [blab, bchk] = mkc("Bold"); const [ilab, ichk] = mkc("Italic");
+    const [ulab, uchk] = mkc("Underline");
+    styles.appendChild(blab); styles.appendChild(ilab); styles.appendChild(ulab);
+    wrap.appendChild(styles);
+    const preview = el("div","pfont-preview");
+    const upd = ()=>{ preview.style.fontFamily = fam.value;
+      preview.style.fontSize = size.value + "px";
+      preview.style.fontWeight = bchk.checked ? "bold" : "normal";
+      preview.style.fontStyle = ichk.checked ? "italic" : "normal";
+      preview.style.textDecoration = uchk.checked ? "underline" : "none"; };
+    fam.onchange = upd; size.onchange = upd;
+    bchk.onchange = upd; ichk.onchange = upd; uchk.onchange = upd;
+    preview.textContent = "AaBbCc 123 — PyBASIC";
+    upd();
+    wrap.appendChild(preview);
+    box.appendChild(wrap);
+    row.appendChild(btn("Cancel", null));
+    const ok = btn("OK", null);
+    ok.onclick = ()=>rpc({op:"dialog", value:{name: fam.value,
+      size: +size.value, bold: bchk.checked, italic: ichk.checked,
+      underline: uchk.checked}});
+    row.appendChild(ok);
+  } else if(d.type === "date"){
+    let picked = /^\\d{4}-\\d{2}-\\d{2}$/.test(d.value || "") ? d.value : null;
+    box.appendChild(buildCalendar(picked, (iso)=>{ picked = iso; }));
+    row.appendChild(btn("Cancel", null));
+    const ok = btn("OK", null); ok.onclick = ()=>rpc({op:"dialog", value: picked});
+    row.appendChild(ok);
+  } else if(d.type === "file"){
+    const mode = d.mode || "open";
+    const wrap = el("div","pfile");
+    const crumb = el("div","pfile-path");
+    const list = el("div","pfile-list");
+    const nameInp = el("input","pe"); nameInp.style.flex = "1";
+    if(mode === "dir") nameInp.placeholder = "(folder selected above)";
+    const nameRow = el("div","pfile-namerow");
+    if(mode !== "dir"){ nameRow.appendChild(nameInp); box.appendChild(nameRow); }
+    const okBtn = btn(mode === "save" ? "Save" : "OK", null);
+    const load = (p) => {
+      rpc({op:"fs_list", path: p || ""}).then(r => {
+        if(!r.ok){ crumb.textContent = "Cannot read: " + (r.error||p);
+          list.textContent = ""; return; }
+        curPath = r.path;
+        crumb.textContent = r.path;
+        list.textContent = "";
+        if(r.parent){
+          const up = el("div","pfile-item pfile-dir"); up.textContent = "\\u2196 ..";
+          up.ondblclick = ()=>load(r.parent);
+          list.appendChild(up);
+        }
+        (r.entries||[]).forEach(e => {
+          const it = el("div","pfile-item" + (e[1] ? " pfile-dir" : ""));
+          it.textContent = (e[1] ? "\\u{1F4C1} " : "\\u{1F4C4} ") + e[0];
+          if(e[1]){
+            it.ondblclick = ()=>load(r.path + "/" + e[0].replace(/\\/$/,""));
+          } else {
+            it.onclick = ()=>{ nameInp.value = e[0]; };
+            it.ondblclick = ()=>{ nameInp.value = e[0]; okBtn.click(); };
+          }
+          list.appendChild(it);
+        });
+      });
+    };
+    okBtn.onclick = ()=>{
+      const base = curPath || crumb.textContent || d.value || "";
+      let out;
+      if(mode === "dir") out = base;
+      else if(mode === "save") out = nameInp.value
+        ? (base + "/" + nameInp.value) : null;
+      else out = nameInp.value ? (base + "/" + nameInp.value) : null;
+      rpc({op:"dialog", value: out});
+    };
+    let curPath = d.value || null;
+    box.appendChild(wrap); wrap.appendChild(crumb); wrap.appendChild(list);
+    row.appendChild(btn("Cancel", null));
+    row.appendChild(okBtn);
+    load(d.value || "");
   } else if(d.multiline){
     const ta = el("textarea","pta"); ta.value = d.value||"";
     ta.style.height="100px"; box.appendChild(ta);
@@ -2500,6 +2813,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         be = self.backend
         op = msg.get("op")
+        if op == "fs_list":
+            self._json(self._fs_list(str(msg.get("path") or "")))
+            return
         with be.cond:
             if op == "dialog":
                 be.resolve_dialog(msg.get("value"))
@@ -2511,6 +2827,34 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._json(resp)
                 return
             self._json(be.snapshot())
+
+    @staticmethod
+    def _fs_list(raw):
+        """Directory listing for the web file dialog (loopback-local app)."""
+        pth = os.path.expanduser(raw.strip())
+        if not pth:
+            pth = os.getcwd()
+        if os.path.isfile(pth):
+            pth = os.path.dirname(pth) or "/"
+        if not os.path.isdir(pth):
+            return {"ok": False, "error": "not a directory: %s" % pth}
+        dirs, files = [], []
+        try:
+            for name in os.listdir(pth):
+                full = os.path.join(pth, name)
+                try:
+                    if os.path.isdir(full):
+                        dirs.append([name + "/", True])
+                    else:
+                        files.append([name, False])
+                except OSError:
+                    continue
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        key = lambda e: e[0].lower()
+        parent = os.path.dirname(pth) or None
+        return {"ok": True, "path": pth, "parent": parent,
+                "entries": sorted(dirs, key=key) + sorted(files, key=key)}
 
 
 def start_server(backend, port=0):

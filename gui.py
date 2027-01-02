@@ -3231,10 +3231,7 @@ def _FOCUS(wid):
 def COLOR_DIALOG(title="Choose a colour", default="#ffffff"):
     """Open a colour picker; returns '#rrggbb' or NULL on cancel."""
     if _WEB is not None:
-        v = _WEB.dlg_prompt("Colour as #rrggbb:", title, default or "#ffffff")
-        if v and re.match(r"^#[0-9a-fA-F]{6}$", str(v).strip()):
-            return str(v).strip().lower()
-        return None
+        return _WEB.dlg_color(title, default)
     parent = _safe_parent()
     col = _to_wx_color(default) or wx.Colour(255, 255, 255)
     try:
@@ -3586,7 +3583,7 @@ def font_dialog(title="Font", default=None):
 
 def ask_date(title="Date"):
     if _WEB is not None:
-        return _WEB.dlg_prompt("", title, "") or ""
+        return _WEB.dlg_date(title) or ""
     # Headless opt-out (see ask_color for the rationale): deterministic empty date.
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
@@ -3630,7 +3627,7 @@ def ask_font(title="Font"):
 
 def openfile(title="Open", filter_str="All files|*.*"):
     if _WEB is not None:
-        return _WEB.dlg_prompt("File path to open:", title, "") or ""
+        return _WEB.dlg_file("open", title) or ""
     # GTK native chooser aborts without dbus (headless CI); the PYLUA_HEADLESS
     # opt-out returns the empty default instead of opening the dialog.
     if os.environ.get("PYLUA_HEADLESS"):
@@ -3647,7 +3644,7 @@ def openfile(title="Open", filter_str="All files|*.*"):
 
 def savefile(title="Save", filter_str="All files|*.*"):
     if _WEB is not None:
-        return _WEB.dlg_prompt("Save to path:", title, "") or ""
+        return _WEB.dlg_file("save", title) or ""
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
     parent = _safe_parent()
@@ -3662,7 +3659,7 @@ def savefile(title="Save", filter_str="All files|*.*"):
 
 def folder(title="Folder", path=""):
     if _WEB is not None:
-        return _WEB.dlg_prompt("Folder path:", title, path or "") or ""
+        return _WEB.dlg_file("dir", title, path) or ""
     if os.environ.get("PYLUA_HEADLESS"):
         return ""
     parent = _safe_parent()

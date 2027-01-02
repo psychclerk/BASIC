@@ -95,7 +95,8 @@ def main():
     deadline = time.time() + 10
     while be.pending is None and time.time() < deadline:
         time.sleep(0.05)
-    assert be.pending and be.pending["type"] == "prompt"
+    assert be.pending and be.pending["type"] == "file" \
+        and be.pending.get("mode") == "save"
     rpc({"op": "dialog", "value": tmp})
     th.join(30)
     assert not th.is_alive()
