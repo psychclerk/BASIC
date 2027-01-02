@@ -1,142 +1,289 @@
 # =============================================================================
-# todo.txt — comprehensive Todo application with SQLite persistence.
+# todo.txt — Todo Manager with SQLite persistence (webgui-demo style).
 #
-# Features:
-#   - Tasks stored in an SQLite database (todo.db) via the DB_* builtins
-#   - Add / toggle done / delete tasks, clear completed
-#   - Priority (High/Medium/Low), due date, free-text search filter
-#   - Live status bar counts
+# Run:  python basic.py examples/todo.txt      (native wx)
+#       SET PYBASIC_GUI=web & python basic.py examples/todo.txt  (browser)
 #
-# Run with:  python basic.py examples/todo.txt   (or with PYBASIC_GUI=web)
+# Features
+#   - Tasks stored in SQLite (todo.db) via the DB_* builtins
+#   - Add / toggle done / delete / clear completed / save notes
+#   - Priority + due date, overdue marker, live search-free filter combo
+#   - Tasks + Stats tabs, toolbar, menus with accelerators, themes, hotkeys
 #
-# IMPORTANT dialect notes embodied here:
-#   - SUBs share module state only through MUTATION (list.append / dict
-#     index assignment). Reassigning a name inside a SUB creates a local.
-#   - SELECT is a reserved word; the filter uses a COMBOBOX + SEL index.
+# Dialect notes (same rules the demo follows):
+#   - SUBs share state only through the S dict and in-place list mutation
+#   - every block closes with END CREATE / END ON / END SUB
 # =============================================================================
+
+S = {"filter": "All", "tasks": []}
+DB_FILE = "todo.db"
 
 IMPORT gui
 
-DB_FILE = "todo.db"
+# ---------------------------------------------------------------- window ----
 
-# ---------- shared state (mutated in place by handlers) ----------
-tasks = []                                  # rows currently shown
-state = {"filter": "All", "search": ""}
+CREATE WINDOW main
+    TITLE = "Todo Manager — SQLite"
+    CENTER = TRUE
 
-# =============================================================================
-#  Database helpers
-# =============================================================================
+    CREATE MENUBAR mb
+        CREATE MENU m_file
+            TITLE = "File"
+            ITEMS = [["New Task", on_add, "CTRL+N"], ["Quit", m_quit, "CTRL+Q"]]
+        END CREATE
+        CREATE MENU m_task
+            TITLE = "Task"
+            ITEMS = [["Toggle Done", on_toggle, "CTRL+T"], ["Delete", on_delete, "CTRL+DEL"], ["Clear Completed", on_clear]]
+        END CREATE
+        CREATE MENU m_view
+            TITLE = "View"
+            ITEMS = [["All", f_all], ["Active", f_active], ["Done", f_done]]
+        END CREATE
+        CREATE MENU m_theme
+            TITLE = "Theme"
+            ITEMS = [["Dark", t_dark], ["Light", t_light], ["Windows 7", t_win7], ["Windows XP", t_winxp], ["macOS", t_mac]]
+        END CREATE
+        CREATE MENU m_help
+            TITLE = "Help"
+            ITEMS = [["About", m_about, "F1"]]
+        END CREATE
+    END CREATE
+
+    CREATE TOOLBAR tb
+        CREATE BUTTON tb_new
+            ICON = "plus"
+            TEXT = "Add"
+            ON CLICK DO
+                on_add()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_toggle
+            ICON = "check"
+            TEXT = "Toggle Done"
+            ON CLICK DO
+                on_toggle()
+            END ON
+        END CREATE
+        CREATE BUTTON tb_del
+            ICON = "error"
+            TEXT = "Delete"
+            ON CLICK DO
+                on_delete()
+            END ON
+        END CREATE
+        CREATE SEPARATOR tsep
+        END CREATE
+        CREATE BUTTON tb_refresh
+            ICON = "refresh"
+            TEXT = "Refresh"
+            ON CLICK DO
+                refresh()
+            END ON
+        END CREATE
+    END CREATE
+
+    CREATE VBOX root
+        PADDING = 8
+        SPACING = 8
+
+        CREATE NOTEBOOK nb
+            # ---------------------------------------------- tab: tasks --
+            CREATE TAB tab_tasks
+                TITLE = "Tasks"
+                CREATE VBOX vt
+                    SPACING = 6
+
+                    CREATE HBOX r_form
+                        SPACING = 6
+                        CREATE LABEL l_task
+                            TEXT = "Task:"
+                        END CREATE
+                        CREATE ENTRY title_entry
+                            PLACEHOLDER = "what needs doing?"
+                        END CREATE
+                        CREATE COMBOBOX prio_box
+                            ITEMS = ["High", "Medium", "Low"]
+                            SEL = 1
+                        END CREATE
+                        CREATE ENTRY due_entry
+                            PLACEHOLDER = "due YYYY-MM-DD"
+                        END CREATE
+                        CREATE BUTTON btn_add
+                            TEXT = "Add"
+                            ON CLICK DO
+                                on_add()
+                            END ON
+                        END CREATE
+                    END CREATE
+
+                    CREATE HBOX r_filter
+                        SPACING = 6
+                        CREATE LABEL l_filter
+                            TEXT = "Show:"
+                        END CREATE
+                        CREATE COMBOBOX filter_box
+                            ITEMS = ["All", "Active", "Done"]
+                            SEL = 0
+                            ON CHANGE DO
+                                on_filter()
+                            END ON
+                        END CREATE
+                        CREATE SPACER sp1
+                        END CREATE
+                        CREATE LABEL counts
+                            TEXT = ""
+                        END CREATE
+                    END CREATE
+
+                    CREATE LISTBOX task_list
+                        EXPAND = TRUE
+                        FILL = "both"
+                        ON SELECT DO
+                            on_pick()
+                        END ON
+                    END CREATE
+
+                    CREATE HBOX r_notes
+                        SPACING = 6
+                        CREATE LABEL l_notes
+                            TEXT = "Notes:"
+                        END CREATE
+                        CREATE TEXTAREA task_notes
+                            PLACEHOLDER = "notes for the selected task"
+                        END CREATE
+                        CREATE BUTTON btn_save
+                            TEXT = "Save Notes"
+                            ON CLICK DO
+                                on_save_notes()
+                            END ON
+                        END CREATE
+                    END CREATE
+                END CREATE
+            END CREATE
+
+            # --------------------------------------------- tab: stats ---
+            CREATE TAB tab_stats
+                TITLE = "Stats"
+                CREATE VBOX vs
+                    SPACING = 8
+                    CREATE LABEL st_total
+                        TEXT = "Total: 0"
+                    END CREATE
+                    CREATE LABEL st_active
+                        TEXT = "Active: 0"
+                    END CREATE
+                    CREATE LABEL st_done_lbl
+                        TEXT = "Done: 0"
+                    END CREATE
+                    CREATE LABEL st_prio
+                        TEXT = "High: 0 | Medium: 0 | Low: 0"
+                    END CREATE
+                    CREATE BUTTON b_refresh_stats
+                        TEXT = "Refresh Stats"
+                        ON CLICK DO
+                        refresh()
+                    END ON
+                END CREATE
+            END CREATE
+        END CREATE
+    END CREATE
+
+    CREATE STATUS_BAR sb
+        TEXT = "Ready — Ctrl+N new task, F1 about"
+    END CREATE
+END CREATE
+END CREATE
+
+OPEN_DATABASE(DB_FILE)
+init_db()
+refresh()
+HOTKEY("CTRL+N", on_add)
+HOTKEY("CTRL+Q", m_quit)
+HOTKEY("CTRL+T", on_toggle)
+HOTKEY("F1", m_about)
+
+SHOW main
+RUN
+
+# ----------------------------------------------------------------- subs -----
 
 SUB init_db()
     DB_EXECUTE("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, notes TEXT DEFAULT '', priority TEXT DEFAULT 'Medium', due TEXT DEFAULT '', done INTEGER DEFAULT 0, created TEXT DEFAULT '')")
 END SUB
 
-# =============================================================================
-#  Window tree
-# =============================================================================
+# index of the selected row (LISTBOX SEL is a list on the web, an int on wx)
+FUNCTION sel_row()
+    v = task_list.SEL
+    IF is_list(v) THEN
+        IF LEN(v) > 0 THEN
+            RETURN v[0]
+        END IF
+        RETURN -1
+    END IF
+    IF is_null(v) THEN
+        RETURN -1
+    END IF
+    RETURN v
+END FUNCTION
 
-CREATE WINDOW main
-    TITLE = "Todo Manager — SQLite"
-    WIDTH = 760
-    HEIGHT = 540
+SUB load_tasks()
+    rows = DB_QUERY("SELECT id, title, notes, priority, due, done FROM tasks ORDER BY done ASC, id DESC")
+    lst = S["tasks"]
+    WHILE LEN(lst) > 0 DO
+        lst.pop()
+    END WHILE
+    FOR r IN rows DO
+        IF S["filter"] == "All" THEN
+            lst.append(r)
+        ELSE IF S["filter"] == "Active" THEN
+            IF r["done"] == 0 THEN
+                lst.append(r)
+            END IF
+        ELSE
+            IF r["done"] == 1 THEN
+                lst.append(r)
+            END IF
+        END IF
+    END FOR
+END SUB
 
-    CREATE VBOX root
-        PADDING = 8
-        SPACING = 6
-
-        # ---- new-task form ----
-        CREATE HBOX r_form
-            SPACING = 6
-            CREATE LABEL l_title
-                TEXT = "Task:"
-            END CREATE
-            CREATE ENTRY title_entry
-                PLACEHOLDER = "what needs doing?"
-            END CREATE
-            CREATE COMBOBOX prio_box
-                ITEMS = ["High", "Medium", "Low"]
-                SEL = 1
-            END CREATE
-            CREATE ENTRY due_entry
-                PLACEHOLDER = "due date (YYYY-MM-DD)"
-            END CREATE
-            CREATE BUTTON btn_add
-                TEXT = "Add"
-                ON CLICK DO
-                    on_add()
-                END ON
-            END CREATE
-        END CREATE
-
-        # ---- filter + actions ----
-        CREATE HBOX r_actions
-            SPACING = 6
-            CREATE LABEL l_filter
-                TEXT = "Filter:"
-            END CREATE
-            CREATE COMBOBOX filter_box
-                ITEMS = ["All", "Active", "Done"]
-                SEL = 0
-                ON CHANGE DO
-                    on_filter()
-                END ON
-            END CREATE
-            CREATE BUTTON btn_toggle
-                TEXT = "Toggle Done"
-                ON CLICK DO
-                    on_toggle()
-                END ON
-            END CREATE
-            CREATE BUTTON btn_delete
-                TEXT = "Delete"
-                ON CLICK DO
-                    on_delete()
-                END ON
-            END CREATE
-            CREATE BUTTON btn_clear
-                TEXT = "Clear Completed"
-                ON CLICK DO
-                    on_clear_done()
-                END ON
-            END CREATE
-        END CREATE
-
-        # ---- task list ----
-        CREATE LISTBOX task_list
-            EXPAND = TRUE
-            FILL = "both"
-            ON SELECT DO
-                on_select_task()
-            END ON
-        END CREATE
-
-        # ---- editor for the selected task ----
-        CREATE HBOX r_edit
-            SPACING = 6
-            CREATE LABEL l_notes
-                TEXT = "Notes:"
-            END CREATE
-            CREATE TEXTAREA task_notes
-                PLACEHOLDER = "notes for the selected task..."
-            END CREATE
-            CREATE BUTTON btn_save
-                TEXT = "Save Notes"
-                ON CLICK DO
-                    on_save_notes()
-                END ON
-            END CREATE
-        END CREATE
-
-        # ---- status line ----
-        CREATE LABEL status
-            TEXT = "Ready"
-        END CREATE
-    END CREATE
-END CREATE
-
-# =============================================================================
-#  Handlers
-# =============================================================================
+SUB refresh()
+    load_tasks()
+    items = []
+    FOR t IN S["tasks"] DO
+        mark = "[ ]"
+        IF t["done"] == 1 THEN
+            mark = "[x]"
+        END IF
+        line = mark + " " + t["title"]
+        IF t["due"] != "" THEN
+            line = line + " (due " + t["due"] + ")"
+            IF t["done"] == 0 THEN
+                IF t["due"] < TODAY() THEN
+                    line = line + " OVERDUE"
+                END IF
+            END IF
+        END IF
+        IF t["priority"] == "High" THEN
+            line = line + " !!!"
+        END IF
+        items = items + [line]
+    END FOR
+    task_list.ITEMS = items
+    dn = DB_QUERY("SELECT COUNT(*) AS n FROM tasks WHERE done = 1")
+    tn = DB_QUERY("SELECT COUNT(*) AS n FROM tasks")
+    hi = DB_QUERY("SELECT COUNT(*) AS n FROM tasks WHERE priority = 'High'")
+    med = DB_QUERY("SELECT COUNT(*) AS n FROM tasks WHERE priority = 'Medium'")
+    lo = DB_QUERY("SELECT COUNT(*) AS n FROM tasks WHERE priority = 'Low'")
+    total = tn[0]["n"]
+    done_n = dn[0]["n"]
+    counts.TEXT = STR(total) + " task(s), " + STR(done_n) + " done"
+    st_total.TEXT = "Total: " + STR(total)
+    st_active.TEXT = "Active: " + STR(total - done_n)
+    st_done_lbl.TEXT = "Done: " + STR(done_n)
+    st_prio.TEXT = "High: " + STR(hi[0]["n"]) + " | Medium: " + STR(med[0]["n"]) + " | Low: " + STR(lo[0]["n"])
+    sb.TEXT = counts.TEXT
+END SUB
 
 SUB on_add()
     title = TRIM(title_entry.VALUE)
@@ -147,38 +294,52 @@ SUB on_add()
     row = {"title": title}
     row["notes"] = task_notes.VALUE
     row["priority"] = prio_box.ITEMS[prio_box.SEL]
-    row["due"] = due_entry.VALUE
+    row["due"] = TRIM(due_entry.VALUE)
     row["done"] = 0
     row["created"] = TODAY()
     DB_INSERT("tasks", row)
+    title_entry.VALUE = ""
+    due_entry.VALUE = ""
     refresh()
-    status.TEXT = "Added: " + title
+    sb.TEXT = "Added: " + title
+END SUB
+
+SUB on_pick()
+    i = sel_row()
+    IF i >= 0 AND i < LEN(S["tasks"]) THEN
+        t = S["tasks"][i]
+        task_notes.VALUE = t["notes"]
+        sb.TEXT = "Selected: " + t["title"]
+    END IF
 END SUB
 
 SUB on_toggle()
-    IF current_idx() < 0 THEN
+    i = sel_row()
+    IF i < 0 OR i >= LEN(S["tasks"]) THEN
+        MSG("Select a task first.", "Toggle Done")
         RETURN
     END IF
-    t = tasks[current_idx()]
+    t = S["tasks"][i]
     DB_UPDATE("tasks", {"done": 1 - t["done"]}, {"id": t["id"]})
     refresh()
-    status.TEXT = "Toggled: " + t["title"]
+    sb.TEXT = "Toggled: " + t["title"]
 END SUB
 
 SUB on_delete()
-    IF current_idx() < 0 THEN
+    i = sel_row()
+    IF i < 0 OR i >= LEN(S["tasks"]) THEN
         MSG("Select a task first.", "Delete")
         RETURN
     END IF
-    t = tasks[current_idx()]
+    t = S["tasks"][i]
     IF ASK("Delete '" + t["title"] + "'?", "Confirm Delete") THEN
         DB_DELETE("tasks", {"id": t["id"]})
         refresh()
-        status.TEXT = "Deleted: " + t["title"]
+        sb.TEXT = "Deleted: " + t["title"]
     END IF
 END SUB
 
-SUB on_clear_done()
+SUB on_clear()
     n = DB_QUERY("SELECT COUNT(*) AS n FROM tasks WHERE done = 1")
     IF LEN(n) == 0 OR n[0]["n"] == 0 THEN
         MSG("Nothing completed to clear.", "Clear Completed")
@@ -187,76 +348,71 @@ SUB on_clear_done()
     IF ASK("Remove all completed tasks?", "Confirm") THEN
         DB_DELETE("tasks", {"done": 1})
         refresh()
-        status.TEXT = "Cleared completed tasks"
-    END IF
-END SUB
-
-SUB on_filter()
-    state["filter"] = filter_box.ITEMS[filter_box.SEL]
-    refresh()
-END SUB
-
-SUB on_select_task()
-    IF current_idx() >= 0 AND current_idx() < LEN(tasks) THEN
-        t = tasks[current_idx()]
-        title_entry.VALUE = t["title"]
-        task_notes.VALUE = t["notes"]
+        sb.TEXT = "Cleared completed tasks"
     END IF
 END SUB
 
 SUB on_save_notes()
-    IF current_idx() >= 0 AND current_idx() < LEN(tasks) THEN
-        t = tasks[current_idx()]
-        DB_UPDATE("tasks", {"notes": task_notes.VALUE}, {"id": t["id"]})
-        status.TEXT = "Notes saved: " + t["title"]
+    i = sel_row()
+    IF i < 0 OR i >= LEN(S["tasks"]) THEN
+        MSG("Select a task first.", "Save Notes")
+        RETURN
     END IF
+    t = S["tasks"][i]
+    DB_UPDATE("tasks", {"notes": task_notes.VALUE}, {"id": t["id"]})
+    sb.TEXT = "Notes saved: " + t["title"]
 END SUB
 
-# ---------- internals ----------
-
-# index of the selected listbox row; -1 when nothing is selected
-FUNCTION current_idx()
-    IF LEN(task_list.SEL) > 0 THEN
-        RETURN task_list.SEL[0]
-    END IF
-    RETURN -1
-END FUNCTION
-
-SUB refresh()
-    load_tasks()
-    items = []
-    FOR t IN tasks DO
-        mark = "[ ]"
-        IF t["done"] == 1 THEN
-            mark = "[x]"
-        END IF
-        line = mark + " " + t["title"]
-        IF t["due"] != "" THEN
-            line = line + " (due " + t["due"] + ")"
-        END IF
-        IF t["priority"] == "High" THEN
-            line = line + " !!!"
-        END IF
-        items = items + [line]
-    END FOR
-    task_list.ITEMS = items
-    done_n = DB_QUERY("SELECT COUNT(*) AS n FROM tasks WHERE done = 1")
-    total_n = DB_QUERY("SELECT COUNT(*) AS n FROM tasks")
-    status.TEXT = STR(total_n[0]["n"]) + " task(s), " + STR(done_n[0]["n"]) + " done"
+SUB on_filter()
+    S["filter"] = filter_box.ITEMS[filter_box.SEL]
+    refresh()
 END SUB
 
-SUB load_tasks()
-    rows = DB_QUERY("SELECT id, title, notes, priority, due, done FROM tasks ORDER BY id DESC")
-    WHILE LEN(tasks) > 0 DO
-        tasks.pop()
-    END WHILE
-    FOR r IN rows DO
-        tasks.append(r)
-    END FOR
+SUB f_all()
+    filter_box.SEL = 0
+    on_filter()
 END SUB
 
-OPEN_DATABASE(DB_FILE)
-init_db()
-refresh()
-SHOW(main)
-RUN()
+SUB f_active()
+    filter_box.SEL = 1
+    on_filter()
+END SUB
+
+SUB f_done()
+    filter_box.SEL = 2
+    on_filter()
+END SUB
+
+SUB t_dark()
+    main.THEME = "dark"
+    sb.TEXT = "Theme: dark"
+END SUB
+
+SUB t_light()
+    main.THEME = "light"
+    sb.TEXT = "Theme: light"
+END SUB
+
+SUB t_win7()
+    main.THEME = "win7"
+    sb.TEXT = "Theme: Windows 7"
+END SUB
+
+SUB t_winxp()
+    main.THEME = "winxp"
+    sb.TEXT = "Theme: Windows XP"
+END SUB
+
+SUB t_mac()
+    main.THEME = "macos"
+    sb.TEXT = "Theme: macOS"
+END SUB
+
+SUB m_quit()
+    DB_CLOSE()
+    CLOSE(main)
+END SUB
+
+SUB m_about()
+    MSG("Todo Manager\n\nTasks are stored in SQLite (todo.db).\nAdd, toggle, delete, filter and annotate your tasks.\nRuns on the desktop (wx) and in the browser (webgui).", "About Todo")
+END SUB
