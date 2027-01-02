@@ -38,6 +38,7 @@ the interpreter hoists to the top automatically.
 | `demogui.txt` | `python gui.py examples/demogui.txt` | wxPython + a display |
 | `notes.txt`   | `python gui.py examples/notes.txt`   | wxPython + a display |
 | `ide.txt`     | `python gui.py examples/ide.txt`     | wxPython + a display |
+| `webgui_demo.txt` | `python basic.py examples/webgui_demo.txt` | a browser (or wxPython) |
 | `bench.txt`   | `python basic.py examples/bench.txt` | nothing (try `--jit` too) |
 | `benchmark.bas` | `python basic.py examples/benchmark.bas` | nothing (try `--jit` too) |
 
@@ -48,6 +49,26 @@ Also useful:
   or `python basic.py examples/test.bas` — the GUI dialect dispatcher routes it)
 - `python basic.py examples/testsuite.txt` — core language test suite (32 tests)
 - `python basic.py examples/testsuite1.txt` — edge-case test suite (30 tests)
+
+`webgui_demo.txt` is the comprehensive showcase for the web backend (set
+`PYBASIC_GUI=web` or just run it — the GUI dialect dispatcher offers the
+browser): a centered main window with a docked palette window, four notebook
+tabs (live-input feedback, canvas scene/confetti with a palette-coloured
+dot pen, table + data grid with `=SUM` + tree + file tree, and a WEBVIEW
+rendering rich HTML built in BASIC), every dialog on a menu, menu
+accelerators and F1/Ctrl+Q hotkeys. Its Theme menu switches the five named
+window themes live; screenshots of each are in `examples/screenshots/`:
+
+![dark](screenshots/theme_dark.png)
+![light](screenshots/theme_light.png)
+![win7](screenshots/theme_win7.png)
+![winxp](screenshots/theme_winxp.png)
+![macos](screenshots/theme_macos.png)
+
+Themes are set per window with `THEME = "win7"` / `"winxp"` / `"macos"` /
+`"light"` / `"dark"` inside `CREATE WINDOW` (or `win.THEME = "..."` at
+runtime); the main window's theme also styles dialogs. Legacy
+`THEME = [name, bg, fg]` colour-pair themes still work.
 
 `demogui.txt` exercises the whole declarative GUI dialect: notebook tabs,
 inputs (entry, textarea, spinbox, slider, checkbox, radio, combobox, choice,
