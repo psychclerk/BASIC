@@ -16,8 +16,6 @@ IMPORT gui
 # ------------------------------------------------------------------ main ----
 CREATE WINDOW main
     TITLE = "PyBASIC WebGUI Showcase"
-    WIDTH = 980
-    HEIGHT = 660
     CENTER = TRUE
 
     CREATE MENUBAR mb

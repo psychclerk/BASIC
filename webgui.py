@@ -1003,8 +1003,8 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
 .menu { position:relative; }
 .menu .mt { padding:4px 10px; cursor:default; }
 .menu .mt:hover, .menu.open .mt { background:var(--accent); }
-.dropdown { display:none; position:absolute; top:100%; left:0; background:#2b2b2b;
-            border:1px solid var(--line); border-radius:4px; z-index:50;
+.dropdown { display:none; position:absolute; top:100%; left:0; background:var(--panel);
+            color:var(--fg); border:1px solid var(--line); border-radius:4px; z-index:50;
             min-width:180px; box-shadow:0 6px 18px rgba(0,0,0,.5); }
 .menu.open .dropdown { display:block; }
 .dropdown .itm { padding:5px 14px; cursor:pointer; white-space:nowrap; }
@@ -1220,8 +1220,13 @@ function renderAll(j){
   for(const w of j.windows){
     const win = renderWindow(w);
     let pos = winPos[w.id];
+    const hasSize = w.props.WIDTH && w.props.HEIGHT;
     if(!pos){
-      if(w.props.CENTER){
+      if(i === 0 && !hasSize){
+        pos = {x: 12, y: 12};
+        win.style.width = "calc(100vw - 24px)";
+        win.style.height = "calc(100vh - 24px)";
+      } else if(w.props.CENTER){
         pos = {x: Math.max(0, Math.round((window.innerWidth - (w.props.WIDTH || 640)) / 2)),
                y: Math.max(0, Math.round((window.innerHeight - (w.props.HEIGHT || 480)) / 2))};
       } else if (i === 0){
@@ -1240,6 +1245,10 @@ function renderAll(j){
       winPos[w.id] = pos;
     }
     win.style.left = pos.x + "px"; win.style.top = pos.y + "px";
+    if(i === 0 && !hasSize && win.style.width.indexOf("100vw") === -1){
+      win.style.width = "calc(100vw - 24px)";
+      win.style.height = "calc(100vh - 24px)";
+    }
     if(w.visible === false) win.classList.add("hidden");
     root.appendChild(win);
     if(w.props.AUTOFIT){
@@ -1278,8 +1287,8 @@ function renderWindow(w){
     win.style.setProperty("--panel", w.props.THEME[1]);
     win.style.setProperty("--fg", w.props.THEME[2]);
   }
-  win.style.width = (w.props.WIDTH||640)+"px";
-  win.style.height = (w.props.HEIGHT||480)+"px";
+  if(w.props.WIDTH) win.style.width = w.props.WIDTH+"px";
+  if(w.props.HEIGHT) win.style.height = w.props.HEIGHT+"px";
   if(w.props.RESIZABLE){
     win.style.resize = "both"; win.style.overflow = "hidden";
     win.style.minWidth = "200px"; win.style.minHeight = "120px";
@@ -1498,7 +1507,7 @@ function renderNode(n){
     const bar = el("div","toolbar");
     pages.forEach((p, i) => {
       const t = el("button","pbtn", p.id);
-      t.textContent = p.text || ("tab " + (i+1));
+      t.textContent = p.text || (p.props && p.props.TITLE) || ("tab " + (i+1));
       if(i === selIdx) t.style.background = "var(--accent)";
       t.onclick = () => rpc({op:"event", wid:n.id, event:"CHANGE",
         payload:{index:i}});
@@ -1692,8 +1701,14 @@ function renderNode(n){
     f.dataset.wid = n.id; f.className = "pweb";
     if(n.props.html) f.srcdoc = n.props.html;
     else if(n.props.url) f.src = n.props.url;
-    f.style.width = "100%"; f.style.minHeight = "160px";
-    f.style.border = "1px solid #444"; f.style.background = "#fff";
+    f.style.width = "100%";
+    if(n.props.HEIGHT){
+      f.style.height = n.props.HEIGHT + "px";
+      f.style.minHeight = n.props.HEIGHT + "px";
+    } else {
+      f.style.flex = "1"; f.style.minHeight = "160px";
+    }
+    f.style.border = "1px solid var(--line)"; f.style.background = "#fff";
     return f;
   }
   if(k === "GROUPBOX"){
