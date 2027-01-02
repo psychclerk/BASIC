@@ -733,11 +733,13 @@ class WebBackend:
             if up == "LOAD_HTML":
                 def do():
                     node["props"]["html"] = str(arg(0, ""))
+                    node["props"].pop("url", None)
                 self.with_cond(do)
                 return None
             if up == "LOAD_URL":
                 def do():
                     node["props"]["url"] = str(arg(0, ""))
+                    node["props"].pop("html", None)
                 self.with_cond(do)
                 return None
             if up == "GET_URL":
@@ -1023,9 +1025,9 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
 .ptable th, .ptable td { border:1px solid var(--line); padding:2px 8px;
   font-size:12px; }
 .ptable tr { cursor:default; }
-.ptable tr:hover { background:#2a2a2a; }
+.ptable tr:hover { background:var(--hover, #2a2a2a); }
 .ptree-row { padding:2px 4px; cursor:pointer; white-space:pre; }
-.ptree-row:hover { background:#2a2a2a; }
+.ptree-row:hover { background:var(--hover, #2a2a2a); }
 .plink { color:#6cb2ff; text-decoration:underline; cursor:pointer; }
 .prich { padding:4px; }
 .pprogress { background:var(--panel); border:1px solid var(--line);
@@ -1104,6 +1106,8 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
   background:var(--field); color:#1a1a1a; border:1px solid #c8c8c8; }
 body.theme-win7 .dlg input.pe, body.theme-winxp .dlg input.pe,
 body.theme-macos .dlg input.pe, body.theme-light .dlg input.pe,
+body.theme-win7 .dlg select.pe, body.theme-winxp .dlg select.pe,
+body.theme-macos .dlg select.pe, body.theme-light .dlg select.pe,
 body.theme-win7 .dlg textarea.pta, body.theme-winxp .dlg textarea.pta,
 body.theme-macos .dlg textarea.pta, body.theme-light .dlg textarea.pta {
   background:#fff; color:#1a1a1a; border:1px solid #abadb3; }
@@ -1344,31 +1348,31 @@ const THEMES = {
   dark: {
     vars: { "--bg": "#1e1e1e", "--fg": "#d4d4d4", "--panel": "#252526",
             "--line": "#3a3a3a", "--accent": "#4477aa", "--btn": "#2d2d30",
-            "--field": "#1b1b1b", "--title-fg": "#d4d4d4" },
+            "--field": "#1b1b1b", "--title-fg": "#d4d4d4", "--hover": "#2a2a2a" },
     font: "'Segoe UI', sans-serif"
   },
   light: {
     vars: { "--bg": "#ffffff", "--fg": "#1a1a1a", "--panel": "#f3f3f3",
             "--line": "#c8c8c8", "--accent": "#2a6fc9", "--btn": "#e8e8e8",
-            "--field": "#ffffff", "--title-fg": "#1a1a1a" },
+            "--field": "#ffffff", "--title-fg": "#1a1a1a", "--hover": "#e8eef7" },
     font: "'Segoe UI', sans-serif"
   },
   win7: {
     vars: { "--bg": "#f0f0f0", "--fg": "#1a1a1a", "--panel": "#f0f0f0",
             "--line": "#adbbc4", "--accent": "#3399ff", "--btn": "#f2f2f2",
-            "--field": "#ffffff", "--title-fg": "#17364e" },
+            "--field": "#ffffff", "--title-fg": "#17364e", "--hover": "#e3edf9" },
     font: "'Segoe UI', Tahoma, sans-serif"
   },
   winxp: {
     vars: { "--bg": "#ece9d8", "--fg": "#000000", "--panel": "#ece9d8",
             "--line": "#7f9db9", "--accent": "#316ac5", "--btn": "#f4f2ea",
-            "--field": "#ffffff", "--title-fg": "#ffffff" },
+            "--field": "#ffffff", "--title-fg": "#ffffff", "--hover": "#dbe5f4" },
     font: "Tahoma, 'Segoe UI', sans-serif"
   },
   macos: {
     vars: { "--bg": "#f6f6f6", "--fg": "#1d1d1f", "--panel": "#f6f6f6",
             "--line": "#d1d1d6", "--accent": "#007aff", "--btn": "#ffffff",
-            "--field": "#ffffff", "--title-fg": "#3a3a3a" },
+            "--field": "#ffffff", "--title-fg": "#3a3a3a", "--hover": "#e8e8ed" },
     font: "-apple-system, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif"
   }
 };
