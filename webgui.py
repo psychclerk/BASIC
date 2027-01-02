@@ -32,6 +32,15 @@ import webbrowser
 # ----------------------------------------------------------------------------
 # Backend
 
+def _attr_upper(name):
+    """Uppercase an attribute name, splitting camelCase humps into
+    underscores so `tabsSelect` resolves like `TABS_SELECT`."""
+    s = str(name)
+    if "_" not in s and s != s.upper() and s != s.lower():
+        s = re.sub(r"(?<!^)(?=[A-Z])", "_", s)
+    return s.upper()
+
+
 class WebBackend:
     """JSON widget tree + event/dialog dispatcher for the web shell."""
 
@@ -419,6 +428,22 @@ class WebBackend:
             except Exception as e:
                 self._fail(e)
             return {"ok": True, "handled": True}
+        if event == "ROUTELINK":
+            url = str(payload.get("url") or "")
+            scheme = url.split(":", 1)[0].lower()
+            topic = url.split(":", 1)[1] if ":" in url else ""
+            if topic.startswith("//"):
+                topic = topic[2:]
+            routes = getattr(self, "routes", {})
+            cb = routes.get((wid, scheme)) or routes.get((wid, scheme + "://"))
+            if cb is None:
+                return {"ok": True, "handled": False}
+            try:
+                cb(topic)
+            except Exception as e:
+                self._fail(e)
+            return {"ok": True, "handled": True}
+
         if event == "MENUITEM":
             items = (node or {}).get("props", {}).get("items", [])
             label = payload.get("label")
@@ -830,7 +855,12 @@ class WebBackend:
             if up == "GET_URL":
                 return node["props"].get("url", "")
             if up == "ROUTE_SCHEME":
-                return None
+                scheme = str(arg(0, "")).replace("://", "").rstrip(":/")
+                if scheme and callable(arg(1)):
+                    if not hasattr(self, "routes"):
+                        self.routes = {}
+                    self.routes[(wid, scheme.lower())] = arg(1)
+                return True
             if up in ("RELOAD", "STOP", "BACK", "FORWARD", "PRINT", "FIND",
                       "SET_USER_AGENT", "SET_EDITABLE", "CLEAR_CACHE",
                       "CLEAR_HISTORY"):
@@ -993,7 +1023,7 @@ class W:
         node = be.node(wid)
         if node is None:
             raise RuntimeError("widget destroyed: %r" % (wid,))
-        up = name.upper()
+        up = _attr_upper(name)
         if up == "VALUE":
             if node["kind"] in ("EDITOR", "TEXTAREA", "ENTRY"):
                 return node["text"]
@@ -1064,11 +1094,12 @@ SHELL_HTML = """<!DOCTYPE html>
         --accent:#4477aa; --btn:#2d2d30; }
 * { box-sizing: border-box; }
 body { margin:0; background:#111; color:var(--fg);
+       overflow-x:hidden;
        font: 13px/1.4 "Segoe UI",system-ui,sans-serif; }
 .win { position:absolute; background:var(--panel); border:1px solid var(--line);
        border-radius:6px; box-shadow:0 8px 30px rgba(0,0,0,.5);
        display:flex; flex-direction:column; overflow:hidden;
-       resize: horizontal; }
+       resize: horizontal; isolation:isolate; }
 .win.hidden { display:none; }
 .titlebar { background:#333; padding:4px 8px; font-weight:600;
             display:flex; justify-content:space-between; }
@@ -1268,7 +1299,7 @@ body.theme-winxp .dlg .pbtn, body.theme-win7 .dlg .pbtn {
   border:1px solid #adbbc4; }
 body.theme-macos .dlg .pbtn { background:#fff; color:#1d1d1f;
   border:1px solid #d1d1d6; border-radius:6px; }
-#dlgoverlay { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:100;
+#dlgoverlay { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:100000;
               display:flex; align-items:center; justify-content:center; }
 .dlg { background:var(--panel); border:1px solid var(--line); border-radius:8px;
        min-width:340px; max-width:560px; padding:14px 16px;
@@ -1301,16 +1332,24 @@ const est = {};            // id -> {rev, text, dirty} browser-side value cache
 // that reads .VALUE/.TEXT sees what the user typed (e.g. Save Notes).
 function flushEdits(){
   const jobs = [];
+  for (const wid in monacoPool){
+    const entry = monacoPool[wid];
+    const e = est[wid];
+    if (!entry.ed || !e || !e.dirty) continue;
+    e.dirty = false;
+    e.text = entry.ed.getValue();
+    const pos = entry.ed.getPosition();
+    const off = entry.ed.getModel().getOffsetAt(pos);
+    jobs.push(rpc({op:"event", wid: wid, event:"CHANGE",
+      payload:{text: e.text, sel:[off, off]}}));
+  }
   for (const wid in est){
     if (!est[wid].dirty) continue;
     est[wid].dirty = false;
-    const elm = document.querySelector('[data-wid="' + wid + '"]');
-    if (!elm || !("value" in elm)) continue;
-    jobs.push(fetch("/rpc", {method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({op: "event", wid: wid, event: "CHANGE",
-        payload: {text: elm.value,
-                  sel: [elm.selectionStart || 0, elm.selectionEnd || 0]}})}));
+    const elm = document.querySelector('[data-wid="'+wid+'"]');
+    if (!elm || ("value" in elm) === false) continue;
+    jobs.push(rpc({op:"event", wid: wid, event:"CHANGE",
+      payload:{text: elm.value, sel:[elm.selectionStart || 0, elm.selectionEnd || 0]}}));
   }
   return Promise.all(jobs);
 }
@@ -1356,15 +1395,24 @@ function debounce(fn, ms){ let t=null;
 
 function collectFocus(){
   const a = document.activeElement;
-  selFocus = (a && a.dataset && a.dataset.wid) ? a.dataset.wid : null;
-  selPos = (a && a.selectionStart !== undefined)
-    ? [a.selectionStart, a.selectionEnd] : null;
+  selFocus = null; selPos = null;
+  if (!a) return;
+  const pm = a.closest ? a.closest(".pmonaco-host") : null;
+  if (pm && pm.dataset && pm.dataset.wid){
+    selFocus = pm.dataset.wid;   // monaco keeps its own caret
+    return;
+  }
+  selFocus = (a.dataset && a.dataset.wid) ? a.dataset.wid : null;
+  selPos = (a.selectionStart !== undefined) ? [a.selectionStart, a.selectionEnd] : null;
 }
 function restoreFocus(){
   if(!selFocus) return;
+  const me = monacoPool[selFocus];
+  if (me && me.ed){ try{ me.ed.focus(); }catch(e){} return; }
+  if (me && me.fb){ me.fb.focus(); return; }
   const el = document.querySelector('[data-wid="'+selFocus+'"]');
   if(el){ el.focus();
-    if(selPos && el.selectionStart !== undefined)
+    if(selPos && el.selectionStart !== undefined && el.tagName !== "DIV")
       try{ el.setSelectionRange(selPos[0], selPos[1]); }catch(e){} }
 }
 
@@ -1379,22 +1427,54 @@ function harvestValues(){
 }
 
 let lastTree = null;
+// Effective text of a node: while the user is typing (or the server has not
+// caught up yet) the browser-side value is the truth, so hashing uses it.
+// This keeps window DOM stable while typing in editors and entries.
+function effText(n){
+  const e = est[n.id];
+  if (!e) return n.text || "";
+  if (n.kind === "EDITOR" || n.kind === "TEXTAREA" || n.kind === "ENTRY"){
+    if (e.dirty) return e.text || "";
+    if (e.rev === n.text_rev) return e.text || "";
+  }
+  return n.text || "";
+}
+function treeKey(n){
+  return [n.id, n.kind, effText(n),
+    JSON.stringify(n.props || {}),
+    n.checked ? 1 : 0,
+    n.visible === false ? 0 : 1,
+    n.sel_cmd ? JSON.stringify(n.sel_cmd) : "",
+    n.focus_cmd ? 1 : 0,
+    (n.children || []).map(treeKey)];
+}
+const winCache = {};
 function renderAll(j){
   lastTree = j;
   harvestValues();
   collectFocus();
   if(j.error) console.warn("callback error:", j.error);
   const root = document.getElementById("root");
-  root.textContent = "";
+  const seen = new Set();
   let i = 0;
+  let prev = null;
   for(const w of j.windows){
-    const win = renderWindow(w);
+    seen.add(w.id);
+    const key = JSON.stringify(treeKey(w)) + "|" + (w.props.THEME || "");
+    const cached = winCache[w.id];
+    let win;
+    if (cached && cached.key === key && cached.el.parentNode === root){
+      win = cached.el;
+    } else {
+      win = renderWindow(w);
+      winCache[w.id] = {key: key, el: win};
+    }
     let pos = winPos[w.id];
     const hasSize = w.props.WIDTH && w.props.HEIGHT;
     if(!pos){
       if(i === 0 && !hasSize){
         pos = {x: 12, y: 12};
-        win.style.width = "calc(100vw - 24px)";
+        win.style.width = "calc(100% - 24px)";
         win.style.minHeight = "calc(100vh - 24px)";
       } else if(w.props.CENTER){
         pos = {x: Math.max(0, Math.round((window.innerWidth - (w.props.WIDTH || 640)) / 2)),
@@ -1415,12 +1495,20 @@ function renderAll(j){
       winPos[w.id] = pos;
     }
     win.style.left = pos.x + "px"; win.style.top = pos.y + "px";
-    if(i === 0 && !hasSize && win.style.width.indexOf("100vw") === -1){
-      win.style.width = "calc(100vw - 24px)";
+    if(i === 0 && !hasSize && win.style.width.indexOf("100%") === -1){
+      win.style.width = "calc(100% - 24px)";
       win.style.minHeight = "calc(100vh - 24px)";
     }
-    if(w.visible === false) win.classList.add("hidden");
-    root.appendChild(win);
+    if(w.visible === false){ win.classList.add("hidden"); }
+    else { win.classList.remove("hidden"); }
+    if (win.parentNode !== root){
+      root.appendChild(win);
+    } else if (prev === null){
+      if (root.firstChild !== win) root.insertBefore(win, root.firstChild);
+    } else if (prev.nextElementSibling !== win){
+      prev.after(win);
+    }
+    prev = win;
     if(w.props.AUTOFIT){
       const w0 = win.style.width, h0 = win.style.height;
       win.style.width = "auto"; win.style.height = "auto";
@@ -1429,6 +1517,13 @@ function renderAll(j){
       win.style.height = Math.max(parseInt(h0) || 0, natH) + "px";
     }
     i += 1;
+  }
+  for (const k in winCache){
+    if (!seen.has(k)){
+      const c = winCache[k];
+      if (c.el && c.el.parentNode) c.el.remove();
+      delete winCache[k];
+    }
   }
   const main = j.windows.find(x => x.visible !== false);
   if (main){
@@ -1482,12 +1577,12 @@ function renderWindow(w){
         if(!resp.veto) win.remove(); })));
     grp.appendChild(mk("tl-min", () => { win.classList.add("hidden"); }));
     grp.appendChild(mk("tl-max", () => {
-      if(win.style.width === "100vw"){
+      if(win.style.width === "100%" || win.style.width === "100vw"){
         win.style.width = (w.props.WIDTH||640)+"px";
         win.style.minHeight = "0";
         win.style.height = w.props.HEIGHT ? (w.props.HEIGHT+"px") : "";
       } else {
-        win.style.width = "100vw";
+        win.style.width = "100%";
         win.style.height = "";
         win.style.minHeight = "100vh";
         win.style.left = "0px"; win.style.top = "0px";
@@ -1619,11 +1714,54 @@ function registerBasicLanguage(){
   // keywords need word matching: supply them via the cases above
 }
 
+function registerBasicCompletions(){
+  if (!window.monaco || monaco.completionsRegistered) return;
+  monaco.completionsRegistered = true;
+  const toSugs = (list, kind) => list.map(k => ({
+    label: k, kind: kind, insertText: k,
+    detail: kind === monaco.languages.CompletionItemKind.Keyword ? "keyword" : "builtin"
+  }));
+  const kw = toSugs(BASIC_KEYWORDS, monaco.languages.CompletionItemKind.Keyword);
+  const bi = toSugs(BASIC_BUILTINS.filter(w => w.indexOf("_") > -1 || /^[A-Z]/.test(w)),
+                    monaco.languages.CompletionItemKind.Function);
+  const snippets = [
+    {label: "if", kind: monaco.languages.CompletionItemKind.Snippet,
+     insertText: "IF ${1:cond} THEN\\n\\t$0\\nEND IF", detail: "IF block",
+     insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet},
+    {label: "for", kind: monaco.languages.CompletionItemKind.Snippet,
+     insertText: "FOR i = 0, ${1:10} DO\\n\\t$0\\nEND FOR", detail: "numeric FOR loop",
+     insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet},
+    {label: "forin", kind: monaco.languages.CompletionItemKind.Snippet,
+     insertText: "FOR ${1:item} IN ${2:collection} DO\\n\\t$0\\nEND FOR", detail: "FOR-IN loop",
+     insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet},
+    {label: "while", kind: monaco.languages.CompletionItemKind.Snippet,
+     insertText: "WHILE ${1:cond} DO\\n\\t$0\\nEND WHILE", detail: "WHILE loop",
+     insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet},
+    {label: "sub", kind: monaco.languages.CompletionItemKind.Snippet,
+     insertText: "SUB ${1:Name}()\\n\\t$0\\nEND SUB", detail: "SUB definition",
+     insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet}
+  ];
+  monaco.languages.registerCompletionItemProvider("pybasic", {
+    triggerCharacters: [".", "_"],
+    provideCompletionItems(model, position){
+      const word = model.getWordUntilPosition(position);
+      const range = {startLineNumber: position.lineNumber, endLineNumber: position.lineNumber,
+                     startColumn: word.startColumn, endColumn: word.endColumn};
+      return {suggestions: [
+        ...kw.map(x => Object.assign({}, x, {range})),
+        ...bi.map(x => Object.assign({}, x, {range})),
+        ...snippets.map(x => Object.assign({range}, x))
+      ]};
+    }
+  });
+}
+
 function buildMonacoEditor(wid, host, text, lang, font, readonly){
   const entry = monacoPool[wid];
   const tryBuild = () => {
     if(!window.monaco){ fallbackTextarea(entry, wid, text); return; }
     registerBasicLanguage();
+            registerBasicCompletions();
     const langMap = {basic: "pybasic", pybasic: "pybasic", none: "plaintext",
                      text: "plaintext", ini: "ini", json: "json",
                      python: "python", py: "python", html: "html", css: "css",
@@ -1632,13 +1770,19 @@ function buildMonacoEditor(wid, host, text, lang, font, readonly){
     const mlang = langMap[(lang || "none").toLowerCase()] || "plaintext";
     const ed = monaco.editor.create(entry.host, {
       value: text, language: mlang, automaticLayout: true,
-      fontSize: Math.max(12, (font && font[1]) || 14),
+      fontSize: Math.max(12, (font && font[1]) || 15),
       fontFamily: (font && font[0]) || "Consolas, monospace",
       minimap: {enabled: false}, lineNumbers: (entry.lineNumbers === false) ? "off" : "on",
+      folding: true, renderLineHighlight: "all",
       readOnly: !!readonly, scrollBeyondLastLine: false, theme: "vs-dark"
     });
     entry.ed = ed;
     est[wid] = est[wid] || {rev: -1, text: text, dirty: false};
+    ed.onDidChangeModelContent(() => {
+      const v = ed.getValue();
+      if (est[wid]) { est[wid].text = v; est[wid].dirty = true; }
+      else est[wid] = {rev: entry.rev, text: v, dirty: true};
+    });
     ed.onDidChangeModelContent(debounce(()=>{
       const val = ed.getValue();
       est[wid] = {rev: entry.rev, text: val, dirty: false};
@@ -1710,7 +1854,7 @@ function buildMonacoHost(n){
       syncMonacoTheme(entry.ed);
       const wantLn = (n.props.LINE_NUMBERS === false) ? "off" : "on";
       const wantWrap = (n.props.WRAP === false) ? "off" : "on";
-      const wantFont = Math.max(9, (n.props.FONT && n.props.FONT[1]) || 14);
+      const wantFont = Math.max(9, (n.props.FONT && n.props.FONT[1]) || 15);
       const wantFam = (n.props.FONT && n.props.FONT[0]) || "Consolas, monospace";
       if(entry.ln !== wantLn || entry.wrap !== wantWrap ||
          entry.fs !== wantFont || entry.fam !== wantFam){
@@ -1720,13 +1864,29 @@ function buildMonacoHost(n){
           fontSize: wantFont, fontFamily: wantFam}); }catch(e){}
       }
     }
-    if(entry.ed && entry.rev !== n.text_rev && !(est[n.id] && est[n.id].dirty)){
-      entry.rev = n.text_rev;
-      entry.ed.setValue(n.text || "");
+    if(entry.ed && entry.rev !== n.text_rev){
+      const e = est[n.id];
+      if (e && e.dirty && e.text === (n.text || "")){
+        e.dirty = false; e.rev = n.text_rev; entry.rev = n.text_rev;
+      } else if (!e || !e.dirty){
+        entry.rev = n.text_rev;
+        entry.ed.setValue(n.text || "");
+        if (e){ e.rev = n.text_rev; e.text = n.text || ""; }
+      } else {
+        entry.rev = n.text_rev;
+        entry.ed.setValue(n.text || "");
+        e.text = n.text || "";
+        e.dirty = false;
+        e.rev = n.text_rev;
+      }
     }
     if(!entry.ed && entry.fb && entry.rev !== n.text_rev){
-      entry.rev = n.text_rev;
-      entry.fb.value = n.text || "";
+      const e = est[n.id];
+      if (!(e && e.dirty)){
+        entry.rev = n.text_rev;
+        entry.fb.value = n.text || "";
+        if (e){ e.rev = n.text_rev; e.text = n.text || ""; }
+      }
     }
   }
   if(n.sel_cmd && entry.ed){
@@ -1746,6 +1906,24 @@ function buildMonacoHost(n){
   }
   return host;
 }
+
+function injectLinkHooks(wid, html){
+  const s = "<" + "script>(function(){document.addEventListener('click',function(e){"
+    + "var a=e.target&&e.target.closest?e.target.closest('a'):null;"
+    + "if(!a)return;var h=a.getAttribute('href')||'';"
+    + "if(/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(h) && h.indexOf('http') !== 0){"
+    + "e.preventDefault();e.stopPropagation();"
+    + "parent.postMessage({__pblink:{wid:" + JSON.stringify(wid) + ",href:h}},'*');}"
+    + "},true);})();" + "<" + "/script>";
+  if (/<[/]body>/i.test(html)) return html.replace(/<[/]body>/i, s + "</body>");
+  return html + s;
+}
+window.addEventListener("message", (ev)=>{
+  const d = ev.data;
+  if(!d || !d.__pblink) return;
+  const b = d.__pblink;
+  flushEdits().then(()=>rpc({op:"event", wid: b.wid, event:"ROUTELINK", payload:{url: b.href}}));
+});
 
 function renderNode(n){
   const k = n.kind;
@@ -1782,17 +1960,21 @@ function renderNode(n){
         if(it[0] === "-"){ dd.appendChild(el("div","sep")); continue; }
         const item = el("div","itm"); item.textContent = it[0];
         if(it[1]){ item.style.opacity = ".45"; item.style.pointerEvents = "none"; }
-        item.onclick = async (ev)=>{ ev.stopPropagation();
+          item.onclick = async (ev)=>{ ev.stopPropagation();
+          m.classList.remove("open");
           openMenuId = null;
           await flushEdits();
           rpc({op:"event", wid:c.id, event:"MENUITEM", payload:{label:it[0]}});
-          renderAll(lastTree); };
+        };
         dd.appendChild(item);
       }
       m.appendChild(mt); m.appendChild(dd);
-      mt.onclick = () => {
-        openMenuId = (openMenuId === c.id) ? null : c.id;
-        renderAll(lastTree);
+      mt.onclick = (ev) => {
+        ev.stopPropagation();
+        const wasOpen = (openMenuId === c.id);
+        document.querySelectorAll(".menu.open").forEach(x => x.classList.remove("open"));
+        openMenuId = wasOpen ? null : c.id;
+        if (!wasOpen) m.classList.add("open");
       };
       d.appendChild(m);
     }
@@ -1830,8 +2012,15 @@ function renderNode(n){
     const i = el("input","pe", n.id);
     if(n.props.PLACEHOLDER) i.placeholder = n.props.PLACEHOLDER;
     if(n.props.DISABLED) i.disabled = true;
-    i.value = (est[n.id] && est[n.id].rev === n.text_rev) ? est[n.id].text : (n.text||"");
-    est[n.id] = {rev:n.text_rev, text:i.value, dirty:(est[n.id] && est[n.id].dirty) || false};
+    const e0 = est[n.id];
+    if (e0 && e0.dirty && e0.text !== (n.text || "") && e0.rev !== n.text_rev){
+      i.value = n.text || "";
+      est[n.id] = {rev: n.text_rev, text: i.value, dirty: false};
+    } else {
+      i.value = (e0 && (e0.dirty || e0.rev === n.text_rev)) ? e0.text : (n.text || "");
+      if (e0 && n.text === e0.text){ e0.rev = n.text_rev; e0.dirty = false; }
+      if (!e0) est[n.id] = {rev: n.text_rev, text: i.value, dirty: false};
+    }
     i.addEventListener("input", ()=>{ est[n.id].dirty = true; });
     i.oninput = debounce(()=>{ est[n.id].text = i.value; est[n.id].dirty = false;
       rpc({op:"event", wid:n.id, event:"CHANGE",
@@ -1859,9 +2048,20 @@ function renderNode(n){
       t.style.fontSize = n.props.FONT[1]+"px"; }
     t.style.whiteSpace = (n.props.WRAP === false) ? "pre" : "pre-wrap";
     if(n.props.READONLY) t.readOnly = true;
+    if(n.props.HEIGHT){ t.style.height = n.props.HEIGHT + "px"; t.style.flex = "0 0 auto"; }
     const st = est[n.id];
-    t.value = (st && st.rev === n.text_rev) ? st.text : (n.text||"");
-    est[n.id] = {rev:n.text_rev, text:t.value, dirty:(st && st.dirty) || false};
+    if (st && st.dirty){
+      if (n.text === st.text || st.rev === n.text_rev){
+        t.value = st.text;
+        if (n.text === st.text){ st.rev = n.text_rev; st.dirty = false; }
+      } else {
+        t.value = n.text || "";
+        st.text = t.value; st.rev = n.text_rev; st.dirty = false;
+      }
+    } else {
+      t.value = (st && st.rev === n.text_rev) ? st.text : (n.text || "");
+      est[n.id] = {rev: n.text_rev, text: t.value, dirty: false};
+    }
     t.addEventListener("input", ()=>{ est[n.id].dirty = true; });
     if(n.sel_cmd){ try{ t.setSelectionRange(n.sel_cmd[0], n.sel_cmd[1]); }catch(e){}
       t.focus(); }
@@ -2115,7 +2315,7 @@ function renderNode(n){
   if(k === "WEBVIEW"){
     const f = document.createElement("iframe");
     f.dataset.wid = n.id; f.className = "pweb";
-    if(n.props.html) f.srcdoc = n.props.html;
+    if(n.props.html) f.srcdoc = injectLinkHooks(n.id, n.props.html);
     else if(n.props.url) f.src = n.props.url;
     f.style.width = "100%";
     if(n.props.HEIGHT){
@@ -2552,7 +2752,10 @@ function renderDialog(d){
 
 // hotkeys
 document.addEventListener("keydown", (e)=>{
-  if(e.key === "Escape" && openMenuId){ openMenuId = null; renderAll(lastTree); }
+  if(e.key === "Escape" && openMenuId){
+    openMenuId = null;
+    document.querySelectorAll(".menu.open").forEach(x => x.classList.remove("open"));
+  }
   if(e.key === "F5"){ e.preventDefault(); }
   let combo = null;
   if(e.key.startsWith("F") && e.key.length <= 3 && !e.ctrlKey && !e.altKey

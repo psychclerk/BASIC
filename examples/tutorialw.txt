@@ -144,12 +144,20 @@ CREATE NOTEBOOK mainnb
         END ON
         END CREATE
         CREATE LABEL lbl_play
-        TEXT = "Runs in a new tab (GUI code) or the console (plain code)."
+        TEXT = "GUI code: new tab. Plain code: output appears below."
         END CREATE
         END CREATE
         CREATE EDITOR sandbox_ed
         FILL = "both"
         LANGUAGE = "basic"
+        END CREATE
+        CREATE LABEL lbl_out
+        TEXT = "OUTPUT"
+        END CREATE
+        CREATE TEXTAREA play_out
+        HEIGHT = 150
+        READONLY = TRUE
+        WRAP = FALSE
         END CREATE
     END CREATE
     END CREATE
@@ -1040,28 +1048,76 @@ SUB reset_playground()
     sandbox_ed.SET_TEXT(les["starter"])
 END SUB
 
+SUB play_worker()
+    runner = find_runner()
+    IF runner == "" THEN
+        play_out.SET_TEXT("Could not locate basic.py next to the tutorial.")
+        RETURN
+    END IF
+    job = PROCESS_START(sys.executable, [runner, S["play_path"]])
+    buf = []
+    spins = 0
+    WHILE NOT PROCESS_DONE(job) DO
+        line = PROCESS_READLINE(job)
+        IF line != NULL THEN
+            buf.append(line)
+            play_out.SET_TEXT(JOINL(buf, NL))
+            spins = 0
+        ELSE
+            spins = spins + 1
+            IF spins > 6000 THEN
+                buf.append("(no exit yet - still running or stuck in an infinite loop)")
+                play_out.SET_TEXT(JOINL(buf, NL))
+                set_status("Playground: gave up waiting (process still running).")
+                RETURN
+            END IF
+            TASK_YIELD()
+        END IF
+    END WHILE
+    line = PROCESS_READLINE(job)
+    WHILE line != NULL DO
+        buf.append(line)
+        line = PROCESS_READLINE(job)
+    END WHILE
+    rc = PROCESS_RESULT(job)
+    IF LEN(buf) == 0 THEN
+        buf.append("(no output)")
+    END IF
+    buf.append("")
+    buf.append("[exit code " + str(rc) + "]")
+    play_out.SET_TEXT(JOINL(buf, NL))
+    set_status("Playground finished (exit code " + str(rc) + ")")
+END SUB
+
 SUB run_playground()
     code = sandbox_ed.VALUE
     IF code.strip() == "" THEN
         MSG("Type some code in the editor first.", "Playground")
         RETURN
     END IF
-    path = CURRENT_DIRECTORY() + "/tut_playground.txt"
-    f = OPEN(path, "w")
+    S["play_path"] = CURRENT_DIRECTORY() + "/tut_playground.txt"
+    f = OPEN(S["play_path"], "w")
     f.write(code)
     f.close()
-    runner = find_runner()
-    IF runner == "" THEN
-        MSG("Could not locate basic.py next to the tutorial.", "Run")
+    play_out.SET_TEXT("")
+    IF code.upper().find("IMPORT GUI") > -1 OR code.upper().find("CREATE WINDOW") > -1 THEN
+        runner = find_runner()
+        IF runner == "" THEN
+            MSG("Could not locate basic.py next to the tutorial.", "Run")
+            RETURN
+        END IF
+        TRY
+            subprocess.Popen([sys.executable, runner, S["play_path"]])
+            play_out.SET_TEXT("GUI code: your window opens in a new browser tab.")
+            set_status("Playground launched in a new tab.")
+        CATCH Exception AS e
+            play_out.SET_TEXT("Run failed: " + str(e))
+        END TRY
         RETURN
     END IF
-    cmd = [sys.executable, runner, path]
-    TRY
-        subprocess.Popen(cmd)
-        set_status("Playground launched - look for a new tab (GUI) or console window (plain code).")
-    CATCH Exception AS e
-        MSG("Run failed: " + str(e), "Playground")
-    END TRY
+    set_status("Running playground code...")
+    play_out.SET_TEXT("(running...)")
+    TASK_RUN("tutplay", "play_worker")
 END SUB
 
 FUNCTION find_runner()

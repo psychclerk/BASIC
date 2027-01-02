@@ -32,6 +32,8 @@ IMPORT gui
 IMPORT subprocess
 IMPORT sys
 
+NL = CHR(10)
+
 S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
      "outline": [], "nav_entries": [], "nav_filter": "", "nav_map": [],
      "help_titles": [], "help_bodies": [],
@@ -400,12 +402,42 @@ CREATE WINDOW ui
 
         CREATE VBOX edcol
             FILL = "both"
-            CREATE NOTEBOOK docs
-                FILL = "both"
-                ON CHANGE DO
-                    on_tab_change()
-                END ON
-            END CREATE
+            CREATE SPLITTER outsplit
+                SPLIT = "vertical"
+                SASH = 4800
+                GRAVITY = 1.0
+                MIN_PANE = 60
+                CREATE VBOX edtop
+                    FILL = "both"
+                    CREATE NOTEBOOK docs
+                        FILL = "both"
+                        ON CHANGE DO
+                            on_tab_change()
+                        END ON
+                    END CREATE
+                END CREATE
+                CREATE VBOX outcol
+                    FILL = "both"
+                    CREATE HBOX outrun
+                        CREATE BUTTON outclear
+                            TEXT = "Clear"
+                            ON CLICK DO
+                                cli_out.SET_TEXT("")
+                            END ON
+                        END CREATE
+                        CREATE SPACER sp2
+                            FILL = "x"
+                        END CREATE
+                    END CREATE
+                    CREATE TEXTAREA cli_out
+                        FILL = "both"
+                        HEIGHT = 130
+                        READONLY = TRUE
+                        WRAP = FALSE
+                        TEXT = ""
+                    END CREATE
+                END CREATE
+            END SPLITTER
         END CREATE
     END CREATE
 
@@ -1299,20 +1331,89 @@ FUNCTION launch_run(jit)
         used_jit = TRUE
     END IF
     cmd = cmd + [S["cur_path"]]
-    TRY
-        subprocess.Popen(cmd)
-        IF used_jit THEN
-            set_status("Launched (jit): " + S["cur_path"])
-        ELSEIF jit THEN
-            set_status("Launched (GUI scripts run interpreted): " + S["cur_path"])
-        ELSE
+    IF runner.find("gui.py") > -1 THEN
+        TRY
+            subprocess.Popen(cmd)
+            cli_append("Launched GUI app: " + S["cur_path"])
             set_status("Launched: " + S["cur_path"])
+            RETURN TRUE
+        CATCH Exception AS e
+            ERROR("Run failed", str(e))
+            RETURN FALSE
+        END TRY
+    END IF
+    S["runCmd"] = cmd
+    runLabel = "--- run " + S["cur_path"]
+    IF used_jit THEN
+        runLabel = runLabel + " (jit)"
+    END IF
+    cli_append(runLabel + " ---")
+    set_status("Running: " + S["cur_path"])
+    TASK_RUN("idecli", "runCaptureWorker")
+    RETURN TRUE
+END FUNCTION
+
+SUB runCaptureWorker()
+    cmd = S["runCmd"]
+    job = PROCESS_START(cmd[0], cmd[1:])
+    buf = []
+    spins = 0
+    WHILE NOT PROCESS_DONE(job) DO
+        line = PROCESS_READLINE(job)
+        IF line != NULL THEN
+            buf.append(line)
+            cli_out.SET_TEXT(JOINL(buf, NL))
+            spins = 0
+        ELSE
+            spins = spins + 1
+            IF spins > 3000 THEN
+                buf.append("(still running - stopped waiting for output)")
+                cli_out.SET_TEXT(JOINL(buf, NL))
+                set_status("Still running: " + S["cur_path"])
+                RETURN
+            END IF
+            WAIT(0.02)
         END IF
-        RETURN TRUE
-    CATCH Exception AS e
-        ERROR("Run failed", str(e))
-        RETURN FALSE
-    END TRY
+    END WHILE
+    WAIT(0.05)
+    empties = 0
+    WHILE empties < 5 DO
+        line = PROCESS_READLINE(job)
+        IF line != NULL THEN
+            buf.append(line)
+            empties = 0
+        ELSE
+            empties = empties + 1
+            WAIT(0.02)
+        END IF
+    END WHILE
+    rc = PROCESS_RESULT(job)
+    IF LEN(buf) == 0 THEN
+        buf.append("(no output)")
+    END IF
+    buf.append("[exit code " + STR(rc) + "]")
+    cli_out.SET_TEXT(JOINL(buf, NL))
+    set_status("Finished (exit " + STR(rc) + "): " + S["cur_path"])
+END SUB
+
+SUB cli_append(t)
+    old_txt = cli_out.VALUE
+    IF old_txt != "" THEN
+        cli_out.SET_TEXT(old_txt + NL + t)
+    ELSE
+        cli_out.SET_TEXT(t)
+    END IF
+END SUB
+
+FUNCTION JOINL(lines, sep)
+    out = ""
+    FOR i = 0, LEN(lines) - 1 DO
+        IF i > 0 THEN
+            out = out + sep
+        END IF
+        out = out + lines[i]
+    END FOR
+    RETURN out
 END FUNCTION
 
 SUB do_run()

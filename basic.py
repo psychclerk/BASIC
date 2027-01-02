@@ -3176,6 +3176,9 @@ def _bi_task_cancelled(task_id):
     return bool(_bi_task_state(task_id)["cancelled"])
 
 
+import time as _time
+
+
 def _bi_task_yield():
     task_id = getattr(_TASK_CURRENT, "task_id", None)
     if task_id is None:
@@ -3185,6 +3188,25 @@ def _bi_task_yield():
         cancelled = state is not None and state["cancel"].is_set()
     if cancelled:
         raise _TaskCancelled()
+    _time.sleep(0.005)
+
+
+def _wait(seconds=1.0):
+    try:
+        _time.sleep(max(0.0, float(seconds)))
+    except (TypeError, ValueError):
+        _time.sleep(1.0)
+
+
+def _bi_wait(seconds=1.0):
+    _wait(seconds)
+
+
+def _bi_waitms(ms):
+    try:
+        _time.sleep(max(0.0, float(ms)) / 1000.0)
+    except (TypeError, ValueError):
+        pass
 
 
 def _bi_task_wait(task_id, seconds=30.0):
@@ -3899,6 +3921,7 @@ EXTENDED_BUILTINS = {
     'task_cancel': _bi_task_cancel, 'task_cancelled': _bi_task_cancelled,
     'task_wait': _bi_task_wait, 'task_count': _bi_task_count,
     'task_yield': _bi_task_yield, 'task_on': _bi_task_on,
+    'wait': _bi_wait, 'waitms': _bi_waitms,
     'http_get': _bi_http_get, 'http_post': _bi_http_post,
     'http_request': _bi_http_request, 'http_download': _bi_http_download,
     'config_use': _bi_config_use, 'config_set': _bi_config_set,
@@ -3940,6 +3963,15 @@ EXTENDED_BUILTINS = {
     'now': _bi_now, 'today': _bi_today, 'date_add': _bi_date_add,
     'date_diff': _bi_date_diff, 'date_format': _bi_date_format,
 }
+
+def _camel_alias(name):
+    parts = name.split('_')
+    return parts[0] + ''.join(p[:1].upper() + p[1:] for p in parts[1:] if p)
+
+
+for _n, _f in list(EXTENDED_BUILTINS.items()):
+    if '_' in _n:
+        EXTENDED_BUILTINS.setdefault(_camel_alias(_n), _f)
 
 
 # ==================== PROGRAM RUNNER ====================

@@ -989,6 +989,16 @@ _HANDLE_PARAM_NAMES = {"h", "w", "win", "handle", "owner", "parent", "widget"}
 _handle_fn_cache = {}
 
 
+def _attr_upper(name):
+    """Uppercase an attribute name, splitting camelCase humps into
+    underscores so `tabsSelect` resolves like `TABS_SELECT` (PyBASIC
+    code uses camelCase naming by convention)."""
+    s = str(name)
+    if "_" not in s and s != s.upper() and s != s.lower():
+        s = re.sub(r"(?<!^)(?=[A-Z])", "_", s)
+    return s.upper()
+
+
 def _handle_module_fn(name):
     """Module function taking a handle first, for `handle.fn(...)` access."""
     mod = sys.modules.get(__name__)
@@ -997,6 +1007,9 @@ def _handle_module_fn(name):
     fn = getattr(mod, name, None)
     if fn is None:
         fn = getattr(mod, name.lower(), None)
+    if fn is None and any(c.isupper() for c in name[1:]):
+        snake = _attr_upper(name).lower()
+        fn = getattr(mod, snake, None)
     if fn is None or not callable(fn) or isinstance(fn, type):
         return None
     key = getattr(fn, "__name__", name)
@@ -1033,7 +1046,7 @@ class _WidgetHandle:
         wx_w = object.__getattribute__(self, "_tk")
         kind = object.__getattribute__(self, "_kind")
         props = object.__getattribute__(self, "_props")
-        name_up = name.upper()
+        name_up = _attr_upper(name)
         try:
             if name_up == "VALUE":
                 if kind == "ENTRY":
@@ -1182,7 +1195,7 @@ class _WidgetHandle:
         wx_w = object.__getattribute__(self, "_tk")
         kind = object.__getattribute__(self, "_kind")
         props = object.__getattribute__(self, "_props")
-        name_up = name.upper()
+        name_up = _attr_upper(name)
         props[name_up] = value
         try:
             _apply_widget_prop(self, wx_w, kind, props, name_up, value)
@@ -1207,7 +1220,7 @@ class _WindowHandle:
             return object.__getattribute__(self, name)
         wx_w = object.__getattribute__(self, "_tk")
         props = object.__getattribute__(self, "_props")
-        name_up = name.upper()
+        name_up = _attr_upper(name)
         if name_up == "TITLE":
             return _safe(wx_w.GetTitle) or ""
         if name_up == "WIDTH":
@@ -1227,7 +1240,7 @@ class _WindowHandle:
             return
         wx_w = object.__getattribute__(self, "_tk")
         props = object.__getattribute__(self, "_props")
-        name_up = name.upper()
+        name_up = _attr_upper(name)
         props[name_up] = value
         try:
             _apply_window_prop(self, wx_w, props, name_up, value)
