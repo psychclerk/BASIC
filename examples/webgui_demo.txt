@@ -21,7 +21,7 @@ CREATE WINDOW main
     CREATE MENUBAR mb
         CREATE MENU mfile
             TITLE = "File"
-            ITEMS = [["New Palette Window", m_newpal], ["Quit", m_quit, "CTRL+Q"]]
+            ITEMS = [["Show Palette", m_newpal], ["Quit", m_quit, "CTRL+Q"]]
         END CREATE
         CREATE MENU mdia
             TITLE = "Dialogs"
@@ -466,7 +466,8 @@ SUB load_doc()
 END SUB
 
 SUB m_newpal()
-    sb.TEXT = "The palette window is already docked bottom-right"
+    SHOW palette
+    sb.TEXT = "Palette window shown"
 END SUB
 
 SUB m_quit()
