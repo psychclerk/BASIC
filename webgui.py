@@ -469,6 +469,8 @@ class WebBackend:
                     except (TypeError, IndexError):
                         label, cb, accel = str(spec), None, None
                     items.append([str(label), cb, accel])
+                    if accel:
+                        self.hotkeys[str(accel).upper()] = cb
                 node["props"]["items"] = items
             else:
                 node["props"]["items"] = [str(x) for x in (value or [])]
@@ -674,6 +676,8 @@ class WebBackend:
         if kind == "MENU" and up in ("ADD", "MENU_ADD"):
             node["props"].setdefault("items", []).append(
                 [str(arg(0, "")), arg(1), arg(2)])
+            if arg(2):
+                self.hotkeys[str(arg(2)).upper()] = arg(1)
             self.bump()
             return None
         if kind == "MENUBAR" and up in ("ADD", "MENUBAR_ADD"):
@@ -1054,6 +1058,7 @@ let hotkeysKnown = [];
 let selFocus = null, selPos = null;
 let openMenuId = null;
 let dragWin = null;
+const winPos = {};
 document.addEventListener("mousedown", (e) => {
   if (openMenuId && !e.target.closest(".menu")) {
     openMenuId = null;
@@ -1062,8 +1067,11 @@ document.addEventListener("mousedown", (e) => {
 });
 document.addEventListener("mousemove", (e) => {
   if(!dragWin) return;
-  dragWin.win.style.left = Math.max(0, e.clientX - dragWin.dx) + "px";
-  dragWin.win.style.top = Math.max(0, e.clientY - dragWin.dy) + "px";
+  const x = Math.max(0, e.clientX - dragWin.dx);
+  const y = Math.max(0, e.clientY - dragWin.dy);
+  dragWin.win.style.left = x + "px";
+  dragWin.win.style.top = y + "px";
+  if(dragWin.id) winPos[dragWin.id] = {x: x, y: y};
 });
 document.addEventListener("mouseup", () => { dragWin = null; });
 
@@ -1121,20 +1129,36 @@ function renderAll(j){
   let i = 0;
   for(const w of j.windows){
     const win = renderWindow(w);
-    if (i === 0){
-      win.style.left = "40px"; win.style.top = "40px";
-    } else if (i === 1 && j.windows[0]){
-      const mw = j.windows[0].props.WIDTH || 900;
-      const mh = j.windows[0].props.HEIGHT || 650;
-      const ww = w.props.WIDTH || 460, hh = w.props.HEIGHT || 220;
-      win.style.left = Math.max(10, 40 + mw - ww - 30) + "px";
-      win.style.top = Math.max(10, 40 + mh - hh - 40) + "px";
-    } else {
-      win.style.left = (40 + i*160) + "px";
-      win.style.top = (40 + i*100) + "px";
+    let pos = winPos[w.id];
+    if(!pos){
+      if(w.props.CENTER){
+        pos = {x: Math.max(0, Math.round((window.innerWidth - (w.props.WIDTH || 640)) / 2)),
+               y: Math.max(0, Math.round((window.innerHeight - (w.props.HEIGHT || 480)) / 2))};
+      } else if (i === 0){
+        pos = {x: 40, y: 40};
+      } else if (i === 1 && j.windows[0]){
+        const m0 = j.windows[0];
+        const mp = winPos[m0.id] || {x: 40, y: 40};
+        const mw = m0.props.WIDTH || 900;
+        const mh = m0.props.HEIGHT || 650;
+        const ww = w.props.WIDTH || 460, hh = w.props.HEIGHT || 220;
+        pos = {x: Math.max(10, mp.x + mw - ww - 30),
+               y: Math.max(10, mp.y + mh - hh - 40)};
+      } else {
+        pos = {x: 40 + i*160, y: 40 + i*100};
+      }
+      winPos[w.id] = pos;
     }
+    win.style.left = pos.x + "px"; win.style.top = pos.y + "px";
     if(w.visible === false) win.classList.add("hidden");
     root.appendChild(win);
+    if(w.props.AUTOFIT){
+      const w0 = win.style.width, h0 = win.style.height;
+      win.style.width = "auto"; win.style.height = "auto";
+      const natW = win.offsetWidth, natH = win.offsetHeight;
+      win.style.width = Math.max(parseInt(w0) || 0, natW) + "px";
+      win.style.height = Math.max(parseInt(h0) || 0, natH) + "px";
+    }
     i += 1;
   }
   const main = j.windows.find(x => x.visible !== false);
@@ -1155,6 +1179,10 @@ function renderWindow(w){
   }
   win.style.width = (w.props.WIDTH||640)+"px";
   win.style.height = (w.props.HEIGHT||480)+"px";
+  if(w.props.RESIZABLE){
+    win.style.resize = "both"; win.style.overflow = "hidden";
+    win.style.minWidth = "200px"; win.style.minHeight = "120px";
+  }
   const tb = el("div","titlebar");
   const t = el("span"); t.textContent = w.props.TITLE || w.id;
   const x = el("span","x"); x.textContent = "\\u2715";
@@ -1163,7 +1191,7 @@ function renderWindow(w){
   tb.appendChild(t); tb.appendChild(x);
   tb.addEventListener("mousedown", (e)=>{
     if(e.target === x) return;
-    dragWin = {win: win, dx: e.clientX - win.offsetLeft, dy: e.clientY - win.offsetTop};
+    dragWin = {win: win, id: w.id, dx: e.clientX - win.offsetLeft, dy: e.clientY - win.offsetTop};
     e.preventDefault();
   });
   win.appendChild(tb);
@@ -1721,7 +1749,8 @@ document.addEventListener("keydown", (e)=>{
   } else if(e.ctrlKey || e.altKey){
     const k = (e.key || "").toUpperCase();
     if(k.length === 1 || ["ENTER","DELETE","BACKSPACE","UP","DOWN","LEFT","RIGHT"].includes(k)){
-      combo = (e.ctrlKey?"CTRL+":"") + (e.altKey?"ALT+":"") + k;
+      combo = (e.ctrlKey?"CTRL+":"") + (e.altKey?"ALT+":"") +
+              (e.shiftKey?"SHIFT+":"") + k;
     }
   }
   if(combo && hotkeysKnown.includes(combo)){
