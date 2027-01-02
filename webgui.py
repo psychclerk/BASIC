@@ -395,9 +395,19 @@ class WebBackend:
             except Exception as e:
                 self._fail(e)
             return {"ok": True}
-        if event == "CLICK" and node is not None and node["kind"] == "CHECKBOX":
+        if event == "CLICK" and node is not None and node["kind"] in ("CHECKBOX", "RADIO"):
             if "checked" in payload:
-                node["checked"] = bool(payload["checked"])
+                with self.cond:
+                    node["checked"] = bool(payload["checked"])
+                    if node["kind"] == "RADIO" and node["checked"]:
+                        grp = node["props"].get("GROUP")
+                        if grp:
+                            for n2 in self.nodes.values():
+                                if (n2 is not node and n2.get("kind") == "RADIO"
+                                        and n2.get("props", {}).get("GROUP") == grp
+                                        and n2.get("checked")):
+                                    n2["checked"] = False
+                    self.bump()
         if event == "SELECT" and node is not None and "sel" in payload:
             node["sel"] = payload["sel"] or node["sel"]
         if event == "HOTKEY":
@@ -1096,6 +1106,9 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none;
 .toolbar { display:flex; gap:4px; padding:4px; background:var(--panel);
            border-bottom:1px solid var(--line); flex-wrap:wrap; }
 .toolbar .tsep { width:1px; background:var(--line); margin:2px 4px; }
+.tbtn { background:var(--btn); color:inherit; border:1px solid var(--line);
+        border-radius:4px; padding:3px 10px; cursor:pointer; font:inherit; }
+.tbtn:hover { filter:brightness(1.25); }
 .statusbar { background:var(--panel); border-top:1px solid var(--line);
              padding:3px 8px; font-size:12px; color:#9a9a9a; }
 .spacer { flex:1; }
@@ -2247,6 +2260,14 @@ function renderNode(n){
       box.style.display === "none" ? "block" : "none"; };
     d.appendChild(box);
     return d;
+  }
+  if(k === "TOOLBUTTON"){
+    const b = el("button", "tbtn", n.id);
+    b.textContent = (ICONS[n.props.ICON] ? ICONS[n.props.ICON] + " " : "") + (n.text || "");
+    b.title = n.props.TOOLTIP || n.text || n.id;
+    b.onclick = async () => { await flushEdits(); rpc({op: "event", wid: n.id, event: "CLICK"}); };
+    if(n.props.DISABLED) b.disabled = true;
+    return b;
   }
   if(k === "SEPARATOR"){ return el("div","sep", n.id); }
   if(k === "SPACER"){ return el("div","spacer", n.id); }

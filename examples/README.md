@@ -109,3 +109,11 @@ from within itself. Part B (GUI) builds a window zoo of every widget and
 round-trips every `gui.py` setter/getter and event family: menus, toolbars,
 status bars, notebook, tree/table/datagrid, canvas, editor, richtext, webview
 (including scheme routing), timers, drag & drop, clipboard and dialogs.
+
+## tutorialw.txt — interactive tutorial (web GUI)
+
+A complete self-paced course for PyBASIC and webgui development, written in
+PyBASIC itself. 20 lessons (language basics through a full notepad project)
+with live demo windows, an editable playground that runs your code in a new
+tab, per-lesson quizzes, search, and progress that persists to your user
+config. Run: `python basic.py examples/tutorialw.txt`

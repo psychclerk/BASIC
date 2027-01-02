@@ -1,0 +1,1559 @@
+# =============================================================================
+# tutorialw.txt — Interactive PyBASIC + Web GUI tutorial
+#
+# A self-paced course that TEACHES PyBASIC and webgui development, written
+# in PyBASIC itself (every screen you see is a gui-dialect window).
+#
+# Run:  python basic.py examples/tutorialw.txt
+# (the "w" in the file name routes the app to the web GUI automatically)
+#
+# Features
+#   - 20 lessons: language basics -> widgets -> layout -> data -> final app
+#   - Live demos: GUI lessons have a "Run demo" button that opens a real,
+#     clickable example window built with the technique being taught
+#   - Playground: an editable code editor per lesson; "Run my code" launches
+#     your code in a new browser tab (GUI scripts) or the console (plain)
+#   - Quizzes: "Check yourself" tab with instant feedback
+#   - Progress: mark lessons complete; saved to your user config (JSON),
+#     restored on next start; check marks in the contents list
+#   - Search the contents, menus, toolbar, hotkeys (F7 prev, F8 next,
+#     Ctrl+M mark complete)
+#
+# Dialect rules used throughout (see lessons 1-6 to learn them):
+#   - SUBs share state through the S dict (mutate in place: list.append etc.)
+#   - CREATE / END CREATE sit on their own lines
+#   - WHILE needs DO; ELSEIF needs THEN; FOR ... IN needs DO
+#   - no literal "$" + "{}" sequences in strings: built via DOLLAR + "{...}"
+# =============================================================================
+
+IMPORT gui
+IMPORT sys
+IMPORT subprocess
+
+NL = CHR(10)
+DOLLAR = "$"
+
+S = {"cur": 0, "tocfilter": "", "tocmap": [], "done": [], "lessons": []}
+
+CONFIG_USE("pybasic-tutorial")
+TRY
+    saved = CONFIG_GET("done", [])
+    IF saved != NULL THEN
+        S["done"] = saved
+    END IF
+CATCH Exception AS e
+    S["done"] = []
+END TRY
+
+# =============================================================================
+# MAIN WINDOW
+# =============================================================================
+CREATE WINDOW tut
+    TITLE = "PyBASIC Tutorial"
+    CREATE VBOX root
+        CREATE MENUBAR mb
+            CREATE MENU m_file
+                TITLE = "File"
+                ITEMS = [["Reset progress...", m_reset_progress], ["Exit", m_exit]]
+            END CREATE
+            CREATE MENU m_go
+                TITLE = "Go"
+                ITEMS = [["Next lesson  (F8)", next_lesson, "F8"], ["Previous lesson  (F7)", prev_lesson, "F7"], ["Mark complete  (Ctrl+M)", toggle_done, "CTRL+M"]]
+            END CREATE
+            CREATE MENU m_help
+                TITLE = "Help"
+                ITEMS = [["About this tutorial", m_about]]
+            END CREATE
+        END CREATE
+        CREATE TOOLBAR tb
+            CREATE TOOLBUTTON tb_prev
+                TEXT = "< Previous"
+                ON CLICK DO
+                    prev_lesson()
+                END ON
+            END CREATE
+            CREATE TOOLBUTTON tb_next
+                TEXT = "Next >"
+                ON CLICK DO
+                    next_lesson()
+                END ON
+            END CREATE
+            CREATE SEPARATOR tb_sep1
+            END CREATE
+            CREATE TOOLBUTTON tb_mark
+                TEXT = "Mark complete"
+                ON CLICK DO
+                    toggle_done()
+                END ON
+            END CREATE
+            CREATE TOOLBUTTON tb_demo
+                TEXT = "Run demo"
+                ON CLICK DO
+                    run_demo()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE SPLITTER main
+            SPLIT = "horizontal"
+            SASH = 250
+            MIN_PANE = 170
+            GRAVITY = 0.0
+            CREATE VBOX tocwrap
+                FILL = "both"
+                CREATE LABEL toc_lbl
+                    TEXT = "COURSE CONTENTS"
+                END CREATE
+                CREATE ENTRY tocsearch
+                    ON CHANGE DO
+                        toc_changed()
+                END ON
+                END CREATE
+                CREATE LISTBOX toc
+                    FILL = "both"
+                    ITEMS = []
+                    ON SELECT DO
+                        pick_lesson()
+                END ON
+                END CREATE
+            END CREATE
+            CREATE VBOX content
+                FILL = "both"
+                CREATE WEBVIEW lesson_view
+                    FILL = "both"
+                END CREATE
+                CREATE HBOX lessonbar
+                    SPACING = 8
+                    CREATE BUTTON btn_demo
+                        TEXT = "Run live demo"
+                        ON CLICK DO
+                            run_demo()
+                        END ON
+                    END CREATE
+                    CREATE LABEL lbl_prog
+                        TEXT = ""
+                    END CREATE
+                    CREATE SPACER sp1
+                    END CREATE
+                END CREATE
+                CREATE NOTEBOOK bottomnb
+                    CREATE TAB tabplay
+                        TITLE = "Playground — edit and run"
+                        CREATE VBOX playcol
+                            CREATE HBOX playbar
+                                SPACING = 8
+                                CREATE BUTTON btn_runplay
+                                    TEXT = "Run my code"
+                                    ON CLICK DO
+                                        run_playground()
+                                END ON
+                                END CREATE
+                                CREATE BUTTON btn_resetplay
+                                    TEXT = "Reset code"
+                                    ON CLICK DO
+                                        reset_playground()
+                                END ON
+                                END CREATE
+                                CREATE LABEL lbl_play
+                                    TEXT = "Runs in a new tab (GUI code) or the console (plain code)."
+                                END CREATE
+                            END CREATE
+                            CREATE EDITOR sandbox_ed
+                                FILL = "both"
+                                LANGUAGE = "basic"
+                            END CREATE
+                        END CREATE
+                    END CREATE
+                    CREATE TAB tabquiz
+                        TITLE = "Check yourself"
+                        CREATE VBOX quizcol
+                            PADDING = 12
+                            SPACING = 8
+                            CREATE LABEL quiz_q
+                                TEXT = ""
+                            END CREATE
+                            CREATE RADIO quiz_r1
+                                GROUP = "quiz"
+                                TEXT = ""
+                            END CREATE
+                            CREATE RADIO quiz_r2
+                                GROUP = "quiz"
+                                TEXT = ""
+                            END CREATE
+                            CREATE RADIO quiz_r3
+                                GROUP = "quiz"
+                                TEXT = ""
+                            END CREATE
+                            CREATE HBOX quizbar
+                                SPACING = 8
+                                CREATE BUTTON btn_check
+                                    TEXT = "Check answer"
+                                    ON CLICK DO
+                                        check_quiz()
+                                    END ON
+                            END CREATE
+                            CREATE LABEL quiz_fb
+                                TEXT = ""
+                            END CREATE
+                            END CREATE
+                        END CREATE
+                    END CREATE
+                END CREATE
+            END CREATE
+        END CREATE
+    END CREATE
+    CREATE STATUS_BAR sb
+        TEXT = "Welcome to PyBASIC!"
+    END CREATE
+END CREATE
+
+# =============================================================================
+# DEMO WINDOWS (hidden until "Run demo" shows them)
+# =============================================================================
+
+# --- lesson 7: your first window ------------------------------------------------
+CREATE WINDOW dw_hello
+    TITLE = "Demo: your first window"
+    WIDTH = 400
+    HEIGHT = 200
+    CREATE VBOX dh_v
+        PADDING = 14
+        SPACING = 10
+        CREATE LABEL dh_l
+            TEXT = "This window was built by a few lines of PyBASIC."
+        END CREATE
+        CREATE BUTTON dh_b
+            TEXT = "Say hello"
+            ON CLICK DO
+                dh_say()
+            END ON
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 8: input widgets ----------------------------------------------------
+CREATE WINDOW dw_widgets
+    TITLE = "Demo: input widgets"
+    WIDTH = 440
+    HEIGHT = 310
+    CREATE VBOX dw_v
+        PADDING = 12
+        SPACING = 8
+        CREATE CHECKBOX dw_ck
+            TEXT = "I like PyBASIC so far"
+            ON CLICK DO
+                dw_summary()
+            END ON
+        END CREATE
+        CREATE RADIO dw_ra
+            GROUP = "dwlevel"
+            TEXT = "Beginner"
+            ON CLICK DO
+                dw_summary()
+            END ON
+        END CREATE
+        CREATE RADIO dw_rb
+            GROUP = "dwlevel"
+            TEXT = "Experienced"
+            ON CLICK DO
+                dw_summary()
+            END ON
+        END CREATE
+        CREATE COMBOBOX dw_cb
+            ITEMS = ["Web GUI", "Desktop GUI", "Both"]
+            ON CHANGE DO
+                dw_summary()
+            END ON
+        END CREATE
+        CREATE LABEL dw_sum
+            TEXT = "(interact with anything above)"
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 9: values and pickers ------------------------------------------------
+CREATE WINDOW dw_values
+    TITLE = "Demo: values and pickers"
+    WIDTH = 480
+    HEIGHT = 330
+    CREATE VBOX dv_v
+        PADDING = 12
+        SPACING = 8
+        CREATE HBOX dv_r1
+            SPACING = 8
+            CREATE LABEL dv_l1
+                TEXT = "Progress:"
+            END CREATE
+            CREATE SLIDER dw_slide
+                MIN = 0
+                MAX = 100
+                VALUE = 40
+                ON CHANGE DO
+                    dw_values_live()
+                END ON
+            END CREATE
+            CREATE PROGRESS dw_prog
+                VALUE = 40
+            END CREATE
+        END CREATE
+        CREATE HBOX dv_r2
+            SPACING = 8
+            CREATE LABEL dv_l2
+                TEXT = "How many examples?"
+            END CREATE
+            CREATE SPINBOX dw_spin
+                MIN = 1
+                MAX = 20
+                VALUE = 5
+                ON CHANGE DO
+                    dw_values_live()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE HBOX dv_r3
+            SPACING = 8
+            CREATE LABEL dv_l3
+                TEXT = "Target date:"
+            END CREATE
+            CREATE DATEPICKER dw_date
+                VALUE = "2025-06-15"
+                ON CHANGE DO
+                    dw_values_live()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE LABEL dw_vout
+            TEXT = "(move anything above)"
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 10: events -------------------------------------------------------------
+CREATE WINDOW dwevents
+    TITLE = "Demo: events and callbacks"
+    WIDTH = 460
+    HEIGHT = 290
+    CREATE VBOX dwe_v
+        PADDING = 12
+        SPACING = 8
+        CREATE HBOX dwe_h1
+            SPACING = 8
+            CREATE BUTTON dwe_count
+                TEXT = "Clicked 0 times"
+                ON CLICK DO
+                    dwe_bump()
+                END ON
+            END CREATE
+            CREATE BUTTON dwe_reset
+                TEXT = "Reset"
+                ON CLICK DO
+                    dwe_zero()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE LABEL dwe_lbl1
+            TEXT = "Type below — every change fires ON CHANGE:"
+        END CREATE
+        CREATE ENTRY dwe_entry
+            ON CHANGE DO
+                dwe_echo()
+            END ON
+        END CREATE
+        CREATE LABEL dwe_out
+            TEXT = "(echo appears here)"
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 11: layout ----------------------------------------------------------------
+CREATE WINDOW dwlay
+    TITLE = "Demo: boxes, FILL and spacers"
+    WIDTH = 540
+    HEIGHT = 350
+    CREATE VBOX dlay_v
+        PADDING = 10
+        SPACING = 8
+        CREATE HBOX dlay_h1
+            SPACING = 6
+            CREATE LABEL dlay_a
+                TEXT = "HBOX child 1"
+            END CREATE
+            CREATE LABEL dlay_b
+                TEXT = "child 2"
+            END CREATE
+            CREATE SPACER dlay_sp
+            END CREATE
+            CREATE LABEL dlay_c
+                TEXT = "pushed right by the spacer"
+            END CREATE
+        END CREATE
+        CREATE LABEL dlay_grow
+            FILL = "both"
+            TEXT = "FILL = both — this label grows to fill leftover space"
+        END CREATE
+        CREATE HBOX dlay_h2
+            SPACING = 6
+            CREATE VBOX dlay_c1
+                CREATE LABEL dlay_d
+                    TEXT = "nested VBOX"
+                END CREATE
+                CREATE BUTTON dlay_b1
+                    TEXT = "button"
+                END CREATE
+            END CREATE
+            CREATE VBOX dlay_c2
+                FILL = "both"
+                CREATE LABEL dlay_e
+                    TEXT = "nested + FILL: I stretch too"
+                END CREATE
+            END CREATE
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 12: tabs and splitters ------------------------------------------------------
+CREATE WINDOW dwtabs
+    TITLE = "Demo: notebook tabs"
+    WIDTH = 500
+    HEIGHT = 340
+    CREATE NOTEBOOK dwnb
+        CREATE TAB dwt1
+            TITLE = "Editor tab"
+            CREATE VBOX dwtv1
+                CREATE EDITOR dwt_ed
+                    FILL = "both"
+                    LANGUAGE = "basic"
+                END CREATE
+            END CREATE
+        END CREATE
+        CREATE TAB dwt2
+            TITLE = "Web tab"
+            CREATE VBOX dwtv2
+                CREATE WEBVIEW dwt_wv
+                    FILL = "both"
+                END CREATE
+            END CREATE
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 13: lists and tables ----------------------------------------------------------
+CREATE WINDOW dwlists
+    TITLE = "Demo: lists and tables"
+    WIDTH = 580
+    HEIGHT = 330
+    CREATE HBOX dlv_h
+        SPACING = 10
+        CREATE VBOX dlv1
+            CREATE LABEL dl_l1
+                TEXT = "LISTBOX (select one)"
+            END CREATE
+            CREATE LISTBOX dwlb
+                ITEMS = ["apple", "banana", "cherry", "date"]
+                ON SELECT DO
+                    dw_list_pick()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE VBOX dlv2
+            CREATE LABEL dl_l2
+            TEXT = "TABLE (click a row, then add)"
+            END CREATE
+            CREATE TABLE dwtable
+                COLUMNS = ["Name", "Age"]
+                ROWS = [["Ada", 36], ["Alan", 41], ["Grace", 85]]
+                ON SELECT DO
+                    dw_table_pick()
+                END ON
+            END CREATE
+            CREATE BUTTON dl_add
+                TEXT = "Add row"
+                ON CLICK DO
+                    dw_table_add()
+                END ON
+            END CREATE
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 14: menus + toolbar + status bar in a child window -----------------
+CREATE WINDOW dwmenus
+    TITLE = "Demo: menus, toolbar, status bar"
+    WIDTH = 500
+    HEIGHT = 280
+    CREATE VBOX dmv_v
+        CREATE MENUBAR dmb
+            CREATE MENU dmenu_a
+                TITLE = "Actions"
+                ITEMS = [["Say hello", dmenu_hello, "CTRL+H"], ["Clear status", dmenu_clear]]
+            END CREATE
+        END CREATE
+        CREATE TOOLBAR dmtb
+            CREATE TOOLBUTTON dmtb1
+                TEXT = "Greet"
+                ON CLICK DO
+                    dmenu_hello()
+                END ON
+            END CREATE
+            CREATE TOOLBUTTON dmtb2
+                TEXT = "Clear"
+                ON CLICK DO
+                    dmenu_clear()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE LABEL dmlbl
+            TEXT = "This window has its own menu bar, toolbar and status bar."
+        END CREATE
+        CREATE STATUS_BAR dmsb
+            TEXT = "demo status bar"
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 15: dialogs ------------------------------------------------------------
+CREATE WINDOW dwdlg
+    WIDTH = 430
+    HEIGHT = 280
+    TITLE = "Demo: dialogs"
+    CREATE VBOX dd_v
+        PADDING = 12
+        SPACING = 6
+        CREATE BUTTON dd_msg
+            TEXT = "MSG — message box"
+            ON CLICK DO
+                MSG("Message boxes pause the app until you click OK." + NL + "Line breaks work too.", "MSG demo")
+            END ON
+        END CREATE
+        CREATE BUTTON dd_ask
+            TEXT = "ASK_INPUT — ask for text"
+            ON CLICK DO
+                dd_do_ask()
+            END ON
+        END CREATE
+        CREATE BUTTON dd_open
+            TEXT = "OPENFILE — pick a file"
+            ON CLICK DO
+                dd_do_open()
+            END ON
+        END CREATE
+        CREATE BUTTON dd_save
+            TEXT = "SAVEFILE — pick a save path"
+            ON CLICK DO
+                dd_do_save()
+            END ON
+        END CREATE
+        CREATE LABEL dd_out
+            TEXT = "Results appear in the main window status bar."
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 16: web view --------------------------------------------------------------
+CREATE WINDOW dwweb
+    TITLE = "Demo: WEBVIEW"
+    WIDTH = 580
+    HEIGHT = 400
+    CREATE VBOX dwv2_v
+        CREATE HBOX dwv_h
+            SPACING = 8
+            CREATE BUTTON dwweb_go
+                TEXT = "Load HTML"
+                ON CLICK DO
+                    dw_web_html()
+                END ON
+            END CREATE
+            CREATE BUTTON dwweb_url
+                TEXT = "Load URL"
+                ON CLICK DO
+                    dw_web_url()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE WEBVIEW dwwv
+            FILL = "both"
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 17: sqlite ------------------------------------------------------------------
+CREATE WINDOW dwdata
+    TITLE = "Demo: SQLite database"
+    WIDTH = 470
+    HEIGHT = 380
+    CREATE VBOX ddv2_v
+        PADDING = 10
+        SPACING = 8
+        CREATE HBOX ddh1
+            SPACING = 6
+            CREATE ENTRY dw_task
+                ON CHANGE DO
+                END ON
+            END CREATE
+            CREATE BUTTON dw_add
+                TEXT = "Add"
+                ON CLICK DO
+                    dw_db_add()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE LISTBOX dw_dblist
+            FILL = "both"
+            ITEMS = []
+        END CREATE
+        CREATE HBOX ddh2
+            SPACING = 6
+            CREATE BUTTON dwdone
+                TEXT = "Toggle done"
+                ON CLICK DO
+                    dw_db_toggle()
+            END ON
+            END CREATE
+            CREATE BUTTON dwdel
+                TEXT = "Delete"
+                ON CLICK DO
+                    dw_db_del()
+                END ON
+            END CREATE
+        END CREATE
+        CREATE LABEL dwdbout
+            TEXT = "Demo database: in-memory SQLite"
+        END CREATE
+    END CREATE
+END CREATE
+
+# --- lesson 18: themes -----------------------------------------------------------------
+CREATE WINDOW dwtheme
+    TITLE = "Theme demo"
+    WIDTH = 440
+    HEIGHT = 250
+    CREATE VBOX dth_v
+        PADDING = 12
+        SPACING = 8
+        CREATE LABEL dth_l
+            TEXT = "Pick a theme — the whole window restyles instantly."
+        END CREATE
+        CREATE COMBOBOX dthc
+            ITEMS = ["winxp", "win7", "macos", "dark", "light"]
+            ON CHANGE DO
+                dw_set_theme()
+            END ON
+        END CREATE
+        CREATE BUTTON dthb
+            TEXT = "A button in the current theme"
+        END CREATE
+    END CREATE
+END CREATE
+
+# =============================================================================
+# HTML helpers for lesson pages
+# =============================================================================
+FUNCTION esc_html(s)
+    s = REPLACE(str(s), "&", "&amp;")
+    s = REPLACE(s, "<", "&lt;")
+    s = REPLACE(s, ">", "&gt;")
+    RETURN s
+END FUNCTION
+
+# =============================================================================
+# DEMO LOGIC
+# =============================================================================
+
+# --- lesson 7: hello window ------------------------------------------------
+SUB dh_say()
+    dh_l.TEXT = "Hello, PyBASIC! You clicked the button."
+    MSG("That button was one line of dialect:\n\nON CLICK DO ... END ON", "It works")
+END SUB
+
+# --- lesson 8: input widgets -------------------------------------------------
+SUB dw_summary()
+    likes = "No"
+    IF dw_ck.CHECKED THEN
+        likes = "Yes"
+    END IF
+    level = "(pick a level)"
+    IF dw_ra.CHECKED THEN
+        level = "Beginner"
+    END IF
+    IF dw_rb.CHECKED THEN
+        level = "Experienced"
+    END IF
+    dw_sum.TEXT = "likes=" + likes + "  level=" + level + "  target=" + str(dw_cb.VALUE)
+END SUB
+
+# --- lesson 9: values and pickers ----------------------------------------------
+SUB dw_values_live()
+    dw_prog.VALUE = dw_slide.VALUE
+    dw_vout.TEXT = "progress=" + str(dw_slide.VALUE) + "  count=" + str(dw_spin.VALUE) + "  date=" + str(dw_date.VALUE)
+END SUB
+
+# --- lesson 10: events -----------------------------------------------------------
+SUB dwe_bump()
+    S["dwe_n"] = S["dwe_n"] + 1
+    dwe_count.TEXT = "Clicked " + str(S["dwe_n"]) + " times"
+END SUB
+
+SUB dwe_zero()
+    S["dwe_n"] = 0
+    dwe_count.TEXT = "Clicked 0 times"
+END SUB
+
+SUB dwe_echo()
+    t = dwe_entry.VALUE
+    dwe_out.TEXT = "ON CHANGE fired: you typed " + str(LEN(t)) + " chars: " + t
+END SUB
+
+# --- lesson 13: lists and tables -------------------------------------------------
+SUB dw_list_pick()
+    i = dwlb.SEL
+    IF i >= 0 THEN
+        sb.TEXT = "LISTBOX select -> index " + str(i) + " = " + dwlb.SELECTION
+    END IF
+END SUB
+
+SUB dw_table_pick()
+    r = dwtable.SEL
+    sb.TEXT = "TABLE row selected: index " + str(r)
+END SUB
+
+SUB dw_table_add()
+    rows = dwtable.ROWS
+    rows.append(["New" + str(LEN(rows) + 1), 20 + LEN(rows)])
+    dwtable.ROWS = rows
+    sb.TEXT = "TABLE now has " + str(LEN(rows)) + " rows"
+END SUB
+
+# --- lesson 14: menus / toolbar demo window ---------------------------------------
+SUB dmenu_hello()
+    dmsb.TEXT = "Hello from the demo menu/toolbar!"
+END SUB
+
+SUB dmenu_clear()
+    dmsb.TEXT = "demo status bar"
+END SUB
+
+# --- lesson 15: dialogs --------------------------------------------------------------
+SUB dd_do_ask()
+    name = ASK_INPUT("ASK_INPUT demo", "What is your name?")
+    IF name != NULL AND name != "" THEN
+        sb.TEXT = "ASK_INPUT returned: " + name
+    ELSE
+        sb.TEXT = "ASK_INPUT cancelled"
+    END IF
+END SUB
+
+SUB dd_do_open()
+    p = OPENFILE("Pick any file", "", "")
+    IF p THEN
+        sb.TEXT = "OPENFILE returned: " + p
+    ELSE
+        sb.TEXT = "OPENFILE cancelled"
+    END IF
+END SUB
+
+SUB dd_do_save()
+    p = SAVEFILE("Pick a save path", "demo.txt", "Text|*.txt")
+    IF p THEN
+        sb.TEXT = "SAVEFILE returned: " + p
+    ELSE
+        sb.TEXT = "SAVEFILE cancelled"
+    END IF
+END SUB
+
+# --- lesson 16: webview demo ----------------------------------------------------------
+SUB dw_web_html()
+    h = "<h2 style=font-family:sans-serif>Hello from WEBVIEW</h2>"
+    h = h + "<p style=font-family:sans-serif>LOAD_HTML accepts any HTML string.</p>"
+    h = h + "<ul style=font-family:sans-serif><li>Links can be routed to BASIC</li>"
+    h = h + "<li>Great for help pages and rich text</li></ul>"
+    dwwv.LOAD_HTML(h)
+END SUB
+
+SUB dw_web_url()
+    dwwv.LOAD_URL("https://example.com")
+END SUB
+
+# --- lesson 17: sqlite demo --------------------------------------------------------------
+SUB dw_db_reset()
+    OPEN_DATABASE(":memory:")
+    DB_EXECUTE("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, done INTEGER DEFAULT 0)")
+    dw_db_refresh()
+END SUB
+
+SUB dw_db_refresh()
+    rows = DB_QUERY("SELECT id, title, done FROM tasks ORDER BY id")
+    items = []
+    S["dbids"] = []
+    FOR r IN rows DO
+        mark = "[ ] "
+        IF r["done"] THEN
+            mark = "[x] "
+        END IF
+        items.append(mark + r["title"])
+        S["dbids"].append(r["id"])
+    END FOR
+    dw_dblist.ITEMS = items
+    dwdbout.TEXT = str(LEN(items)) + " task(s) in the demo database"
+END SUB
+
+SUB dw_db_add()
+    t = dw_task.VALUE.strip()
+    IF t == "" THEN
+        MSG("Type a task first.", "Demo")
+        RETURN
+    END IF
+    DB_INSERT("tasks", {"title": t, "done": 0})
+    dw_task.VALUE = ""
+    dw_db_refresh()
+END SUB
+
+SUB dw_db_toggle()
+    i = dw_dblist.SEL
+    IF i < 0 THEN
+        MSG("Select a task first.", "Demo")
+        RETURN
+    END IF
+    rid = S["dbids"][i]
+    DB_EXECUTE("UPDATE tasks SET done = 1 - done WHERE id = " + str(rid))
+    dw_db_refresh()
+END SUB
+
+SUB dw_db_del()
+    i = dw_dblist.SEL
+    IF i < 0 THEN
+        MSG("Select a task first.", "Demo")
+        RETURN
+    END IF
+    DB_DELETE("tasks", {"id": S["dbids"][i]})
+    dw_db_refresh()
+END SUB
+
+# --- lesson 18: themes ---------------------------------------------------------------------
+SUB dw_set_theme()
+    dwtheme.THEME = dwe_theme_name()
+END SUB
+
+FUNCTION dwe_theme_name()
+    RETURN str(dwthc.VALUE)
+END FUNCTION
+
+# =============================================================================
+# UI LOGIC — contents list, lessons, quizzes, progress, playground
+# =============================================================================
+
+FUNCTION JOINL(lines, sep)
+    out = ""
+    FOR i = 0, LEN(lines) - 1 DO
+        IF i > 0 THEN
+            out = out + sep
+        END IF
+        out = out + lines[i]
+    END FOR
+    RETURN out
+END FUNCTION
+
+FUNCTION lesson_done(i)
+    RETURN i IN S["done"]
+END FUNCTION
+
+SUB toc_changed()
+    S["tocfilter"] = tocsearch.VALUE
+    rebuild_toc()
+END SUB
+
+SUB rebuild_toc()
+    items = []
+    S["tocmap"] = []
+    fup = S["tocfilter"].upper()
+    FOR i = 0, LEN(S["lessons"]) - 1 DO
+        les = S["lessons"][i]
+        title = str(i + 1) + ". " + les["title"]
+        IF fup == "" OR title.upper().find(fup) > -1 THEN
+            IF i IN S["done"] THEN
+                title = CHR(10003) + " " + title
+            END IF
+            items.append(title)
+            S["tocmap"].append(i)
+        END IF
+    END FOR
+    toc.ITEMS = items
+    toc.SEL = -1
+END SUB
+
+SUB pick_lesson()
+    idx = toc.SEL
+    IF idx < 0 THEN
+        RETURN
+    END IF
+    IF idx >= LEN(S["tocmap"]) THEN
+        RETURN
+    END IF
+    show_lesson(S["tocmap"][idx])
+END SUB
+
+SUB next_lesson()
+    IF S["cur"] < LEN(S["lessons"]) - 1 THEN
+        show_lesson(S["cur"] + 1)
+    ELSE
+        set_status("That was the last lesson - well done!")
+    END IF
+END SUB
+
+SUB prev_lesson()
+    IF S["cur"] > 0 THEN
+        show_lesson(S["cur"] - 1)
+    ELSE
+        set_status("This is the first lesson.")
+    END IF
+END SUB
+
+SUB toggle_done()
+    i = S["cur"]
+    IF i IN S["done"] THEN
+        S["done"].remove(i)
+        set_status("Marked as not done: " + S["lessons"][i]["title"])
+    ELSE
+        S["done"].append(i)
+        set_status("Completed: " + S["lessons"][i]["title"] + " (" + str(LEN(S["done"])) + " done)")
+        IF S["cur"] < LEN(S["lessons"]) - 1 THEN
+            show_lesson(S["cur"] + 1)
+            rebuild_toc()
+            RETURN
+        END IF
+    END IF
+    TRY
+        CONFIG_SET("done", S["done"])
+    CATCH Exception AS e
+        pass
+    END TRY
+    rebuild_toc()
+END SUB
+
+SUB m_reset_progress()
+    answer = ASK_INPUT("Reset progress", "Type YES to clear all progress:")
+    IF answer == "YES" THEN
+        S["done"] = []
+        TRY
+            CONFIG_SET("done", [])
+        CATCH Exception AS e
+            pass
+        END TRY
+        rebuild_toc()
+        set_status("Progress cleared.")
+    ELSE
+        set_status("Reset cancelled.")
+    END IF
+END SUB
+
+SUB m_exit()
+    CLOSE tut
+END SUB
+
+SUB m_about()
+    MSG("PyBASIC Interactive Tutorial\n\nLearn PyBASIC and webgui app development" + NL +
+        "in 20 interactive lessons.\n\n" +
+        "F7 previous - F8 next - Ctrl+M complete" + NL +
+        "Progress is saved automatically.", "About")
+END SUB
+
+SUB set_status(t)
+    sb.TEXT = t
+END SUB
+
+SUB run_demo()
+    les = S["lessons"][S["cur"]]
+    demo = les["demo"]
+    IF demo == NULL THEN
+        MSG("This lesson has no live demo window.\nUse the Playground tab below to run the example code instead.", "Run demo")
+        RETURN
+    END IF
+    set_status("Demo window opened - interact with it, then close it.")
+    demo()
+END SUB
+
+SUB show_lesson(i)
+    S["cur"] = i
+    les = S["lessons"][i]
+    n = LEN(S["lessons"])
+    lesson_view.LOAD_HTML(page_for(i))
+    tut.TITLE = "PyBASIC Tutorial - Lesson " + str(i + 1) + "/" + str(n) + " - " + les["title"]
+    lbl_prog.TEXT = "Lesson " + str(i + 1) + " of " + str(n) + "   -   " + str(LEN(S["done"])) + " completed"
+    IF i IN S["done"] THEN
+        tb_mark.TEXT = CHR(10003) + " completed (click to undo)"
+    ELSE
+        tb_mark.TEXT = "Mark complete"
+    END IF
+    reset_playground()
+    setup_quiz(les)
+    set_status("Lesson " + str(i + 1) + "/" + str(n) + " - " + les["title"])
+END SUB
+
+FUNCTION page_for(i)
+    les = S["lessons"][i]
+    n = LEN(S["lessons"])
+    h = page_css()
+    h = h + "<div class='kick'>Lesson " + str(i + 1) + " of " + str(n) + "</div>"
+    h = h + "<h1>" + les["title"] + "</h1>"
+    FOR x IN les["html"] DO
+        h = h + x + NL
+    END FOR
+    h = h + "<div class='tip'><b>Play:</b> edit the code in the Playground tab below, then press "
+    h = h + "<b>Run my code</b>. GUI examples open in a new browser tab.</div>"
+    h = h + "<p style='color:#777;font-size:12px;margin-top:18px'>F7 previous - F8 next - Ctrl+M mark complete</p>"
+    RETURN h
+END FUNCTION
+
+SUB setup_quiz(les)
+    q = les["quiz"]
+    IF q == NULL THEN
+        quiz_q.TEXT = "No quiz for this lesson - read on!"
+        quiz_r1.TEXT = "-"
+        quiz_r2.TEXT = "-"
+        quiz_r3.TEXT = "-"
+        quiz_fb.TEXT = ""
+        RETURN
+    END IF
+    quiz_q.TEXT = q["q"]
+    quiz_r1.TEXT = q["o"][0]
+    quiz_r2.TEXT = q["o"][1]
+    quiz_r3.TEXT = q["o"][2]
+    quiz_fb.TEXT = ""
+END SUB
+
+SUB check_quiz()
+    les = S["lessons"][S["cur"]]
+    q = les["quiz"]
+    IF q == NULL THEN
+        RETURN
+    END IF
+    chosen = -1
+    IF quiz_r1.CHECKED THEN
+        chosen = 0
+    END IF
+    IF quiz_r2.CHECKED THEN
+        chosen = 1
+    END IF
+    IF quiz_r3.CHECKED THEN
+        chosen = 2
+    END IF
+    IF chosen < 0 THEN
+        quiz_fb.TEXT = "Pick an answer first."
+        RETURN
+    END IF
+    IF chosen == q["a"] THEN
+        quiz_fb.TEXT = "Correct! " + q["why"]
+    ELSE
+        quiz_fb.TEXT = "Not quite. " + q["why"]
+    END IF
+END SUB
+
+SUB reset_playground()
+    les = S["lessons"][S["cur"]]
+    sandbox_ed.SET_TEXT(les["starter"])
+END SUB
+
+SUB run_playground()
+    code = sandbox_ed.VALUE
+    IF code.strip() == "" THEN
+        MSG("Type some code in the editor first.", "Playground")
+        RETURN
+    END IF
+    path = CURRENT_DIRECTORY() + "/tut_playground.txt"
+    f = OPEN(path, "w")
+    f.write(code)
+    f.close()
+    runner = find_runner()
+    IF runner == "" THEN
+        MSG("Could not locate basic.py next to the tutorial.", "Run")
+        RETURN
+    END IF
+    cmd = [sys.executable, runner, path]
+    TRY
+        subprocess.Popen(cmd)
+        set_status("Playground launched - look for a new tab (GUI) or console window (plain code).")
+    CATCH Exception AS e
+        MSG("Run failed: " + str(e), "Playground")
+    END TRY
+END SUB
+
+FUNCTION find_runner()
+    here = CURRENT_DIRECTORY()
+    IF IS_FILE(here + "/basic.py") THEN
+        RETURN here + "/basic.py"
+    END IF
+    IF IS_FILE(here + "/../basic.py") THEN
+        RETURN here + "/../basic.py"
+    END IF
+    RETURN ""
+END FUNCTION
+# =============================================================================
+# DEMO WRAPPERS — reset demo state, then show the window
+# =============================================================================
+
+SUB demo_hello()
+    dh_l.TEXT = "This window was built by a few lines of PyBASIC."
+    SHOW dw_hello
+END SUB
+
+SUB demo_widgets()
+    dw_ck.CHECKED = FALSE
+    dw_ra.CHECKED = TRUE
+    dw_rb.CHECKED = FALSE
+    dw_cb.SEL = -1
+    dw_sum.TEXT = "(interact with anything above)"
+    SHOW dw_widgets
+END SUB
+
+SUB demo_values()
+    dw_slide.VALUE = 40
+    dw_prog.VALUE = 40
+    dw_spin.VALUE = 5
+    dw_vout.TEXT = "(move anything above)"
+    SHOW dw_values
+END SUB
+
+SUB demo_events()
+    S["dwe_n"] = 0
+    dwe_count.TEXT = "Clicked 0 times"
+    dwe_entry.VALUE = ""
+    dwe_out.TEXT = "(echo appears here)"
+    SHOW dwevents
+END SUB
+
+SUB demo_layout()
+    SHOW dwlay
+END SUB
+
+SUB demo_tabs()
+    dwt_ed.SET_TEXT("# Real code editor tab - try typing here" + NL + "PRINT " + CHR(34) + "hello" + CHR(34))
+    dwt_wv.LOAD_HTML("<h2 style='font-family:sans-serif'>Web tab</h2><p style='font-family:sans-serif'>A real HTML surface inside a notebook tab.</p>")
+    SHOW dwtabs
+END SUB
+
+SUB demo_lists()
+    dwtable.ROWS = [["Ada", 36], ["Alan", 41], ["Grace", 85]]
+    dwlb.SEL = -1
+    dwtable.SEL = -1
+    SHOW dwlists
+END SUB
+
+SUB demo_menus()
+    dmsb.TEXT = "demo status bar"
+    SHOW dwmenus
+END SUB
+
+SUB demo_dialogs()
+    SHOW dwdlg
+END SUB
+
+SUB demo_web()
+    dwwv.LOAD_HTML("<p style='font-family:sans-serif;padding:12px'>Click a button above to load content here.</p>")
+    SHOW dwweb
+END SUB
+
+SUB demo_data()
+    dw_db_reset()
+    dw_task.VALUE = ""
+    SHOW dwdata
+END SUB
+
+SUB demo_theme()
+    dthc.SEL = 0
+    dwtheme.THEME = "winxp"
+    SHOW dwtheme
+END SUB
+# =============================================================================
+# LESSON CONTENT — built with a small data API
+# =============================================================================
+# add_lesson(title, demo)  -> starts a lesson (demo = SUB ref or NULL)
+#   h(text)                -> add an HTML fragment
+#   codeblock(s)           -> add a code sample (single string, \n separated)
+#   starter(s)             -> playground starter code (single string)
+#   quizk(q, o1, o2, o3, a, why)  -> quiz (a = index of correct option, 0-2)
+
+FUNCTION Q(s)
+    RETURN CHR(34) + s + CHR(34)
+END FUNCTION
+
+FUNCTION code_html(c)
+    lines = SPLIT(c, NL)
+    out = "<pre class='cd'>"
+    FOR i = 0, LEN(lines) - 1 DO
+        ln = esc_html(lines[i])
+        IF ln.strip()[:1] == "#" THEN
+            ln = "<span class='cm'>" + ln + "</span>"
+        END IF
+        IF i > 0 THEN
+            out = out + NL
+        END IF
+        out = out + ln
+    END FOR
+    RETURN out + "</pre>"
+END FUNCTION
+
+FUNCTION page_css()
+    RETURN JOINL(["<style>",
+    "body{font:14px/1.55 'Segoe UI',system-ui,sans-serif;margin:0;padding:16px 24px 40px;}",
+    "h1{font-size:21px;margin:4px 0 10px;} h2{font-size:16px;margin:18px 0 6px;}",
+    "p{margin:6px 0}",
+    ".kick{color:#888;font-size:12px;text-transform:uppercase;letter-spacing:1px}",
+    ".cd{background:#141821;color:#d8e2f0;border:1px solid #2a3242;border-radius:6px;padding:10px 14px;font:12.5px/1.5 Consolas,monospace;overflow-x:auto;white-space:pre;display:block}",
+    ".cm{color:#6a9955}",
+    ".tip{border-left:4px solid #4477aa;background:rgba(68,119,170,.14);padding:8px 12px;border-radius:0 6px 6px 0;margin:10px 0}",
+    ".warn{border-left:4px solid #c7862b;background:rgba(199,134,43,.14);padding:8px 12px;border-radius:0 6px 6px 0;margin:10px 0}",
+    "code{background:#2a2f3a;border-radius:3px;padding:1px 5px;font-family:Consolas,monospace;font-size:12.5px}",
+    "table.ref{border-collapse:collapse;margin:8px 0}",
+    "table.ref td,table.ref th{border:1px solid #3a4152;padding:4px 10px;font-size:13px;text-align:left}",
+    "ul{margin:4px 0 10px 22px;padding:0} li{margin:3px 0}",
+    "</style>"], NL)
+END FUNCTION
+
+SUB add_lesson(title, demo)
+    S["cur_lesson"] = {"title": title, "demo": demo, "html": [], "starter": "", "quiz": NULL}
+    S["lessons"].append(S["cur_lesson"])
+END SUB
+
+SUB h(txt)
+    S["cur_lesson"]["html"].append(txt)
+END SUB
+
+SUB codeblock(c)
+    h(code_html(c))
+END SUB
+
+SUB starter(c)
+    S["cur_lesson"]["starter"] = c
+END SUB
+
+SUB quizk(q, o1, o2, o3, a, why)
+    S["cur_lesson"]["quiz"] = {"q": q, "o": [o1, o2, o3], "a": a, "why": why}
+END SUB
+
+SUB build_lessons()
+    S["lessons"] = []
+
+    # ------------------------------------------------ 1
+    add_lesson("Welcome — how this course works", NULL)
+    h("<p><b>PyBASIC</b> is a modern BASIC interpreter written in Python — classes, lists, dicts, string interpolation, SQLite, HTTP, and a <b>declarative GUI dialect</b> that runs natively (wxWidgets) or in the browser. This tutorial itself is a webgui app.</p>")
+    h("<h2>How this course works</h2><ul>"
+      + "<li>Read the lesson, then press <b>Run demo</b> for a live, clickable example window.</li>"
+      + "<li>Open the <b>Playground</b> tab, edit the starter code, press <b>Run my code</b>.</li>"
+      + "<li>Answer the quiz in the <b>Check yourself</b> tab.</li>"
+      + "<li><b>Mark complete</b> (Ctrl+M) — progress is saved automatically.</li></ul>")
+    h("<h2>Running PyBASIC programs</h2>")
+    codeblock("# console programs:\npython basic.py myprogram.txt\npython basic.py myprogram.txt --jit\n\n# GUI programs (they IMPORT gui):\npython gui.py myapp.txt          # native window\npython basic.py myappw.txt      # the w tag means: browser GUI")
+    h("<div class='tip'><b>Where output goes:</b> plain programs print to the console you started the tutorial from. GUI examples open in a new browser tab.</div>")
+    quizk("Files whose name ends in w (like tutorialw) ...",
+          "run in the browser GUI", "are write-protected", "load faster",
+          0, "The w tag (todow, idew, tutorialw) auto-selects the web GUI backend.")
+    starter("# Lesson 1 - your first program\nPRINT " + Q("Hello, PyBASIC!") + "\nPRINT " + Q("2 + 2 = ") + " + str(2 + 2)\nPRINT " + Q("strings glue together with +"))
+
+    # ------------------------------------------------ 2
+    add_lesson("Variables and types", NULL)
+    h("<p>Variables get their type from the value — no declarations needed.</p>")
+    codeblock("name = " + Q("Ada") + "     # string\nage = 36          # int\nheight = 1.65     # float\nok = TRUE         # bool (TRUE / FALSE)\nnothing = NULL    # null\n\nPRINT str(age) + " + Q(" years") + "   # convert to string\nPRINT INT(" + Q("42") + ") + 1            # text to number")
+    h("<p>Glue strings with <code>+</code>, or put values <i>inside</i> strings with <b>interpolation</b>:</p>")
+    codeblock("name = " + Q("Ada") + "\nPRINT " + Q("Hello, ") + " + name + " + Q("!") + "\nPRINT " + Q("Hello ") + " + " + CHR(34) + DOLLAR + "{name}!" + CHR(34) + "   # interpolation")
+    h("<div class='warn'>Scope rule: assigning a variable inside a SUB makes it <b>local</b> to that SUB. To share values, keep them in a dict (like the <code>S</code> dict this tutorial uses) and mutate it in place.</div>")
+    quizk("Which builds the text Hi, Ada! using interpolation?",
+          Q("Hi ") + " with " + DOLLAR + "{name} inside the string",
+          "concat(" + Q("Hi") + ", name)",
+          Q("Hi") + " AND name",
+          0, "Put the variable inside " + DOLLAR + "{...} right in the string literal.")
+    starter("# Lesson 2 - variables and types\nname = " + Q("Ada") + "\nage = 36\nheight = 1.65\nok = TRUE\nnothing = NULL\nPRINT name, age, height, ok\nPRINT " + Q("next year: ") + " + str(age + 1)")
+
+    # ------------------------------------------------ 3
+    add_lesson("Lists, dicts and sets", NULL)
+    h("<p><b>Lists</b> are ordered, <b>dicts</b> map keys to values, and <code>set([...])</code> keeps unique values.</p>")
+    codeblock("fruits = [" + Q("apple") + ", " + Q("banana") + "]\nfruits.append(" + Q("cherry") + ")     # add at the end\nfruits.pop()                # remove last\nPRINT fruits[0], LEN(fruits)\n\nages = {" + Q("ada") + ": 36}\nages[" + Q("alan") + "] = 41\nPRINT ages[" + Q("alan") + "]\n\ntags = set([" + Q("red") + ", " + Q("red") + ", " + Q("green") + "])\nPRINT LEN(tags)             # 2 - duplicates removed")
+    h("<p>Loop with <code>FOR ... IN ... DO ... END FOR</code>:</p>")
+    codeblock("FOR f IN fruits DO\n    PRINT f\nEND FOR\n\nFOR key IN ages DO\n    PRINT key + " + Q(" = ") + " + str(ages[key])\nEND FOR")
+    quizk("How do you add an item to a list?",
+          "list.append(x)", "list.push(x)", "ADD(list, x)",
+          0, "Lists use .append() and .pop() — just like Python lists.")
+    starter("# Lesson 3 - collections\nfruits = [" + Q("apple") + ", " + Q("banana") + "]\nfruits.append(" + Q("cherry") + ")\nPRINT fruits[0], LEN(fruits)\n\nages = {" + Q("ada") + ": 36}\nages[" + Q("grace") + "] = 85\nPRINT ages[" + Q("grace") + "]\n\nFOR key IN ages DO\n    PRINT key + " + Q(" = ") + " + str(ages[key])\nEND FOR")
+
+    # ------------------------------------------------ 4
+    add_lesson("Control flow", NULL)
+    h("<p>Classic decisions and loops, with a few PyBASIC rules.</p>")
+    codeblock("IF score >= 90 THEN\n    grade = " + Q("A") + "\nELSEIF score >= 80 THEN\n    grade = " + Q("B") + "\nELSE\n    grade = " + Q("C") + "\nEND IF\n\n# one-line form also works:\nIF n < 0 THEN n = 0")
+    codeblock("WHILE lives > 0 DO        # WHILE needs DO\n    lives = lives - 1\nEND WHILE\n\nFOR i = 1, 10             # inclusive numeric range\n    PRINT i\nEND FOR\n\nFOR item IN cart DO      # loop over a list\n    PRINT item\nEND FOR")
+    h("<div class='warn'>Rules that bite: <b>WHILE needs DO</b>, <b>ELSEIF needs THEN</b>, <code>==</code> compares, <code>%</code> is modulo, and conditions combine with the words AND, OR, NOT.</div>")
+    quizk("Which keyword must follow a WHILE condition?", "DO", "THEN", "LOOP", 0,
+          "PyBASIC writes: WHILE cond DO ... END WHILE.")
+    starter("# Lesson 4 - control flow\nFOR i = 1, 5 DO\n    IF i % 2 == 0 THEN\n        PRINT i, " + Q("even") + "\n    ELSE\n        PRINT i, " + Q("odd") + "\n    END IF\nEND FOR\n\nn = 3\nWHILE n > 0 DO\n    PRINT n\n    n = n - 1\nEND WHILE")
+
+    # ------------------------------------------------ 5
+    add_lesson("SUBs and FUNCTIONs", NULL)
+    h("<p><b>SUBs</b> do steps; <b>FUNCTIONs</b> return a value.</p>")
+    codeblock("SUB greet(name)\n    PRINT " + Q("Hello, ") + " + name\nEND SUB\n\nFUNCTION add(a, b)\n    RETURN a + b\nEND FUNCTION\n\ngreet(" + Q("Ada") + ")\ntotal = add(2, 3)")
+    h("<h2>The S-dict pattern for shared state</h2><p>Assignments inside a SUB are <i>local</i>. Real apps keep state in one module-level dict (by convention <code>S</code>) and mutate it in place:</p>")
+    codeblock("S = {" + Q("clicks") + ": 0}\n\nSUB bump()\n    S[" + Q("clicks") + "] = S[" + Q("clicks") + "] + 1\nEND SUB\n\nbump()\nbump()\nPRINT S[" + Q("clicks") + "]      # prints 2")
+    h("<div class='tip'>List and dict <i>mutations</i> (append, index assignment) act on the shared object — that is exactly why the S pattern works.</div>")
+    quizk("How do two SUBs share a changing value?",
+          "Keep it in a shared dict and mutate in place",
+          "Assign it as a global in both SUBs",
+          "SUBs cannot share values",
+          0, "Assignments inside a SUB are local; mutating a dict or list acts on the shared object.")
+    starter("# Lesson 5 - subs and functions\nS = {" + Q("clicks") + ": 0}\n\nSUB bump()\n    S[" + Q("clicks") + "] = S[" + Q("clicks") + "] + 1\nEND SUB\n\nFUNCTION add(a, b)\n    RETURN a + b\nEND FUNCTION\n\nbump()\nPRINT " + Q("clicks:") + " + str(S[" + Q("clicks") + "])\nPRINT " + Q("add: ") + " + str(add(2, 3))")
+
+    # ------------------------------------------------ 6
+    add_lesson("Classes and objects", NULL)
+    h("<p>Classes bundle data and behaviour. The constructor is <b>new</b>; <code>self</code> is injected automatically.</p>")
+    codeblock("CLASS Counter\n    count = 0                  # class default\n\n    SUB new(start)\n        self.count = start\n    END SUB\n\n    SUB bump()\n        self.count = self.count + 1\n    END SUB\nEND CLASS\n\nc = Counter(10)\nc.bump()\nPRINT c.count            # 11")
+    h("<p>Inheritance uses <b>EXTENDS</b>:</p>")
+    codeblock("CLASS Animal\n    SUB speak()\n        RETURN " + Q("...") + "\n    END SUB\nEND CLASS\n\nCLASS Dog EXTENDS Animal\n    SUB speak()\n        RETURN " + Q("Woof") + "\n    END SUB\nEND CLASS")
+    h("<div class='tip'>The full language tour — strings, math, HTTP, JSON, processes, dates — lives in <b>help.txt</b>. In the IDE (ide.txt) press F1 to read it.</div>")
+    quizk("What is the constructor method called?", "new", "init", "create", 0,
+          "The constructor is SUB new(...); self is injected automatically.")
+    starter("# Lesson 6 - classes\nCLASS Counter\n    count = 0\n    SUB new(start)\n        self.count = start\n    END SUB\n    SUB bump()\n        self.count = self.count + 1\n    END SUB\nEND CLASS\n\nc = Counter(10)\nc.bump()\nPRINT c.count")
+
+    S["lessons_ready"] = TRUE
+
+END SUB
+# =============================================================================
+# LESSON CONTENT, PART 2 — GUI lessons (called after build_lessons)
+# =============================================================================
+
+SUB build_lessons2()
+    # ------------------------------------------------ 7 first window
+    add_lesson("Your first window", demo_hello)
+    h("<p>A GUI script starts with <code>IMPORT gui</code> and declares widgets with <b>CREATE</b> blocks. Press <b>Run my code</b> below — the window opens in a new browser tab.</p>")
+    codeblock("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("My first window") + "\n    CREATE VBOX v\n        PADDING = 14\n        SPACING = 10\n        CREATE LABEL l\n            TEXT = " + Q("Hello from PyBASIC!") + "\n        END CREATE\n        CREATE BUTTON b\n            TEXT = " + Q("Click me") + "\n            ON CLICK DO\n                l.TEXT = " + Q("You clicked me!") + "\n            END ON\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+    h("<h2>The pieces</h2><ul>"
+      + "<li><b>WINDOW</b> — a top-level window. <b>SHOW</b> displays it; <b>RUN</b> starts the event loop.</li>"
+      + "<li><b>VBOX</b> stacks children vertically; <b>HBOX</b> lays them out in a row.</li>"
+      + "<li>Widget ids become variables everywhere — <code>l.TEXT = " + Q("...") + "</code> updates the label.</li>"
+      + "<li><b>ON CLICK ... END ON</b> attaches a handler right inside the CREATE block.</li></ul>"
+      + "<div class='tip'>Press <b>Run demo</b> — this lesson's demo is exactly this window.</div>")
+    quizk("What closes every CREATE block?", "END CREATE", "END WINDOW", "NEXT", 0,
+          "Every CREATE ... ends with END CREATE on its own line.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("My first window") + "\n    CREATE VBOX v\n        PADDING = 14\n        SPACING = 10\n        CREATE LABEL l\n            TEXT = " + Q("Hello from PyBASIC!") + "\n        END CREATE\n        CREATE BUTTON b\n            TEXT = " + Q("Click me") + "\n            ON CLICK DO\n                l.TEXT = " + Q("Clicked!") + "\n            END ON\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    # ------------------------------------------------ 8 input widgets
+    add_lesson("Input widgets: entry, checkbox, radio, combo", demo_widgets)
+    h("<ul>"
+      + "<li><b>ENTRY</b> — single-line text; read <code>.VALUE</code>, fires <b>ON CHANGE</b></li>"
+      + "<li><b>CHECKBOX</b> — on/off; read <code>.CHECKED</code></li>"
+      + "<li><b>RADIO</b> — exclusive choice; radios sharing a <code>GROUP</code> act together</li>"
+      + "<li><b>COMBOBOX</b> (editable) and <b>CHOICE</b> (pick-only) — set <code>ITEMS</code>, read <code>.VALUE</code></li></ul>")
+    codeblock("CREATE CHECKBOX agree\n    TEXT = " + Q("I agree") + "\nEND CREATE\n\nCREATE RADIO r1\n    GROUP = " + Q("size") + "\n    TEXT = " + Q("Small") + "\nEND CREATE\n\n# reading values later:\nIF agree.CHECKED THEN\n    PRINT agree.TEXT\nEND IF")
+    h("<p>Press <b>Run demo</b> — every widget there updates one live summary label.</p>")
+    quizk("Radios that share a GROUP ...", "allow only one to be selected", "can all be checked at once", "ignore clicks", 0,
+          "A GROUP makes radios exclusive — that is the difference from checkboxes.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("Input widgets") + "\n    CREATE VBOX v\n        PADDING = 12\n        SPACING = 8\n        CREATE ENTRY namebox\n            ON CHANGE DO\n                out.TEXT = " + Q("typed: ") + " + namebox.VALUE\n            END ON\n        END CREATE\n        CREATE CHECKBOX agree\n            TEXT = " + Q("I agree") + "\n        END CREATE\n        CREATE COMBOBOX colors\n            ITEMS = [" + Q("red") + ", " + Q("green") + ", " + Q("blue") + "]\n        END CREATE\n        CREATE LABEL out\n            TEXT = " + Q("type above") + "\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    # ------------------------------------------------ 9 values and pickers
+    add_lesson("Values and pickers: slider, spin, progress, dates", demo_values)
+    h("<p>Widgets that hold a value all use <code>VALUE</code>, with <code>MIN</code>/<code>MAX</code> where they apply:</p><ul>"
+      + "<li><b>SLIDER</b> — MIN/MAX/VALUE, fires ON CHANGE while dragging</li>"
+      + "<li><b>SPINBOX</b> — numeric entry with arrows</li>"
+      + "<li><b>PROGRESS</b> — set <code>.VALUE = 60</code> to show 60%</li>"
+      + "<li><b>DATEPICKER</b> / <b>TIMEPICKER</b> — ISO text values</li>"
+      + "<li><b>CALENDAR</b> — a month view; ON CHANGE gives the picked date</li></ul>")
+    codeblock("CREATE SLIDER s\n    MIN = 0\n    MAX = 100\n    VALUE = 40\n    ON CHANGE DO\n        bar.VALUE = s.VALUE\n    END ON\nEND CREATE")
+    h("<div class='tip'>In the demo, every picker writes its live value into the bottom label — drag, spin and pick to see ON CHANGE fire.</div>")
+    quizk("Which property sets a PROGRESS bar to 60%?", ".VALUE = 60", ".TEXT = 60", ".MAX = 60", 0,
+          "PROGRESS, SLIDER and SPINBOX all use VALUE.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("Pickers") + "\n    CREATE VBOX v\n        PADDING = 12\n        SPACING = 8\n        CREATE SLIDER s\n            MIN = 0\n            MAX = 100\n            VALUE = 30\n            ON CHANGE DO\n                p.VALUE = s.VALUE\n                out.TEXT = " + Q("slider: ") + " + str(s.VALUE)\n            END ON\n        END CREATE\n        CREATE PROGRESS p\n            VALUE = 30\n        END CREATE\n        CREATE LABEL out\n            TEXT = " + Q("move the slider") + "\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    # ------------------------------------------------ 10 events
+    add_lesson("Events and callbacks", demo_events)
+    h("<p>Every widget fires events; handlers are declared with <b>ON event DO ... END ON</b>:</p><ul>"
+      + "<li><b>ON CLICK</b> — buttons, checkboxes, radios</li>"
+      + "<li><b>ON CHANGE</b> — entries, combos, sliders, pickers</li>"
+      + "<li><b>ON SELECT</b> — listbox / table row chosen</li>"
+      + "<li><b>ON CLOSE</b> — window close; return FALSE to veto</li></ul>")
+    codeblock("CREATE BUTTON bump\n    TEXT = " + Q("Clicked 0 times") + "\n    ON CLICK DO\n        S[" + Q("n") + "] = S[" + Q("n") + "] + 1\n        bump.TEXT = " + Q("Clicked: ") + " + str(S[" + Q("n") + "])\n    END ON\nEND CREATE")
+    codeblock("# app-wide shortcut keys:\nHOTKEY(" + Q("CTRL+S") + ", save_everything)")
+    h("<div class='tip'>You can also attach handlers from code: <code>b.ON_CLICK(my_sub)</code> — handy when building widgets in a loop.</div>")
+    quizk("Which handler fires on every edit of an ENTRY?", "ON CHANGE", "ON CLICK", "ON KEY", 0,
+          "ENTRY fires ON CHANGE after each edit (briefly debounced in the web GUI).")
+    starter("IMPORT gui\n\nS = {" + Q("n") + ": 0}\n\nCREATE WINDOW w\n    TITLE = " + Q("Events") + "\n    CREATE VBOX v\n        PADDING = 12\n        SPACING = 8\n        CREATE BUTTON b\n            TEXT = " + Q("Clicked 0 times") + "\n            ON CLICK DO\n                S[" + Q("n") + "] = S[" + Q("n") + "] + 1\n                b.TEXT = " + Q("Clicked ") + " + str(S[" + Q("n") + "]) + " + Q(" times") + "\n            END ON\n        END CREATE\n        CREATE ENTRY e\n            ON CHANGE DO\n                out.TEXT = " + Q("you typed: ") + " + e.VALUE\n            END ON\n        END CREATE\n        CREATE LABEL out\n            TEXT = " + Q("(echo appears here)") + "\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+S["lessons2_ready"] = TRUE
+END SUB
+# =============================================================================
+# LESSON CONTENT, PART 3 — layout, chrome (called after part 2)
+# =============================================================================
+
+SUB build_lessons3()
+    # ------------------------------------------------ 11 layout
+    add_lesson("Layout: boxes, spacers and FILL", demo_layout)
+    h("<p>Layout is boxes inside boxes:</p><ul>"
+      + "<li><b>VBOX</b> / <b>HBOX</b> — stack children vertically / in a row</li>"
+      + "<li><b>PADDING</b> — space around the inside; <b>SPACING</b> — gap between children</li>"
+      + "<li><b>SPACER</b> — an invisible spring that pushes siblings apart</li>"
+      + "<li><code>FILL = " + Q("both") + "</code> (or " + Q("y") + " / " + Q("x") + ") — the child grows into leftover space</li></ul>")
+    codeblock("CREATE VBOX root\n    PADDING = 10\n    SPACING = 6\n    CREATE HBOX row\n        CREATE LABEL a\n            TEXT = " + Q("left") + "\n        END CREATE\n        CREATE SPACER spring\n        END CREATE\n        CREATE LABEL b\n            TEXT = " + Q("right") + "\n        END CREATE\n    END CREATE\n    CREATE EDITOR main\n        FILL = " + Q("both") + "\n    END CREATE\nEND CREATE")
+    h("<div class='tip'>In the demo, the spacer pins the right label to the right edge and the FILL label stretches. Resize the window and watch.</div>")
+    quizk("What pushes two widgets to opposite ends of an HBOX?", "A SPACER between them", "PADDING = 2", "ALIGN = RIGHT", 0, "SPACER is a spring: it absorbs all leftover space, pushing siblings apart.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("Layout") + "\n    CREATE VBOX v\n        PADDING = 10\n        SPACING = 8\n        CREATE HBOX row\n            SPACING = 8\n            CREATE LABEL a\n                TEXT = " + Q("left") + "\n            END CREATE\n            CREATE SPACER spring\n            END CREATE\n            CREATE LABEL b\n                TEXT = " + Q("right") + "\n            END CREATE\n        END CREATE\n        CREATE LABEL grower\n            FILL = " + Q("both") + "\n            TEXT = " + Q("I fill the rest - resize the window!") + "\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    # ------------------------------------------------ 12 tabs & splitters
+    add_lesson("Tabs and splitters", demo_tabs)
+    h("<p><b>NOTEBOOK</b> holds TAB pages; <b>SPLITTER</b> divides space with a draggable sash.</p>")
+    codeblock("CREATE NOTEBOOK nb\n    CREATE TAB t1\n        TITLE = " + Q("Editor") + "\n    END CREATE\n    CREATE TAB t2\n        TITLE = " + Q("Preview") + "\n    END CREATE\nEND CREATE")
+    codeblock("CREATE SPLITTER main\n    SPLIT = " + Q("horizontal") + "\n    SASH = 220\n    MIN_PANE = 140\n    GRAVITY = 0.0\n    CREATE VBOX leftpane\n    END CREATE\n    CREATE VBOX rightpane\n    END CREATE\nEND CREATE")
+    h("<div class='tip'>You are looking at both right now: this tutorial uses a SPLITTER (contents | lesson) and a NOTEBOOK (Playground / Check yourself).</div>")
+    quizk("Which property sets the first pane width of a SPLITTER?", "SASH", "SPLIT", "WIDTH", 0, "SASH sets the first pane size; MIN_PANE limits how small it can get.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("Tabs") + "\n    CREATE NOTEBOOK nb\n        CREATE TAB t1\n            TITLE = " + Q("Hello") + "\n            CREATE VBOX v1\n                PADDING = 12\n                CREATE LABEL l1\n                    TEXT = " + Q("First tab") + "\n                END CREATE\n            END CREATE\n        END CREATE\n        CREATE TAB t2\n            TITLE = " + Q("Second") + "\n            CREATE VBOX v2\n                PADDING = 12\n                CREATE LABEL l2\n                    TEXT = " + Q("Another tab") + "\n                END CREATE\n            END CREATE\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    # ------------------------------------------------ 13 lists & tables
+    add_lesson("Lists, tables and trees", demo_lists)
+    h("<ul>"
+      + "<li><b>LISTBOX</b> — <code>ITEMS</code>, <code>.SEL</code> index, <code>.SELECTION</code> text, ON SELECT</li>"
+      + "<li><b>TABLE</b> — <code>COLUMNS</code> + <code>ROWS</code>, ON SELECT gives the row</li>"
+      + "<li><b>TREEVIEW</b> — nested <code>NODES</code></li>"
+      + "<li><b>DATAGRID</b> — editable cells with formulas like <code>=SUM(B2:B3)</code></li></ul>"
+      + "<p>Modify a TABLE from code by reading, mutating, assigning back:</p>")
+    codeblock("rows = people.ROWS\nrows.append([" + Q("Grace") + ", 85])\npeople.ROWS = rows")
+    quizk("How do you add a row to a TABLE from code?", "Read .ROWS, append, assign back", "TABLEADD row", "rows.add()", 0, "Read .ROWS, append to the list, then assign the list back to .ROWS.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("Lists") + "\n    CREATE VBOX v\n        PADDING = 10\n        SPACING = 8\n        CREATE LISTBOX lb\n            ITEMS = [" + Q("apple") + ", " + Q("banana") + ", " + Q("cherry") + "]\n            ON SELECT DO\n                out.TEXT = " + Q("picked: ") + " + lb.SELECTION\n            END ON\n        END CREATE\n        CREATE TABLE t\n            COLUMNS = [" + Q("Name") + ", " + Q("Age") + "]\n            ROWS = [[" + Q("Ada") + ", 36], [" + Q("Alan") + ", 41]]\n        END CREATE\n        CREATE LABEL out\n            TEXT = " + Q("pick a fruit") + "\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    # ------------------------------------------------ 14 menus & chrome
+    add_lesson("Menus, toolbars, status bar, hotkeys", demo_menus)
+    h("<p>Four pieces of app chrome:</p>")
+    codeblock("CREATE MENUBAR mb\n    CREATE MENU m_file\n        TITLE = " + Q("File") + "\n        ITEMS = [[" + Q("New") + ", do_new, " + Q("CTRL+N") + "], [" + Q("Exit") + ", do_exit]]\n    END CREATE\nEND CREATE")
+    codeblock("CREATE TOOLBAR tb\n    CREATE TOOLBUTTON tb_new\n        TEXT = " + Q("New") + "\n        ON CLICK DO\n            do_new()\n        END ON\n    END CREATE\nEND CREATE")
+    codeblock("CREATE STATUS_BAR sb\n    TEXT = " + Q("Ready") + "\nEND CREATE\n\n# app-wide shortcut keys:\nHOTKEY(" + Q("F1") + ", show_help)")
+    h("<p>Menu items are <code>[label, handler, " + Q("ACCEL") + "]</code> triples — the accel is optional and shows the shortcut next to the item. Press <b>Run demo</b> for a window with its own menu bar, toolbar and status bar.</p>")
+    quizk("How do you register F9 app-wide?", "HOTKEY(" + Q("F9") + ", sub)", "KEY(F9) = sub", "ON F9 DO", 0, "HOTKEY(combo, sub) registers any F-key or Ctrl/Alt combo app-wide.")
+    starter("IMPORT gui\n\nSUB greet()\n    PRINT " + Q("hello from the menu") + "\nEND SUB\n\nCREATE WINDOW w\n    TITLE = " + Q("Chrome") + "\n    CREATE VBOX v\n        CREATE MENUBAR mb\n            CREATE MENU m1\n                TITLE = " + Q("Actions") + "\n                ITEMS = [[" + Q("Greet") + ", greet]]\n            END CREATE\n        END CREATE\n        CREATE LABEL l1\n            TEXT = " + Q("Use the Actions menu.") + "\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    S["lessons3_done"] = TRUE
+END SUB
+
+# =============================================================================
+# LESSON CONTENT, PART 4 — dialogs, editor/web
+# =============================================================================
+
+SUB build_lessons4()
+    # ------------------------------------------------ 15 dialogs
+    add_lesson("Dialogs: MSG, ASK, file pickers", demo_dialogs)
+    h("<p>Built-in dialogs pause the app until the user answers:</p><ul>"
+      + "<li><code>MSG(text, title)</code> — a message box</li>"
+      + "<li><code>ASK_INPUT(prompt, title)</code> — returns the typed text, NULL on cancel</li>"
+      + "<li><code>OPENFILE(title, path, filter)</code> — returns a chosen file path</li>"
+      + "<li><code>SAVEFILE(title, default, filter)</code> — returns a save path</li>"
+      + "<li>Any window can serve as a custom dialog: declare it, fill it, SHOW it</li></ul>")
+    codeblock("name = ASK_INPUT(" + Q("Your name?") + ", " + Q("Welcome") + ")\nIF name != NULL THEN\n    MSG(" + Q("Hello, ") + " + name + " + Q("!") + ", " + Q("Hi") + ")\nEND IF")
+    quizk("What does ASK_INPUT return on cancel?", "NULL", "An empty string only", "It raises an error", 0, "Cancelled dialogs return NULL - always check before using the result.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("Dialogs") + "\n    CREATE VBOX v\n        PADDING = 12\n        SPACING = 8\n        CREATE BUTTON b1\n            TEXT = " + Q("What is your name?") + "\n            ON CLICK DO\n                name = ASK_INPUT(" + Q("Your name?") + ", " + Q("Welcome") + ")\n                IF name != NULL THEN\n                    MSG(" + Q("Hello, ") + " + name, " + Q("Hi") + ")\n                END IF\n            END ON\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    # ------------------------------------------------ 16 editor & web
+    add_lesson("Code editor and web view", demo_web)
+    h("<p>Two rich widgets round out the toolkit:</p><ul>"
+      + "<li><b>EDITOR</b> — a real code editor (Monaco in the browser): syntax highlighting, line numbers, undo, bookmarks. Methods: SET_TEXT, GOTO_LINE, SET_BOOKMARK. Events: ON CHANGE, ON CURSOR.</li>"
+      + "<li><b>WEBVIEW</b> — an HTML surface: LOAD_HTML(html), LOAD_URL(url), and ROUTE_SCHEME to turn link clicks into BASIC calls (that is how the IDE help system works).</li></ul>")
+    codeblock("CREATE EDITOR ed\n    LANGUAGE = " + Q("basic") + "\n    FILL = " + Q("both") + "\nEND CREATE\n\nCREATE WEBVIEW wv\n    FILL = " + Q("both") + "\nEND CREATE\nwv.LOAD_HTML(" + Q("<h2>Hello</h2>") + ")")
+    h("<div class='tip'>The IDE (ide.txt / idew.txt) is built from EDITOR + NOTEBOOK + SPLITTER + WEBVIEW - read its source as a full worked example, and press F1 inside it for the complete reference.</div>")
+    quizk("Which method loads raw HTML into a WEBVIEW?", "LOAD_HTML", "SET_TEXT", "OPEN", 0, "LOAD_HTML renders any HTML string; LOAD_URL navigates to an address.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("Editor demo") + "\n    CREATE VBOX v\n        CREATE EDITOR ed\n            FILL = " + Q("both") + "\n            LANGUAGE = " + Q("basic") + "\n        END CREATE\n    END CREATE\nEND CREATE\n\ned.SET_TEXT(" + Q("# type here - highlighting is live") + ")\nSHOW w\nRUN")
+
+    S["lessons4_done"] = TRUE
+END SUB
+
+# =============================================================================
+# LESSON CONTENT, PART 5 — data and polish
+# =============================================================================
+
+SUB build_lessons5()
+    # ------------------------------------------------ 17 SQLite
+    add_lesson("Databases: SQLite built-ins", demo_data)
+    h("<p>Apps get a real embedded SQL database with the <code>DB_*</code> builtins — the todo app (todow.txt) is built on them:</p>"
+      + "<ul>"
+      + "<li><code>OPEN_DATABASE(path)</code> — open (or create) the file first</li>"
+      + "<li><code>DB_EXECUTE(sql)</code> — DDL and raw updates</li>"
+      + "<li><code>DB_INSERT(table, dict)</code> — returns the new row id</li>"
+      + "<li><code>DB_QUERY(sql)</code> — returns a list of row dicts</li>"
+      + "<li><code>DB_UPDATE(table, newvalues, where)</code> and <code>DB_DELETE(table, where)</code></li></ul>")
+    codeblock("OPEN_DATABASE(\"todo.db\")\nDB_EXECUTE(\"CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT, done INTEGER DEFAULT 0)\")\n\nrid = DB_INSERT(\"tasks\", {\"title\": \"Ship it\", \"done\": 0})\n\nrows = DB_QUERY(\"SELECT id, title FROM tasks WHERE done = 0\")\nFOR r IN rows DO\n    PRINT r[\"id\"], r[\"title\"]\nEND FOR\n\nDB_UPDATE(\"tasks\", {\"done\": 1}, {\"id\": rid})")
+    h("<div class='tip'><b>Run demo</b> opens a live in-memory SQLite task list — add, toggle and delete rows just like the real todo app.</div>")
+    quizk("What must run before any DB_ call?", "OPEN_DATABASE(path)", "DB_INIT", "SQL(\"use\")", 0, "OPEN_DATABASE opens (or creates) the database file first.")
+    starter("# Lesson 17 - SQLite in a console program\nOPEN_DATABASE(" + Q("demo_test.db") + ")\nDB_EXECUTE(\"CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT)\")\nDB_INSERT(\"notes\", {\"text\": " + Q("hello from sqlite") + "})\nrows = DB_QUERY(\"SELECT * FROM notes\")\nFOR r IN rows DO\n    PRINT r[" + Q("id") + "], r[" + Q("text") + "]\nEND FOR\nDB_DELETE(\"notes\", {\"text\": " + Q("hello from sqlite") + "})")
+
+    # ------------------------------------------------ 18 themes & polish
+    add_lesson("Themes and polish", demo_theme)
+    h("<p>Windows restyle instantly with the THEME property: <code>win.THEME = " + Q("macos") + "</code>.</p>")
+    h("<p>Available themes: <b>winxp</b> (default), <b>win7</b>, <b>macos</b>, <b>dark</b>, <b>light</b>. In the demo, pick a theme from the combo and watch the window restyle.</p>"
+      + "<h2>Polish checklist</h2><ul>"
+      + "<li>Icons on toolbar buttons: <code>ICON = " + Q("save") + "</code></li>"
+      + "<li>Menu accelerators show shortcuts next to items</li>"
+      + "<li><code>WINDOW RESIZABLE = TRUE</code>, <code>CENTER = TRUE</code>, WIDTH/HEIGHT</li>"
+      + "<li>Status bar messages for every action — cheap and users love it</li>"
+      + "<li>HOTKEYs for the 3-4 most common actions only</li></ul>")
+    quizk("Which theme is the default?", "winxp", "macos", "dark", 0, "winxp is the default; the demo combo switches all five live.")
+    starter("IMPORT gui\n\nCREATE WINDOW w\n    TITLE = " + Q("Themes") + "\n    WIDTH = 380\n    HEIGHT = 200\n    CREATE VBOX v\n        PADDING = 12\n        SPACING = 8\n        CREATE LABEL l\n            TEXT = " + Q("Pick a theme:") + "\n        END CREATE\n        CREATE COMBOBOX c\n            ITEMS = [" + Q("winxp") + ", " + Q("win7") + ", " + Q("macos") + ", " + Q("dark") + ", " + Q("light") + "]\n            ON CHANGE DO\n                w.THEME = c.VALUE\n            END ON\n        END CREATE\n    END CREATE\nEND CREATE\n\nSHOW w\nRUN")
+
+    S["lessons5_done"] = TRUE
+END SUB
+
+# =============================================================================
+# LESSON CONTENT, PART 6 — final project + cheat sheet
+# =============================================================================
+
+SUB build_lessons6()
+    # ------------------------------------------------ 19 final project
+    add_lesson("Final project: a working notepad", NULL)
+    h("<p>Everything you learned comes together in one small app: a notepad with a menu, toolbar, live word count, and file open/save. The starter code below is complete — press <b>Run my code</b> to use it, then change it:</p>"
+      + "<ul>"
+      + "<li>Add a <b>word count</b> that also counts characters (ON CHANGE already recomputes)</li>"
+      + "<li>Add a <b>theme</b> menu that calls <code>w.THEME = ...</code></li>"
+      + "<li>Add a <b>Save As</b> menu item using <code>SAVEFILE</code></li>"
+      + "<li>Track the current file path in <code>S</code> and show it in the title bar</li>"
+      + "</ul>")
+    h("<p>Notice the shape of the whole program: <b>state in S</b>, one SUB per action, CREATE blocks for the UI, handlers that call the SUBs. Every app in this repository — notepad, todo, ide — follows exactly this shape.</p>")
+    quizk("Where does the app keep state that handlers share?", "In the S dict, mutated in place", "In local variables", "In the window title", 0, "The S dict pattern: module-level dict, mutate in place.")
+    starter("IMPORT gui\n\nS = {" + Q("path") + ": " + Q("") + "}\n\nSUB new_doc()\n    ed.SET_TEXT(" + Q("") + ")\n    S[" + Q("path") + "] = " + Q("") + "\n    set_title()\nEND SUB\n\nSUB set_title()\n    IF S[" + Q("path") + "] == " + Q("") + " THEN\n        w.TITLE = " + Q("Notepad - untitled") + "\n    ELSE\n        w.TITLE = " + Q("Notepad - ") + " + S[" + Q("path") + "]\n    END IF\nEND SUB\n\nSUB do_open()\n    p = OPENFILE(" + Q("Open") + ", " + Q("") + ", " + Q("Text|*.txt") + ")\n    IF p THEN\n        f = OPEN(p, " + Q("r") + ")\n        ed.SET_TEXT(f.read())\n        f.close()\n        S[" + Q("path") + "] = p\n        set_title()\n    END IF\nEND SUB\n\nSUB do_save()\n    IF S[" + Q("path") + "] == " + Q("") + " THEN\n        p = SAVEFILE(" + Q("Save") + ", " + Q("untitled.txt") + ", " + Q("Text|*.txt") + ")\n        IF p THEN\n            S[" + Q("path") + "] = p\n        ELSE\n            RETURN\n        END IF\n    END IF\n    f = OPEN(S[" + Q("path") + "], " + Q("w") + ")\n    f.write(ed.VALUE)\n    f.close()\n    set_title()\nEND SUB\n\nSUB count_words()\n    t = ed.VALUE\n    words = LEN(SPLIT(t, " + Q(" ") + "))\n    status.TEXT = str(words) + " + Q(" words, ") + " + str(LEN(t)) + " + Q(" chars") + "\nEND SUB\n\nCREATE WINDOW w\n    TITLE = " + Q("Notepad") + "\n    CREATE VBOX v\n        CREATE MENUBAR mb\n            CREATE MENU mf\n                TITLE = " + Q("File") + "\n                ITEMS = [[" + Q("New") + ", new_doc], [" + Q("Open...") + ", do_open], [" + Q("Save") + ", do_save]]\n            END CREATE\n        END CREATE\n        CREATE EDITOR ed\n            FILL = " + Q("both") + "\n            LANGUAGE = " + Q("basic") + "\n        END CREATE\n        CREATE STATUS_BAR status\n            TEXT = " + Q("0 words") + "\n        END CREATE\n    END CREATE\nEND CREATE\n\ned.ON_CHANGE(count_words)\nSHOW w\nRUN")
+
+    # ------------------------------------------------ 20 cheat sheet
+    add_lesson("Cheat sheet and next steps", NULL)
+    h("<h2>Language</h2>")
+     codeblock("x = 1  y = " + Q("text") + "  b = TRUE  z = NULL\nIF ... THEN / ELSEIF / ELSE / END IF\nWHILE cond DO ... END WHILE\nFOR i = a, b DO ... END FOR\nFOR x IN list DO ... END FOR\nSUB name(params) ... END SUB\nFUNCTION name(params) ... RETURN v ... END FUNCTION\nCLASS C [EXTENDS B] ... SUB new() ... END CLASS\nstr() INT() FLOAT() LEN() SPLIT() CHR() SET([...])")
+    h("<h2>Widgets</h2>"
+      + "<table class='ref'><tr><th>Create</th><th>Read / write</th></tr>"
+      + "<tr><td>LABEL, BUTTON</td><td>.TEXT</td></tr>"
+      + "<tr><td>ENTRY</td><td>.VALUE, ON CHANGE</td></tr>"
+      + "<tr><td>CHECKBOX / RADIO</td><td>.TEXT, .CHECKED, GROUP</td></tr>"
+      + "<tr><td>COMBOBOX / CHOICE</td><td>ITEMS, .VALUE, ON CHANGE</td></tr>"
+      + "<tr><td>SLIDER / SPINBOX / PROGRESS</td><td>MIN, MAX, .VALUE</td></tr>"
+      + "<tr><td>DATEPICKER / TIMEPICKER / CALENDAR</td><td>.VALUE (ISO text)</td></tr>"
+      + "<tr><td>LISTBOX</td><td>ITEMS, .SEL, .SELECTION, ON SELECT</td>"
+      + "<tr><td>TABLE / DATAGRID / TREEVIEW</td><td>COLUMNS/ROWS / CELLS / NODES</td></tr>"
+      + "<tr><td>EDITOR / TEXTAREA</td><td>SET_TEXT, .VALUE, GOTO_LINE</td>"
+      + "<tr><td>WEBVIEW</td><td>LOAD_HTML, LOAD_URL, ROUTE_SCHEME</td></tr>"
+      + "<tr><td>NOTEBOOK / TAB</td><td>TITLE, SELECTED, ON CHANGE</td></tr><tr><td>SPLITTER</td><td>SASH, MIN_PANE, GRAVITY</td></tr></table>")
+    h("<h2>App chrome</h2>")
+    codeblock("MENUBAR/MENU (ITEMS = [[label, handler, accel]])\nTOOLBAR / TOOLBUTTON / SEPARATOR\nSTATUS_BAR\nHOTKEY(combo, sub)   MSG  ASK_INPUT  OPENFILE  SAVEFILE")
+    h("<h2>Where to go next</h2><ul>"
+      + "<li><b>ide.txt</b> / <b>idew.txt</b> — a full IDE: tabs, find/replace, Monaco, help system</li>"
+      + "<li><b>todow.txt</b> — SQLite-backed task manager</li>"
+      + "<b>notepadw.txt</b> — notepad with themes and find/replace"
+      + "<li><b>webgui_demo.txt</b> — every widget on one page</li>"
+      + "<li><b>help.txt</b> — the complete language + GUI reference (F1 in the IDE)</li></ul>")
+    quizk("Last one: the fastest way to check any widget's properties?", "help.txt (F1 in the IDE)", "Guess", "Print the screen", 0, "help.txt documents every widget, method and builtin - and the IDE search finds it fast.")
+    starter("PRINT " + Q("Tutorial complete - well done!") + "\nPRINT " + Q("Try modifying the other examples in the examples/ folder.") + "\nPRINT " + Q("Open ide.txt and press F1 for the full reference.") + "")
+
+    S["lessons6_done"] = TRUE
+END SUB
+
+# =============================================================================
+# MAIN FLOW
+# =============================================================================
+
+build_lessons()
+build_lessons2()
+build_lessons3()
+build_lessons4()
+build_lessons5()
+build_lessons6()
+rebuild_toc()
+show_lesson(0)
+
+HOTKEY("F8", next_lesson)
+HOTKEY("F7", prev_lesson)
+HOTKEY("CTRL+M", toggle_done)
+
+SHOW tut
+set_status("Welcome! 20 lessons - F8 for next, F7 for previous.")
+RUN
