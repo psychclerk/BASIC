@@ -1016,8 +1016,8 @@ body { margin:0; background:#111; color:var(--fg);
        font: 13px/1.4 "Segoe UI",system-ui,sans-serif; }
 .win { position:absolute; background:var(--panel); border:1px solid var(--line);
        border-radius:6px; box-shadow:0 8px 30px rgba(0,0,0,.5);
-       display:flex; flex-direction:column; overflow:auto;
-       resize:both; }
+       display:flex; flex-direction:column; overflow:hidden;
+       resize: horizontal; }
 .win.hidden { display:none; }
 .titlebar { background:#333; padding:4px 8px; font-weight:600;
             display:flex; justify-content:space-between; }
@@ -1313,7 +1313,7 @@ function renderAll(j){
       if(i === 0 && !hasSize){
         pos = {x: 12, y: 12};
         win.style.width = "calc(100vw - 24px)";
-        win.style.height = "calc(100vh - 24px)";
+        win.style.minHeight = "calc(100vh - 24px)";
       } else if(w.props.CENTER){
         pos = {x: Math.max(0, Math.round((window.innerWidth - (w.props.WIDTH || 640)) / 2)),
                y: Math.max(0, Math.round((window.innerHeight - (w.props.HEIGHT || 480)) / 2))};
@@ -1335,7 +1335,7 @@ function renderAll(j){
     win.style.left = pos.x + "px"; win.style.top = pos.y + "px";
     if(i === 0 && !hasSize && win.style.width.indexOf("100vw") === -1){
       win.style.width = "calc(100vw - 24px)";
-      win.style.height = "calc(100vh - 24px)";
+      win.style.minHeight = "calc(100vh - 24px)";
     }
     if(w.visible === false) win.classList.add("hidden");
     root.appendChild(win);
@@ -1386,7 +1386,7 @@ function renderWindow(w){
   if(w.props.WIDTH) win.style.width = w.props.WIDTH+"px";
   if(w.props.HEIGHT) win.style.height = w.props.HEIGHT+"px";
   if(w.props.RESIZABLE){
-    win.style.resize = "both"; win.style.overflow = "auto";
+    win.style.resize = "both"; win.style.overflow = "hidden";
     win.style.minWidth = "200px"; win.style.minHeight = "120px";
   }
   const tb = el("div","titlebar");
@@ -1402,9 +1402,12 @@ function renderWindow(w){
     grp.appendChild(mk("tl-max", () => {
       if(win.style.width === "100vw"){
         win.style.width = (w.props.WIDTH||640)+"px";
-        win.style.height = (w.props.HEIGHT||480)+"px";
+        win.style.minHeight = "0";
+        win.style.height = w.props.HEIGHT ? (w.props.HEIGHT+"px") : "";
       } else {
-        win.style.width = "100vw"; win.style.height = "100vh";
+        win.style.width = "100vw";
+        win.style.height = "";
+        win.style.minHeight = "100vh";
         win.style.left = "0px"; win.style.top = "0px";
       }
     }));
