@@ -144,15 +144,37 @@ class WebBackend:
                          if c in self.nodes],
         }
 
+    @staticmethod
+    def _jsonable(obj, depth=0):
+        """Best-effort conversion of a dialog spec / error value to JSON-safe data."""
+        if depth > 8:
+            return str(obj)
+        if obj is None or isinstance(obj, (bool, int, float, str)):
+            return obj
+        if isinstance(obj, (set, frozenset)):
+            try:
+                return sorted(obj)
+            except TypeError:
+                return sorted(str(x) for x in obj)
+        if isinstance(obj, (list, tuple)):
+            return [WebBackend._jsonable(x, depth + 1) for x in obj]
+        if isinstance(obj, dict):
+            return {str(k): WebBackend._jsonable(v, depth + 1)
+                    for k, v in obj.items()}
+        if callable(obj):
+            return "<fn>"
+        return str(obj)
+
     def snapshot(self):
         with self.cond:
             return {
                 "seq": self.seq,
                 "windows": [self._serialize(self.nodes[w]) for w in self.win_order
                             if w in self.nodes],
-                "dialog": self.pending,
+                "dialog": self._jsonable(self.pending),
                 "hotkeys": sorted(self.hotkeys.keys()),
-                "error": self.last_error,
+                "error": (self.last_error[:500] if isinstance(self.last_error, str)
+                          else self.last_error),
             }
 
     # -- lifecycle protocol (called from gui.py) ------------------------------
@@ -427,7 +449,8 @@ class WebBackend:
     def _fail(self, e):
         import traceback
         traceback.print_exc()
-        self.last_error = "%s: %s" % (type(e).__name__, e)
+        msg = "%s: %s" % (type(e).__name__, e)
+        self.last_error = msg[:500]
 
     def close_window(self, wid):
         node = self.nodes.get(wid)
@@ -3012,26 +3035,55 @@ def restore_gui_module(real):
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     backend = None
+    timeout = 60  # dead-socket protection: don't hold a thread forever
+    MAX_BODY = 32 * 1024 * 1024
 
     def log_message(self, fmt, *args):
         pass
 
     def _json(self, obj, status=200):
-        body = json.dumps(obj).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        if self.path == "/" or self.path.startswith("/index"):
-            body = SHELL_HTML.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+        try:
+            body = json.dumps(obj, default=str).encode("utf-8")
+        except Exception as e:
+            body = json.dumps({"ok": False,
+                               "error": "serialization failed: %s" % e}).encode()
+            status = 500
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
+
+    def _send_bytes(self, body, ctype, status=200, cache=None):
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            if cache:
+                self.send_header("Cache-Control", cache)
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
+
+    def do_GET(self):
+        try:
+            self._do_get()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as e:
+            try:
+                self._json({"ok": False,
+                            "error": "%s: %s" % (type(e).__name__, e)}, 500)
+            except Exception:
+                self.close_connection = True
+
+    def _do_get(self):
+        if self.path == "/" or self.path.startswith("/index"):
+            self._send_bytes(SHELL_HTML.encode("utf-8"), "text/html; charset=utf-8")
             return
         if self.path.startswith("/monaco/"):
             self._serve_monaco()
@@ -3053,38 +3105,58 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     _MONACO_MIME = {".js": "text/javascript", ".css": "text/css",
                     ".ttf": "font/ttf", ".woff": "font/woff",
-                    ".svg": "image/svg+xml", ".html": "text/html"}
+                    ".woff2": "font/woff2", ".svg": "image/svg+xml",
+                    ".html": "text/html"}
 
     def _serve_monaco(self):
-        base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "tools", "monaco")
+        base = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                            "tools", "monaco"))
         rel = self.path[len("/monaco/"):].split("?")[0]
         path = os.path.normpath(os.path.join(base, rel))
-        if not path.startswith(os.path.abspath(base)) or not os.path.isfile(path):
-            self.send_response(404)
-            self.end_headers()
+        if not path.startswith(base + os.sep) or not os.path.isfile(path):
+            self._send_bytes(b"not found", "text/plain; charset=utf-8", 404)
             return
         ext = os.path.splitext(path)[1].lower()
-        with open(path, "rb") as f:
-            body = f.read()
-        self.send_response(200)
-        self.send_header("Content-Type",
-                         self._MONACO_MIME.get(ext, "application/octet-stream"))
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "max-age=86400")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            with open(path, "rb") as f:
+                body = f.read()
+        except OSError:
+            self._send_bytes(b"not readable", "text/plain; charset=utf-8", 404)
+            return
+        self._send_bytes(body, self._MONACO_MIME.get(ext, "application/octet-stream"),
+                         cache="max-age=86400")
 
     def do_POST(self):
+        try:
+            self._do_post()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as e:
+            try:
+                self._json({"ok": False,
+                            "error": "%s: %s" % (type(e).__name__, e)}, 500)
+            except Exception:
+                self.close_connection = True
+
+    def _do_post(self):
         if self.path != "/rpc":
             self.send_response(404)
             self.end_headers()
             return
         try:
-            n = int(self.headers.get("Content-Length", 0))
-            msg = json.loads(self.rfile.read(n).decode("utf-8"))
+            n = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            n = 0
+        if n < 0 or n > self.MAX_BODY:
+            self._json({"ok": False, "error": "request body too large"}, 413)
+            return
+        try:
+            msg = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
         except Exception as e:
             self._json({"ok": False, "error": str(e)}, 400)
+            return
+        if not isinstance(msg, dict):
+            self._json({"ok": False, "error": "payload must be a JSON object"}, 400)
             return
         be = self.backend
         op = msg.get("op")
@@ -3132,8 +3204,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 
 def start_server(backend, port=0):
+    class _Srv(http.server.ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
     handler = type("H", (_Handler,), {"backend": backend})
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    try:
+        srv = _Srv(("127.0.0.1", port), handler)
+    except OSError as e:
+        raise RuntimeError("could not bind web UI to 127.0.0.1:%d (%s). "
+                           "Close the program using that port or set "
+                           "PYBASIC_PORT to a free port." % (port, e)) from e
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, "http://127.0.0.1:%d" % srv.server_address[1]
