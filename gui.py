@@ -88,7 +88,7 @@ try:
     import wx.grid as _gridmod
     import wx.adv as _adv
 except ImportError:
-    if (_env_get("PYBASIC_GUI", "") or "").strip().lower() not in ("web", "webview", "html"):
+    if (_env_get("PYBASIC_GUI", "") or "").strip().lower() not in ("web", "webview", "html", "nice"):
         print("ERROR: wxPython not available. Install with 'pip install wxPython'.",
               file=sys.stderr)
         sys.exit(1)
@@ -9699,6 +9699,12 @@ def run_gui(source, filename="<gui>"):
     backend = (_env_get("PYBASIC_GUI", "") or "").strip().lower()
     if not backend and _script_wants_web(filename):
         backend = "web"
+    if backend == "nice":
+        import nice
+        return nice.run_nice_gui(
+            source, filename=filename,
+            open_browser=(_env_get("PYBASIC_WEB_OPEN", "1") != "0"),
+            block=(_env_get("PYBASIC_WEB_BLOCK", "1") != "0"))
     if backend in ("web", "webview", "html"):
         import webgui
         return webgui.run_web_gui(
