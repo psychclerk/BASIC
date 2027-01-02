@@ -1186,6 +1186,68 @@ function renderNode(n){
       d.appendChild(pc); }
     return d;
   }
+  if(k === "LISTBOX"){
+    const s = el("select","plb", n.id); s.multiple = true; s.size =
+      Math.min(Math.max((n.props.ITEMS || n.items || []).length, 2), 12);
+    (n.props.ITEMS || n.items || []).forEach((it, i)=>{
+      const o = document.createElement("option"); o.value = i; o.textContent = it;
+      if((n.sel || []).includes(i)) o.selected = true;
+      s.appendChild(o);
+    });
+    s.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
+      payload:{sel:[...s.selectedOptions].map(o=>+o.value)}});
+    return s;
+  }
+  if(k === "CANVAS"){
+    const c = el("canvas","pcanvas", n.id);
+    c.width = n.props.WIDTH || 300; c.height = n.props.HEIGHT || 200;
+    c.style.background = "#111"; c.style.border = "1px solid #444";
+    let ctx = null, drawing = false;
+    const pos = (e)=>{ const r = c.getBoundingClientRect();
+      return [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top)]; };
+    c.addEventListener("mousedown", (e)=>{ drawing = true; const [x,y] = pos(e);
+      ctx = c.getContext("2d"); ctx.fillStyle = "#eee";
+      ctx.fillRect(x-1, y-1, 3, 3);
+      rpc({op:"event", wid:n.id, event:"CLICK", payload:{args:[x, y]}}); });
+    c.addEventListener("mousemove", (e)=>{ if(!drawing) return;
+      const [x,y] = pos(e); ctx.strokeStyle = "#eee"; ctx.lineTo(x, y);
+      ctx.stroke(); });
+    c.addEventListener("mouseup", ()=>{ drawing = false;
+      rpc({op:"event", wid:n.id, event:"RELEASE", payload:{args:[]}}); });
+    return c;
+  }
+  if(k === "SLIDER"){
+    const wrap = el("div","pslider", n.id);
+    const r = document.createElement("input"); r.type = "range";
+    r.min = n.props.MIN ?? 0; r.max = n.props.MAX ?? 100;
+    r.value = n.props.VALUE ?? 0;
+    r.onchange = ()=>rpc({op:"event", wid:n.id, event:"CHANGE",
+      payload:{value:+r.value}});
+    wrap.appendChild(r);
+    const v = el("span","plbl"); v.textContent = String(r.value);
+    r.oninput = ()=>{ v.textContent = r.value; };
+    wrap.appendChild(v);
+    return wrap;
+  }
+  if(k === "PROGRESS"){
+    const wrap = el("div","pprogress", n.id);
+    const bar = el("div","pbar");
+    const max = n.props.MAX ?? 100, val = n.props.VALUE ?? 0;
+    bar.style.width = Math.max(0, Math.min(100, val / max * 100)) + "%";
+    wrap.appendChild(bar);
+    return wrap;
+  }
+  if(k === "RADIO"){
+    const lab = el("label","lbl", n.id);
+    const rb = document.createElement("input");
+    rb.type = "radio"; rb.name = n.props.GROUP || "radio"; rb.checked = !!n.checked;
+    rb.onchange = ()=>rpc({op:"event", wid:n.id, event:"CLICK",
+      payload:{checked: rb.checked}});
+    lab.appendChild(rb);
+    const t = document.createElement("span"); t.textContent = " " + (n.text||"");
+    lab.appendChild(t);
+    return lab;
+  }
   if(k === "SEPARATOR"){ return el("div","sep", n.id); }
   if(k === "SPACER"){ return el("div","spacer", n.id); }
   const d = el("div","lbl", n.id);
