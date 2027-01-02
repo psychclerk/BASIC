@@ -406,7 +406,7 @@ CREATE WINDOW ui
                 SPLIT = "vertical"
                 SASH = 4800
                 GRAVITY = 1.0
-                MIN_PANE = 60
+                MIN_PANE = 190
                 CREATE VBOX edtop
                     FILL = "both"
                     CREATE NOTEBOOK docs
@@ -431,7 +431,7 @@ CREATE WINDOW ui
                     END CREATE
                     CREATE TEXTAREA cliOut
                         FILL = "both"
-                        HEIGHT = 130
+                        HEIGHT = 120
                         READONLY = TRUE
                         WRAP = FALSE
                         TEXT = ""

@@ -1098,8 +1098,14 @@ body { margin:0; background:#111; color:var(--fg);
        font: 13px/1.4 "Segoe UI",system-ui,sans-serif; }
 .win { position:absolute; background:var(--panel); border:1px solid var(--line);
        border-radius:6px; box-shadow:0 8px 30px rgba(0,0,0,.5);
-       display:flex; flex-direction:column; overflow:hidden;
+       display:flex; flex-direction:column;
+       overflow-x:hidden; overflow-y:auto;
        resize: horizontal; isolation:isolate; }
+.win::-webkit-scrollbar { width: 11px; }
+.win::-webkit-scrollbar-track { background: transparent; }
+.win::-webkit-scrollbar-thumb { background: rgba(128,128,128,.45); border-radius: 6px;
+       border: 2px solid transparent; background-clip: content-box; }
+.win::-webkit-scrollbar-thumb:hover { background-color: rgba(160,160,160,.65); }
 .win.hidden { display:none; }
 .titlebar { background:#333; padding:4px 8px; font-weight:600;
             display:flex; justify-content:space-between; }
@@ -2368,12 +2374,38 @@ function renderNode(n){
   }
   if(k === "SPLITTER"){
     const d = el("div","psplit", n.id);
-    d.style.display = "flex"; d.style.gap = "6px"; d.style.minHeight = "120px";
-    n.children.forEach((c, i)=>{
-      const pane = el("div","vbox");
-      pane.style.flex = (i === 0 && n.props.SASH) ? "0 0 " + n.props.SASH + "px" : "1";
+    const vert = String(n.props.SPLIT || "horizontal").toLowerCase() === "vertical";
+    d.style.display = "flex";
+    d.style.flexDirection = vert ? "column" : "row";
+    d.style.gap = "6px";
+    d.style.minHeight = "120px";
+    if(vert) d.style.height = "100%";
+    const sash = parseInt(n.props.SASH || 0, 10) || 0;
+    const minPane = Math.max(parseInt(n.props.MIN_PANE || 0, 10), 0);
+    const kids = n.children;
+    n.children.forEach((c, i) => {
+      const pane = el("div", "psplit-pane");
+      pane.style.display = "flex";
+      pane.style.flexDirection = "column";
+      pane.style.minWidth = "0";
+      pane.style.minHeight = "0";
+      pane.style.overflow = "hidden";
+      if(i === 0 && sash > 0){
+        const reserve = (minPane > 0 ? minPane : 80) + 20;
+        pane.style.flex = "0 0 " + sash + "px";
+        pane.style.flexBasis = "min(" + sash + "px, calc(100% - " + (reserve + 8) + "px))";
+        pane.style.minWidth = vert ? "" : (minPane ? "0" : "");
+      } else if(i === 0){
+        pane.style.flex = "1 1 0";
+      } else {
+        pane.style.flex = "1 1 0";
+        if(minPane){
+          if(vert){ pane.style.minHeight = minPane + "px"; }
+          else { pane.style.minWidth = minPane + "px"; }
+        }
+      }
       const ce = renderNode(c);
-      const f = String((c.props||{}).FILL || "").toLowerCase();
+      const f = String((c.props || {}).FILL || "").toLowerCase();
       if(f === "both" || f === "y" || f === "x"){
         ce.style.flexGrow = "1";
         ce.style.flexShrink = "1";
@@ -2381,6 +2413,31 @@ function renderNode(n){
       pane.appendChild(ce);
       d.appendChild(pane);
     });
+    // draggable sash between pane 0 and pane 1
+    const panes = [...d.children];
+    if(panes.length >= 2){
+      const sashEl = document.createElement("div");
+      sashEl.className = "psplit-sash";
+      sashEl.style.cssText = vert
+        ? ("flex:0 0 6px;cursor:row-resize;background:var(--line);border-radius:3px;")
+        : ("flex:0 0 6px;cursor:col-resize;background:var(--line);border-radius:3px;");
+      d.insertBefore(sashEl, panes[1]);
+      let dragging = null;
+      sashEl.addEventListener("mousedown", (e) => {
+        dragging = { x: e.clientX, y: e.clientY,
+          p0: panes[0].getBoundingClientRect()[vert ? "height" : "width"] };
+        e.preventDefault();
+      });
+      window.addEventListener("mousemove", (e) => {
+        if(!dragging) return;
+        const delta = vert ? (e.clientY - dragging.y) : (e.clientX - dragging.x);
+        const total = (vert ? d.getBoundingClientRect().height : d.getBoundingClientRect().width) - 16;
+        let nx = Math.max(40, Math.min(dragging.p0 + delta, total - (minPane || 40)));
+        panes[0].style.flex = "0 0 " + Math.round(nx) + "px";
+        panes[0].style.flexBasis = Math.round(nx) + "px";
+      });
+      window.addEventListener("mouseup", () => { dragging = null; });
+    }
     return d;
   }
   if(k === "SCROLLFRAME"){
