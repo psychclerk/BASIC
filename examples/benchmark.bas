@@ -23,9 +23,9 @@ results = []
 
 SUB bench(name, fn)
     fn()
-    start = tm.perf_counter()
+    start = tm.perfCounter()
     fn()
-    elapsed = tm.perf_counter() - start
+    elapsed = tm.perfCounter() - start
     results = results + [(name, elapsed)]
     PRINT "  " + name + "  " + str(round(elapsed * 1000.0, 1)) + " ms"
 END SUB
@@ -37,7 +37,7 @@ SUB fib(n)
     RETURN fib(n - 1) + fib(n - 2)
 END SUB
 
-SUB make_adder(n)
+SUB makeAdder(n)
     RETURN LAMBDA x: x + n
 END SUB
 
@@ -58,7 +58,7 @@ CLASS Named EXTENDS Counter
     END SUB
 END CLASS
 
-SUB task_sum(n)
+SUB taskSum(n)
     total = 0
     FOR i = 1, n DO
         total = total + i
@@ -70,14 +70,14 @@ END SUB
 # 1. Language core
 # ---------------------------------------------------------------
 
-SUB bench_int_loop()
+SUB benchIntLoop()
     total = 0
     FOR i = 1, 200000 DO
         total = total + i
     END FOR
 END SUB
 
-SUB bench_while_loop()
+SUB benchWhileLoop()
     i = 0
     total = 0
     WHILE i < 200000 DO
@@ -86,14 +86,14 @@ SUB bench_while_loop()
     END WHILE
 END SUB
 
-SUB bench_for_step()
+SUB benchForStep()
     total = 0
     FOR i = 0, 100000, 2 DO
         total = total + i
     END FOR
 END SUB
 
-SUB bench_nested_loops()
+SUB benchNestedLoops()
     total = 0
     FOR i = 1, 300 DO
         FOR j = 1, 100 DO
@@ -102,28 +102,28 @@ SUB bench_nested_loops()
     END FOR
 END SUB
 
-SUB bench_func_calls()
+SUB benchFuncCalls()
     total = 0
     FOR i = 1, 50000 DO
         total = total + fib(1)
     END FOR
 END SUB
 
-SUB bench_recursion()
+SUB benchRecursion()
     FOR i = 1, 3 DO
         fib(20)
     END FOR
 END SUB
 
-SUB bench_closures()
+SUB benchClosures()
     total = 0
     FOR i = 1, 10000 DO
-        f = make_adder(i)
+        f = makeAdder(i)
         total = total + f(1)
     END FOR
 END SUB
 
-SUB bench_lambda_calls()
+SUB benchLambdaCalls()
     f = LAMBDA x: x * 2 + 1
     total = 0
     FOR i = 1, 20000 DO
@@ -131,7 +131,7 @@ SUB bench_lambda_calls()
     END FOR
 END SUB
 
-SUB bench_switch()
+SUB benchSwitch()
     total = 0
     FOR i = 1, 20000 DO
         SWITCH i % 4
@@ -145,7 +145,7 @@ SUB bench_switch()
     END FOR
 END SUB
 
-SUB bench_exceptions()
+SUB benchExceptions()
     total = 0
     FOR i = 1, 10000 DO
         TRY
@@ -160,14 +160,14 @@ END SUB
 # 2. Numbers and math
 # ---------------------------------------------------------------
 
-SUB bench_float_math()
+SUB benchFloatMath()
     total = 0.0
     FOR i = 1, 100000 DO
         total = total + math.sqrt(i * 1.0) + math.sin(i * 0.001)
     END FOR
 END SUB
 
-SUB bench_bitwise()
+SUB benchBitwise()
     # PyBASIC supports the | bitwise operator.
     x = 0
     FOR i = 1, 100000 DO
@@ -176,7 +176,7 @@ SUB bench_bitwise()
     END FOR
 END SUB
 
-SUB bench_stat_helpers()
+SUB benchStatHelpers()
     xs = range(200)
     total = 0
     FOR i = 1, 5000 DO
@@ -188,21 +188,21 @@ END SUB
 # 3. Strings
 # ---------------------------------------------------------------
 
-SUB bench_string_concat()
+SUB benchStringConcat()
     s = ""
     FOR i = 1, 20000 DO
         s = s + "x"
     END FOR
 END SUB
 
-SUB bench_string_interp()
+SUB benchStringInterp()
     s = ""
     FOR i = 1, 20000 DO
         s = "item-${i} of ${10000}"
     END FOR
 END SUB
 
-SUB bench_split_join()
+SUB benchSplitJoin()
     parts = []
     FOR i = 1, 2000 DO
         parts = SPLIT("a,b,c,d,e,f,g,h", ",")
@@ -210,7 +210,7 @@ SUB bench_split_join()
     END FOR
 END SUB
 
-SUB bench_replace_trim()
+SUB benchReplaceTrim()
     s = "  the quick brown fox jumps  "
     FOR i = 1, 20000 DO
         t = TRIM(s)
@@ -222,7 +222,7 @@ END SUB
 # 4. Collections
 # ---------------------------------------------------------------
 
-SUB bench_list_ops()
+SUB benchListOps()
     xs = []
     FOR i = 1, 20000 DO
         xs.append(i)
@@ -233,7 +233,7 @@ SUB bench_list_ops()
     END FOR
 END SUB
 
-SUB bench_comprehension()
+SUB benchComprehension()
     total = 0
     FOR i = 1, 3000 DO
         ys = [x * x FOR x IN range(100) IF x % 2 == 0]
@@ -241,7 +241,7 @@ SUB bench_comprehension()
     END FOR
 END SUB
 
-SUB bench_dict_ops()
+SUB benchDictOps()
     d = {}
     FOR i = 1, 20000 DO
         d[str(i)] = i
@@ -252,7 +252,7 @@ SUB bench_dict_ops()
     END FOR
 END SUB
 
-SUB bench_set_ops()
+SUB benchSetOps()
     a = set([])
     FOR i = 1, 2000 DO
         a.add(i % 500)
@@ -265,7 +265,7 @@ SUB bench_set_ops()
     END FOR
 END SUB
 
-SUB bench_sort()
+SUB benchSort()
     FOR i = 1, 20 DO
         xs = []
         FOR j = 1, 2000 DO
@@ -275,7 +275,7 @@ SUB bench_sort()
     END FOR
 END SUB
 
-SUB bench_slices()
+SUB benchSlices()
     xs = range(20000)
     total = 0
     FOR i = 0, 999 DO
@@ -284,7 +284,7 @@ SUB bench_slices()
     END FOR
 END SUB
 
-SUB bench_nested_data()
+SUB benchNestedData()
     data = {}
     FOR i = 1, 2000 DO
         data[str(i)] = {"a": i, "b": i * 2, "c": [i, i + 1, i + 2]}
@@ -299,7 +299,7 @@ END SUB
 # 5. Objects
 # ---------------------------------------------------------------
 
-SUB bench_class_methods()
+SUB benchClassMethods()
     total = 0
     FOR i = 1, 20000 DO
         c = Counter()
@@ -307,7 +307,7 @@ SUB bench_class_methods()
     END FOR
 END SUB
 
-SUB bench_inheritance()
+SUB benchInheritance()
     total = 0
     FOR i = 1, 10000 DO
         n = Named("obj")
@@ -319,7 +319,7 @@ END SUB
 # 6. Extended builtins
 # ---------------------------------------------------------------
 
-SUB bench_regex()
+SUB benchRegex()
     total = 0
     FOR i = 1, 5000 DO
         m = REGEX_MATCH("[0-9]+", "abc123def")
@@ -328,7 +328,7 @@ SUB bench_regex()
     END FOR
 END SUB
 
-SUB bench_json()
+SUB benchJson()
     total = 0
     FOR i = 1, 2000 DO
         s = json.dumps({"name": "Ada", "age": 36, "tags": ["x", "y"], "n": i})
@@ -337,7 +337,7 @@ SUB bench_json()
     END FOR
 END SUB
 
-SUB bench_dates()
+SUB benchDates()
     total = 0
     FOR i = 1, 2000 DO
         t = TODAY()
@@ -347,7 +347,7 @@ SUB bench_dates()
     END FOR
 END SUB
 
-SUB bench_file_io()
+SUB benchFileIo()
     path = "benchmark_io.tmp"
     FOR i = 1, 200 DO
         f = OPEN(path, "w")
@@ -360,7 +360,7 @@ SUB bench_file_io()
     DELETE_FILE(path)
 END SUB
 
-SUB bench_sqlite()
+SUB benchSqlite()
     DELETE_FILE("benchmark_db.tmp")
     OPEN_DATABASE("benchmark_db.tmp")
     DB_EXECUTE("CREATE TABLE t (id INTEGER PRIMARY KEY, k INT, s TEXT)")
@@ -376,7 +376,7 @@ SUB bench_sqlite()
     DELETE_FILE("benchmark_db.tmp")
 END SUB
 
-SUB bench_tasks()
+SUB benchTasks()
     # 4 parallel background tasks, then wait for all.
     FOR i = 1, 4 DO
         TASK_RUN("bench_" + str(i), "task_sum", 50000)
@@ -393,59 +393,59 @@ END SUB
 
 PRINT "PyBASIC benchmark — " + NOW()
 PRINT "core:"
-bench("int_loop", bench_int_loop)
-bench("while_loop", bench_while_loop)
-bench("for_step", bench_for_step)
-bench("nested_loops", bench_nested_loops)
-bench("func_calls", bench_func_calls)
-bench("recursion_fib20x3", bench_recursion)
-bench("closures", bench_closures)
-bench("lambda_calls", bench_lambda_calls)
-bench("switch", bench_switch)
-bench("exceptions", bench_exceptions)
+bench("int_loop", benchIntLoop)
+bench("while_loop", benchWhileLoop)
+bench("for_step", benchForStep)
+bench("nested_loops", benchNestedLoops)
+bench("func_calls", benchFuncCalls)
+bench("recursion_fib20x3", benchRecursion)
+bench("closures", benchClosures)
+bench("lambda_calls", benchLambdaCalls)
+bench("switch", benchSwitch)
+bench("exceptions", benchExceptions)
 PRINT "numbers:"
-bench("float_math", bench_float_math)
-bench("bitwise", bench_bitwise)
-bench("stat_helpers", bench_stat_helpers)
+bench("float_math", benchFloatMath)
+bench("bitwise", benchBitwise)
+bench("stat_helpers", benchStatHelpers)
 PRINT "strings:"
-bench("string_concat", bench_string_concat)
-bench("string_interp", bench_string_interp)
-bench("split_join", bench_split_join)
-bench("replace_trim", bench_replace_trim)
+bench("string_concat", benchStringConcat)
+bench("string_interp", benchStringInterp)
+bench("split_join", benchSplitJoin)
+bench("replace_trim", benchReplaceTrim)
 PRINT "collections:"
-bench("list_ops", bench_list_ops)
-bench("comprehension", bench_comprehension)
-bench("dict_ops", bench_dict_ops)
-bench("set_ops", bench_set_ops)
-bench("sort_2000x20", bench_sort)
-bench("slices", bench_slices)
-bench("nested_data", bench_nested_data)
+bench("list_ops", benchListOps)
+bench("comprehension", benchComprehension)
+bench("dict_ops", benchDictOps)
+bench("set_ops", benchSetOps)
+bench("sort_2000x20", benchSort)
+bench("slices", benchSlices)
+bench("nested_data", benchNestedData)
 PRINT "objects:"
-bench("class_methods", bench_class_methods)
-bench("inheritance", bench_inheritance)
+bench("class_methods", benchClassMethods)
+bench("inheritance", benchInheritance)
 PRINT "extended builtins:"
-bench("regex", bench_regex)
-bench("json_roundtrip", bench_json)
-bench("dates", bench_dates)
-bench("file_io", bench_file_io)
-bench("sqlite", bench_sqlite)
-bench("tasks_4x50k", bench_tasks)
+bench("regex", benchRegex)
+bench("json_roundtrip", benchJson)
+bench("dates", benchDates)
+bench("file_io", benchFileIo)
+bench("sqlite", benchSqlite)
+bench("tasks_4x50k", benchTasks)
 
 # ---------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------
 PRINT ""
 PRINT "=========================="
-total_t = 0.0
+totalT = 0.0
 slowest = ("", 0.0)
 FOR name, t IN results DO
-    total_t = total_t + t
+    totalT = totalT + t
     IF t > slowest[1] THEN
         slowest = (name, t)
     END IF
 END FOR
 PRINT "  benchmarks : " + str(LEN(results))
-PRINT "  total time : " + str(round(total_t, 3)) + "s"
+PRINT "  total time : " + str(round(totalT, 3)) + "s"
 PRINT "  slowest    : " + slowest[0] + " (" + str(round(slowest[1] * 1000.0, 1)) + " ms)"
 PRINT "=========================="
 PRINT "Compare: python basic.py examples/benchmark.bas"

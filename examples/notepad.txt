@@ -17,65 +17,65 @@ S = {"path": "", "dirty": FALSE, "wrap": TRUE, "cursor": "Ln 1, Col 1",
      "find_last": "", "find_pos": 0, "find_case": FALSE}
 
 # ---------------------------------------------------------------- helpers
-SUB base_name_of(path)
+SUB baseNameOf(path)
     p = REPLACE(path, "\\", "/")
     parts = SPLIT(p, "/")
     RETURN parts[LEN(parts) - 1]
 END SUB
 
-SUB read_text_file(path)
+SUB readTextFile(path)
     f = OPEN(path, "r")
     text = f.read()
     f.close()
     RETURN text
 END SUB
 
-SUB write_text_file(path, text)
+SUB writeTextFile(path, text)
     f = OPEN(path, "w")
     f.write(text)
     f.close()
 END SUB
 
-SUB file_label()
+SUB fileLabel()
     IF S["path"] == "" THEN
         RETURN "Untitled"
     END IF
-    RETURN base_name_of(S["path"])
+    RETURN baseNameOf(S["path"])
 END SUB
 
-SUB set_title()
-    cap = file_label()
+SUB setTitle()
+    cap = fileLabel()
     IF S["dirty"] THEN
         cap = cap + " *"
     END IF
     ui.TITLE = cap + " - PyBASIC Notepad"
 END SUB
 
-SUB set_status(left_text)
-    sb.TEXT = left_text + "   |   " + S["cursor"]
+SUB setStatus(leftText)
+    sb.TEXT = leftText + "   |   " + S["cursor"]
 END SUB
 
-SUB mark_dirty()
+SUB markDirty()
     IF NOT S["dirty"] THEN
         S["dirty"] = TRUE
-        set_title()
+        setTitle()
     END IF
 END SUB
 
-SUB mark_clean()
+SUB markClean()
     S["dirty"] = FALSE
-    set_title()
+    setTitle()
 END SUB
 
 # ---------------------------------------------------------------- file ops
-FUNCTION do_save()
+FUNCTION doSave()
     IF S["path"] == "" THEN
-        RETURN do_save_as()
+        RETURN doSaveAs()
     END IF
     TRY
-        write_text_file(S["path"], ed.VALUE)
-        mark_clean()
-        set_status("Saved " + S["path"])
+        writeTextFile(S["path"], ed.VALUE)
+        markClean()
+        setStatus("Saved " + S["path"])
         RETURN TRUE
     CATCH Exception AS e
         ERROR("Could not save " + S["path"], "Save")
@@ -83,16 +83,16 @@ FUNCTION do_save()
     END TRY
 END FUNCTION
 
-FUNCTION do_save_as()
+FUNCTION doSaveAs()
     p = SAVEFILE("Save As", "Text files|*.txt|All files|*.*")
     IF p == "" THEN
         RETURN FALSE
     END IF
     TRY
-        write_text_file(p, ed.VALUE)
+        writeTextFile(p, ed.VALUE)
         S["path"] = p
-        mark_clean()
-        set_status("Saved " + p)
+        markClean()
+        setStatus("Saved " + p)
         RETURN TRUE
     CATCH Exception AS e
         ERROR("Could not save " + p, "Save As")
@@ -100,32 +100,32 @@ FUNCTION do_save_as()
     END TRY
 END FUNCTION
 
-FUNCTION confirm_discard()
+FUNCTION confirmDiscard()
     IF NOT S["dirty"] THEN
         RETURN TRUE
     END IF
-    a = YES_NO("Notepad", "Save changes to " + file_label() + "?")
+    a = YES_NO("Notepad", "Save changes to " + fileLabel() + "?")
     IF a == "cancel" THEN
         RETURN FALSE
     END IF
     IF a == "no" THEN
         RETURN TRUE
     END IF
-    RETURN do_save()
+    RETURN doSave()
 END FUNCTION
 
-SUB do_new()
-    IF NOT confirm_discard() THEN
+SUB doNew()
+    IF NOT confirmDiscard() THEN
         RETURN
     END IF
     ed.VALUE = ""
     S["path"] = ""
-    mark_clean()
-    set_status("New file")
+    markClean()
+    setStatus("New file")
 END SUB
 
-SUB do_open()
-    IF NOT confirm_discard() THEN
+SUB doOpen()
+    IF NOT confirmDiscard() THEN
         RETURN
     END IF
     p = OPENFILE("Open", "Text files|*.txt|All files|*.*")
@@ -133,63 +133,63 @@ SUB do_open()
         RETURN
     END IF
     TRY
-        ed.VALUE = read_text_file(p)
+        ed.VALUE = readTextFile(p)
         S["path"] = p
-        mark_clean()
-        set_status("Opened " + p)
+        markClean()
+        setStatus("Opened " + p)
     CATCH Exception AS e
         ERROR("Could not open " + p, "Open")
     END TRY
 END SUB
 
-SUB m_exit()
-    IF confirm_discard() THEN
+SUB mExit()
+    IF confirmDiscard() THEN
         CLOSE(ui)
     END IF
 END SUB
 
 # ---------------------------------------------------------------- edit ops
-SUB edit_undo()
+SUB editUndo()
     ed.UNDO()
 END SUB
 
-SUB edit_cut()
+SUB editCut()
     ed.CUT()
 END SUB
 
-SUB edit_copy()
+SUB editCopy()
     ed.COPY()
 END SUB
 
-SUB edit_paste()
+SUB editPaste()
     ed.PASTE()
 END SUB
 
-SUB edit_delete()
+SUB editDelete()
     ed.CLEAR_SELECTION()
 END SUB
 
-SUB edit_select_all()
+SUB editSelectAll()
     ed.SELECT_ALL()
 END SUB
 
-SUB edit_time_date()
+SUB editTimeDate()
     sel = ed.GET_SEL_RANGE()
     stamp = tm.strftime("%H:%M %d-%m-%Y")
     ed.INSERT_TEXT(sel[0], stamp)
 END SUB
 
-SUB edit_find()
+SUB editFind()
     IF S["find_last"] != "" THEN
-        fr_find_box.VALUE = S["find_last"]
+        frFindBox.VALUE = S["find_last"]
     END IF
-    fr_case.CHECKED = S["find_case"]
+    frCase.CHECKED = S["find_case"]
     S["find_pos"] = 0
-    frwin.widget_show()
-    fr_find_box.widget_focus()
+    frwin.widgetShow()
+    frFindBox.widgetFocus()
 END SUB
 
-SUB find_from(start_pos)
+SUB findFrom(startPos)
     needle = S["find_last"]
     IF needle == "" THEN
         RETURN
@@ -202,41 +202,41 @@ SUB find_from(start_pos)
         hay = text.lower()
         nee = needle.lower()
     END IF
-    pos = hay.find(nee, start_pos)
+    pos = hay.find(nee, startPos)
     IF pos == -1 THEN
         pos = hay.find(nee, 0)
         IF pos == -1 THEN
-            set_status("Not found: " + needle)
+            setStatus("Not found: " + needle)
             RETURN
         END IF
-        IF start_pos > 0 THEN
-            set_status("Search wrapped")
+        IF startPos > 0 THEN
+            setStatus("Search wrapped")
         END IF
     END IF
     ln = LEN(SPLIT(text[:pos], "\n"))
     ed.SELECT_POS(pos, LEN(needle))
     S["find_pos"] = pos + LEN(needle)
-    set_status("Found at line " + str(ln))
+    setStatus("Found at line " + str(ln))
 END SUB
 
-SUB fr_find_next()
-    needle = fr_find_box.VALUE
+SUB frFindNext()
+    needle = frFindBox.VALUE
     IF needle == "" THEN
         RETURN
     END IF
     S["find_last"] = needle
-    S["find_case"] = fr_case.CHECKED
+    S["find_case"] = frCase.CHECKED
     ed.MARK_ALL(needle)
-    find_from(S["find_pos"])
+    findFrom(S["find_pos"])
 END SUB
 
-SUB fr_replace_one()
-    needle = fr_find_box.VALUE
+SUB frReplaceOne()
+    needle = frFindBox.VALUE
     IF needle == "" THEN
         RETURN
     END IF
     S["find_last"] = needle
-    S["find_case"] = fr_case.CHECKED
+    S["find_case"] = frCase.CHECKED
     sel = ed.GET_SEL_RANGE()
     text = ed.VALUE
     IF sel[1] > sel[0] AND sel[1] <= LEN(text) THEN
@@ -247,66 +247,66 @@ SUB fr_replace_one()
             same = cur.lower() == needle.lower()
         END IF
         IF same THEN
-            ed.REPLACE_SELECTION(fr_replace_box.VALUE)
-            S["find_pos"] = sel[0] + LEN(fr_replace_box.VALUE)
-            find_from(S["find_pos"])
+            ed.REPLACE_SELECTION(frReplaceBox.VALUE)
+            S["find_pos"] = sel[0] + LEN(frReplaceBox.VALUE)
+            findFrom(S["find_pos"])
             RETURN
         END IF
     END IF
-    find_from(S["find_pos"])
+    findFrom(S["find_pos"])
 END SUB
 
-SUB fr_replace_all()
-    needle = fr_find_box.VALUE
+SUB frReplaceAll()
+    needle = frFindBox.VALUE
     IF needle == "" THEN
         RETURN
     END IF
     S["find_last"] = needle
-    S["find_case"] = fr_case.CHECKED
-    n = ed.REPLACE_ALL(needle, fr_replace_box.VALUE, S["find_case"])
+    S["find_case"] = frCase.CHECKED
+    n = ed.REPLACE_ALL(needle, frReplaceBox.VALUE, S["find_case"])
     IF n > 0 THEN
-        set_status("Replaced " + str(n) + " occurrence(s)")
+        setStatus("Replaced " + str(n) + " occurrence(s)")
     ELSE
-        set_status("Not found: " + needle)
+        setStatus("Not found: " + needle)
     END IF
 END SUB
 
-SUB hide_find_panel()
-    frwin.widget_hide()
+SUB hideFindPanel()
+    frwin.widgetHide()
 END SUB
 
 # ---------------------------------------------------------------- format ops
-SUB fmt_word_wrap()
+SUB fmtWordWrap()
     S["wrap"] = NOT S["wrap"]
     ed.SET_WRAP(S["wrap"])
     IF S["wrap"] THEN
-        set_status("Word wrap on")
+        setStatus("Word wrap on")
     ELSE
-        set_status("Word wrap off")
+        setStatus("Word wrap off")
     END IF
 END SUB
 
-SUB fmt_font()
+SUB fmtFont()
     fd = FONT_DIALOG("Font", "Courier New,10")
     IF fd == NULL THEN
         RETURN
     END IF
     ed.SET_FONT(fd["name"], fd["size"])
-    set_status("Font: " + fd["name"] + " " + str(fd["size"]))
+    setStatus("Font: " + fd["name"] + " " + str(fd["size"]))
 END SUB
 
 # ---------------------------------------------------------------- events
-SUB on_change()
-    mark_dirty()
+SUB onChange()
+    markDirty()
 END SUB
 
-SUB on_cursor(line, col)
+SUB onCursor(line, col)
     S["cursor"] = "Ln " + str(line) + ", Col " + str(col)
     nchars = LEN(ed.VALUE)
-    sb.TEXT = file_label() + "   |   " + S["cursor"] + "   |   " + str(nchars) + " chars"
+    sb.TEXT = fileLabel() + "   |   " + S["cursor"] + "   |   " + str(nchars) + " chars"
 END SUB
 
-SUB on_about()
+SUB onAbout()
     MSG("PyBASIC Notepad\n\nA Notepad clone written in PyBASIC.\nF5 inserts the time/date.", "About")
 END SUB
 
@@ -317,7 +317,7 @@ CREATE WINDOW ui
     HEIGHT = 650
     CENTER = TRUE
     ON CLOSE DO
-        IF confirm_discard() THEN
+        IF confirmDiscard() THEN
             RETURN
         END IF
         RETURN FALSE
@@ -326,74 +326,74 @@ CREATE WINDOW ui
     CREATE MENUBAR menus
         CREATE MENU mfile
             TITLE = "File"
-            ITEMS = [["New", do_new, "CTRL+N"], ["Open...", do_open, "CTRL+O"], ["Save", do_save, "CTRL+S"], ["Save As...", do_save_as], ["Exit", m_exit]]
+            ITEMS = [["New", doNew, "CTRL+N"], ["Open...", doOpen, "CTRL+O"], ["Save", doSave, "CTRL+S"], ["Save As...", doSaveAs], ["Exit", mExit]]
         END CREATE
         CREATE MENU medit
             TITLE = "Edit"
-            ITEMS = [["Undo", edit_undo, "CTRL+Z"], ["Cut", edit_cut, "CTRL+X"], ["Copy", edit_copy, "CTRL+C"], ["Paste", edit_paste, "CTRL+V"], ["Delete", edit_delete], ["Select All", edit_select_all, "CTRL+A"], ["Find...", edit_find, "CTRL+F"], ["Time/Date", edit_time_date, "F5"]]
+            ITEMS = [["Undo", editUndo, "CTRL+Z"], ["Cut", editCut, "CTRL+X"], ["Copy", editCopy, "CTRL+C"], ["Paste", editPaste, "CTRL+V"], ["Delete", editDelete], ["Select All", editSelectAll, "CTRL+A"], ["Find...", editFind, "CTRL+F"], ["Time/Date", editTimeDate, "F5"]]
         END CREATE
         CREATE MENU mformat
             TITLE = "Format"
-            ITEMS = [["Word Wrap", fmt_word_wrap], ["Font...", fmt_font]]
+            ITEMS = [["Word Wrap", fmtWordWrap], ["Font...", fmtFont]]
         END CREATE
         CREATE MENU mhelp
             TITLE = "Help"
-            ITEMS = [["About Notepad", on_about]]
+            ITEMS = [["About Notepad", onAbout]]
         END CREATE
     END CREATE
 
     CREATE TOOLBAR tb
-        CREATE BUTTON tb_new
+        CREATE BUTTON tbNew
             TEXT = "New"
             ICON = "new"
             ON CLICK DO
-                do_new()
+                doNew()
             END ON
         END CREATE
-        CREATE BUTTON tb_open
+        CREATE BUTTON tbOpen
             TEXT = "Open"
             ICON = "open"
             ON CLICK DO
-                do_open()
+                doOpen()
             END ON
         END CREATE
-        CREATE BUTTON tb_save
+        CREATE BUTTON tbSave
             TEXT = "Save"
             ICON = "save"
             ON CLICK DO
-                do_save()
+                doSave()
             END ON
         END CREATE
-        CREATE SEPARATOR tb_sep1
+        CREATE SEPARATOR tbSep1
         END CREATE
-        CREATE BUTTON tb_find
+        CREATE BUTTON tbFind
             TEXT = "Find"
             ICON = "find"
             ON CLICK DO
-                edit_find()
+                editFind()
             END ON
         END CREATE
-        CREATE BUTTON tb_undo
+        CREATE BUTTON tbUndo
             TEXT = "Undo"
             ICON = "undo"
             ON CLICK DO
-                edit_undo()
+                editUndo()
             END ON
         END CREATE
-        CREATE SEPARATOR tb_sep2
+        CREATE SEPARATOR tbSep2
         END CREATE
-        CREATE BUTTON tb_wrap
+        CREATE BUTTON tbWrap
             TEXT = "Word wrap"
             ICON = "wrap"
             ON CLICK DO
-                fmt_word_wrap()
+                fmtWordWrap()
             END ON
         END CREATE
-        CREATE BUTTON tb_help
+        CREATE BUTTON tbHelp
             TEXT = "About"
             ICON = "help"
             ON CLICK DO
-                on_about()
+                onAbout()
             END ON
         END CREATE
     END CREATE
@@ -417,7 +417,7 @@ CREATE WINDOW frwin
     WIDTH = 460
     HEIGHT = 220
     ON CLOSE DO
-        hide_find_panel()
+        hideFindPanel()
         RETURN FALSE
     END ON
 
@@ -428,9 +428,9 @@ CREATE WINDOW frwin
             CREATE LABEL frl1
                 TEXT = "Find:"
             END CREATE
-            CREATE ENTRY fr_find_box
+            CREATE ENTRY frFindBox
                 ON CHANGE DO
-                    S["find_last"] = fr_find_box.VALUE
+                    S["find_last"] = frFindBox.VALUE
                     S["find_pos"] = 0
                 END ON
             END CREATE
@@ -439,10 +439,10 @@ CREATE WINDOW frwin
             CREATE LABEL frl2
                 TEXT = "Replace:"
             END CREATE
-            CREATE ENTRY fr_replace_box
+            CREATE ENTRY frReplaceBox
             END CREATE
         END CREATE
-        CREATE CHECKBOX fr_case
+        CREATE CHECKBOX frCase
             TEXT = "Match case"
             VALUE = FALSE
             ON CLICK DO
@@ -450,28 +450,28 @@ CREATE WINDOW frwin
             END ON
         END CREATE
         CREATE HBOX frh3
-            CREATE BUTTON fr_next
+            CREATE BUTTON frNext
                 TEXT = "Find Next"
                 ON CLICK DO
-                    fr_find_next()
+                    frFindNext()
                 END ON
             END CREATE
-            CREATE BUTTON fr_repl
+            CREATE BUTTON frRepl
                 TEXT = "Replace"
                 ON CLICK DO
-                    fr_replace_one()
+                    frReplaceOne()
                 END ON
             END CREATE
-            CREATE BUTTON fr_all
+            CREATE BUTTON frAll
                 TEXT = "Replace All"
                 ON CLICK DO
-                    fr_replace_all()
+                    frReplaceAll()
                 END ON
             END CREATE
-            CREATE BUTTON fr_close_btn
+            CREATE BUTTON frCloseBtn
                 TEXT = "Close"
                 ON CLICK DO
-                    hide_find_panel()
+                    hideFindPanel()
                 END ON
             END CREATE
         END CREATE
@@ -482,10 +482,10 @@ END CREATE
 ed.SET_LANGUAGE("none")
 ed.SET_WRAP(TRUE)
 ed.SET_FONT("Courier New", 10)
-ed.ON_CHANGE(on_change)
-ed.ON_CURSOR(on_cursor)
-HOTKEY("F5", edit_time_date)
+ed.ON_CHANGE(onChange)
+ed.ON_CURSOR(onCursor)
+HOTKEY("F5", editTimeDate)
 
 SHOW ui
-set_status("Ready")
+setStatus("Ready")
 RUN

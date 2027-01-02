@@ -67,20 +67,20 @@ def main():
     snap = rpc({"op": "hello"})
     assert "Ln 2" in find(snap, "sb")["text"]
 
-    rpc({"op": "event", "wid": "tb_find", "event": "CLICK"})
+    rpc({"op": "event", "wid": "tbFind", "event": "CLICK"})
     snap = rpc({"op": "hello"})
     assert any(w["id"] == "frwin" and w["visible"] for w in snap["windows"])
 
-    rpc({"op": "event", "wid": "fr_find_box", "event": "CHANGE",
+    rpc({"op": "event", "wid": "frFindBox", "event": "CHANGE",
          "payload": {"text": "beta", "sel": [4, 4]}})
-    rpc({"op": "event", "wid": "fr_next", "event": "CLICK"})
-    rpc({"op": "event", "wid": "fr_next", "event": "CLICK"})
-    rpc({"op": "event", "wid": "fr_replace_box", "event": "CHANGE",
+    rpc({"op": "event", "wid": "frNext", "event": "CLICK"})
+    rpc({"op": "event", "wid": "frNext", "event": "CLICK"})
+    rpc({"op": "event", "wid": "frReplaceBox", "event": "CHANGE",
          "payload": {"text": "omega", "sel": [0, 0]}})
-    r = rpc({"op": "event", "wid": "fr_repl", "event": "CLICK"})
+    r = rpc({"op": "event", "wid": "frRepl", "event": "CLICK"})
     snap = rpc({"op": "hello"})
     assert find(snap, "ed")["text"] == "alpha beta gamma omega"
-    r = rpc({"op": "event", "wid": "fr_all", "event": "CLICK"})
+    r = rpc({"op": "event", "wid": "frAll", "event": "CLICK"})
     snap = rpc({"op": "hello"})
     assert find(snap, "ed")["text"] == "alpha omega gamma omega"
     assert "Replaced 1" in find(snap, "sb")["text"]
@@ -92,7 +92,7 @@ def main():
     tmp = os.path.join(tempfile.mkdtemp(), "saved.txt")
 
     def saver():
-        resp = rpc({"op": "event", "wid": "tb_save", "event": "CLICK"})
+        resp = rpc({"op": "event", "wid": "tbSave", "event": "CLICK"})
         s = rpc({"op": "hello"})
         assert "Saved" in find(s, "sb")["text"]
 

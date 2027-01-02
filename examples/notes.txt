@@ -8,8 +8,8 @@ IMPORT os
 
 SAVE_FILE = "notes.json"
 notes = []
-current_idx = -1
-search_text = ""
+currentIdx = -1
+searchText = ""
 
 # ---------- GUI ----------
 
@@ -26,109 +26,109 @@ CREATE WINDOW main
         CREATE HBOX toolbar
             SPACING = 6
 
-            CREATE BUTTON btn_new
+            CREATE BUTTON btnNew
                 TEXT = "New"
                 ON CLICK DO
-                    on_new()
+                    onNew()
                 END ON
             END CREATE
 
-            CREATE BUTTON btn_load
+            CREATE BUTTON btnLoad
                 TEXT = "Load"
                 ON CLICK DO
-                    on_load()
+                    onLoad()
                 END ON
             END CREATE
 
-            CREATE BUTTON btn_save
+            CREATE BUTTON btnSave
                 TEXT = "Save"
                 ON CLICK DO
-                    on_save()
+                    onSave()
                 END ON
             END CREATE
 
-            CREATE BUTTON btn_delete
+            CREATE BUTTON btnDelete
                 TEXT = "Delete"
                 ON CLICK DO
-                    on_delete()
+                    onDelete()
                 END ON
             END CREATE
 
-            CREATE BUTTON btn_about
+            CREATE BUTTON btnAbout
                 TEXT = "About"
                 ON CLICK DO
-                    on_about()
+                    onAbout()
                 END ON
             END CREATE
         END CREATE
 
         # ---- Main area: split into left (search + list) and right (edit) ----
-        CREATE HBOX main_area
+        CREATE HBOX mainArea
             SPACING = 8
             EXPAND = TRUE
             FILL = "both"
 
             # ---- Left panel: search + notes list ----
-            CREATE VBOX left_panel
+            CREATE VBOX leftPanel
                 SPACING = 4
                 WEIGHT = 1
 
-                CREATE LABEL search_label
+                CREATE LABEL searchLabel
                     TEXT = "Search"
                     FONT = "Segoe UI 10 bold"
                 END CREATE
 
-                CREATE ENTRY search_entry
+                CREATE ENTRY searchEntry
                     PLACEHOLDER = "filter notes..."
                     ON CHANGE DO
-                        on_search()
+                        onSearch()
                     END ON
                 END CREATE
 
-                CREATE LISTBOX notes_list
+                CREATE LISTBOX notesList
                     ITEMS = []
                     EXPAND = TRUE
                     FILL = "both"
                     ON SELECT DO
-                        on_select()
+                        onSelect()
                     END ON
                 END CREATE
             END CREATE
 
             # ---- Right panel: editor ----
-            CREATE VBOX right_panel
+            CREATE VBOX rightPanel
                 SPACING = 4
                 WEIGHT = 2
 
-                CREATE LABEL title_label
+                CREATE LABEL titleLabel
                     TEXT = "Title"
                     FONT = "Segoe UI 10 bold"
                 END CREATE
 
-                CREATE ENTRY title_entry
+                CREATE ENTRY titleEntry
                     PLACEHOLDER = "note title"
                     ON CHANGE DO
-                        on_title_change()
+                        onTitleChange()
                     END ON
                 END CREATE
 
-                CREATE LABEL body_label
+                CREATE LABEL bodyLabel
                     TEXT = "Body"
                     FONT = "Segoe UI 10 bold"
                 END CREATE
 
-                CREATE TEXTAREA body_area
+                CREATE TEXTAREA bodyArea
                     ROWS = 15
                     COLS = 40
                     EXPAND = TRUE
                     FILL = "both"
                     WRAP = "word"
                     ON CHANGE DO
-                        on_body_change()
+                        onBodyChange()
                     END ON
                 END CREATE
 
-                CREATE LABEL cv_label
+                CREATE LABEL cvLabel
                     TEXT = "Canvas (click to draw)"
                     FONT = "Segoe UI 10 bold"
                 END CREATE
@@ -138,14 +138,14 @@ CREATE WINDOW main
                     HEIGHT = 80
                     BG = "#1a1a1a"
                     ON CLICK_AT DO
-                        on_canvas_click()
+                        onCanvasClick()
                     END ON
                 END CREATE
             END CREATE
         END CREATE
 
         # ---- Status bar ----
-        CREATE LABEL status_label
+        CREATE LABEL statusLabel
             TEXT = "Ready"
             FG = "#888888"
             FONT = "Segoe UI 9"
@@ -156,19 +156,19 @@ END CREATE
 
 # ---------- Initialization ----------
 
-notes = load_notes()
+notes = loadNotes()
 IF LEN(notes) == 0 THEN
     notes = [{"title": "Welcome", "body": "This is your first note. Edit it, add more, or clear the list."}]
 END IF
 
 SHOW(main)
-on_load()
+onLoad()
 
 RUN()
 
 # ---------- Persistence helpers and handlers (hoisted) ----------
 
-FUNCTION load_notes()
+FUNCTION loadNotes()
     IF NOT os.path.exists(SAVE_FILE) THEN
         RETURN []
     END IF
@@ -183,7 +183,7 @@ FUNCTION load_notes()
     END TRY
 END FUNCTION
 
-SUB save_notes()
+SUB saveNotes()
     TRY
         text = json.dumps(notes)
         f = OPEN(SAVE_FILE, "w")
@@ -195,17 +195,17 @@ SUB save_notes()
     END TRY
 END SUB
 
-SUB refresh_list()
+SUB refreshList()
     items = []
-    st = LOWER(search_text)
+    st = LOWER(searchText)
     FOR n IN notes DO
         title = n["title"]
         IF st == "" OR INSTR(LOWER(title), st) > 0 THEN
             items = items + [title]
         END IF
     END FOR
-    notes_list.ITEMS = items
-    notes_list.SEL = -1
+    notesList.ITEMS = items
+    notesList.SEL = -1
 END SUB
 
 FUNCTION LOWER(s)
@@ -219,113 +219,113 @@ END FUNCTION
 
 # ---------- Handlers ----------
 
-SUB on_new()
+SUB onNew()
     notes = notes + [{"title": "Untitled", "body": ""}]
-    refresh_list()
-    notes_list.SEL = LEN(notes) - 1
-    on_select()
-    title_entry.VALUE = "Untitled"
-    title_entry.FOCUS = TRUE
-    status_label.TEXT = "New note created"
+    refreshList()
+    notesList.SEL = LEN(notes) - 1
+    onSelect()
+    titleEntry.VALUE = "Untitled"
+    titleEntry.FOCUS = TRUE
+    statusLabel.TEXT = "New note created"
 END SUB
 
-SUB on_select()
-    idx = notes_list.SEL
+SUB onSelect()
+    idx = notesList.SEL
     IF idx < 0 OR idx >= LEN(notes) THEN
         RETURN
     END IF
-    dummy = current_idx
-    current_idx = idx
-    title_entry.VALUE = notes[idx]["title"]
-    body_area.VALUE = notes[idx]["body"]
-    status_label.TEXT = "Editing: " + notes[idx]["title"]
+    dummy = currentIdx
+    currentIdx = idx
+    titleEntry.VALUE = notes[idx]["title"]
+    bodyArea.VALUE = notes[idx]["body"]
+    statusLabel.TEXT = "Editing: " + notes[idx]["title"]
 END SUB
 
-SUB on_title_change()
-    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+SUB onTitleChange()
+    IF currentIdx < 0 OR currentIdx >= LEN(notes) THEN
         RETURN
     END IF
-    notes[current_idx]["title"] = title_entry.VALUE
-    refresh_list()
-    status_label.TEXT = "Title updated"
+    notes[currentIdx]["title"] = titleEntry.VALUE
+    refreshList()
+    statusLabel.TEXT = "Title updated"
 END SUB
 
-SUB on_body_change()
-    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+SUB onBodyChange()
+    IF currentIdx < 0 OR currentIdx >= LEN(notes) THEN
         RETURN
     END IF
-    notes[current_idx]["body"] = body_area.VALUE
-    status_label.TEXT = "Body updated"
+    notes[currentIdx]["body"] = bodyArea.VALUE
+    statusLabel.TEXT = "Body updated"
 END SUB
 
-SUB on_delete()
-    IF current_idx < 0 OR current_idx >= LEN(notes) THEN
+SUB onDelete()
+    IF currentIdx < 0 OR currentIdx >= LEN(notes) THEN
         MSG("No note selected", "Delete")
         RETURN
     END IF
-    ok = ASK("Delete '" + notes[current_idx]["title"] + "'?", "Confirm Delete")
+    ok = ASK("Delete '" + notes[currentIdx]["title"] + "'?", "Confirm Delete")
     IF NOT ok THEN
         RETURN
     END IF
-    new_list = []
+    newList = []
     FOR i = 0, LEN(notes) - 1 DO
-        IF i != current_idx THEN
-            new_list = new_list + [notes[i]]
+        IF i != currentIdx THEN
+            newList = newList + [notes[i]]
         END IF
     END FOR
-    notes = new_list
-    dummy = current_idx
-    current_idx = -1
-    title_entry.VALUE = ""
-    body_area.VALUE = ""
-    refresh_list()
-    status_label.TEXT = "Deleted"
+    notes = newList
+    dummy = currentIdx
+    currentIdx = -1
+    titleEntry.VALUE = ""
+    bodyArea.VALUE = ""
+    refreshList()
+    statusLabel.TEXT = "Deleted"
 END SUB
 
-SUB on_save()
-    IF current_idx >= 0 AND current_idx < LEN(notes) THEN
-        notes[current_idx]["title"] = title_entry.VALUE
-        notes[current_idx]["body"] = body_area.VALUE
+SUB onSave()
+    IF currentIdx >= 0 AND currentIdx < LEN(notes) THEN
+        notes[currentIdx]["title"] = titleEntry.VALUE
+        notes[currentIdx]["body"] = bodyArea.VALUE
     END IF
-    save_notes()
-    status_label.TEXT = "Saved to " + SAVE_FILE
+    saveNotes()
+    statusLabel.TEXT = "Saved to " + SAVE_FILE
 END SUB
 
-SUB on_load()
+SUB onLoad()
     dummy = notes
-    notes = load_notes()
-    refresh_list()
+    notes = loadNotes()
+    refreshList()
     IF LEN(notes) > 0 THEN
-        notes_list.SEL = 0
-        on_select()
+        notesList.SEL = 0
+        onSelect()
     END IF
-    status_label.TEXT = "Loaded " + STR(LEN(notes)) + " note(s)"
+    statusLabel.TEXT = "Loaded " + STR(LEN(notes)) + " note(s)"
 END SUB
 
-SUB on_about()
+SUB onAbout()
     MSG("PyBASIC Notes\n\nA demo of the gui.py dialect.\n\nFeatures:\n- Multi-container layout\n- List selection + editing\n- JSON persistence\n- Canvas drawing", "About Notes")
 END SUB
 
-SUB on_search()
-    dummy = search_text
-    search_text = search_entry.VALUE
-    refresh_list()
-    IF notes_list.ITEM_COUNT > 0 THEN
-        notes_list.SEL = 0
+SUB onSearch()
+    dummy = searchText
+    searchText = searchEntry.VALUE
+    refreshList()
+    IF notesList.ITEM_COUNT > 0 THEN
+        notesList.SEL = 0
     END IF
-    status_label.TEXT = "Search: " + search_text
+    statusLabel.TEXT = "Search: " + searchText
 END SUB
 
-SUB on_search_clear()
-    search_entry.VALUE = ""
-    dummy = search_text
-    search_text = ""
-    refresh_list()
-    status_label.TEXT = "Search cleared"
+SUB onSearchClear()
+    searchEntry.VALUE = ""
+    dummy = searchText
+    searchText = ""
+    refreshList()
+    statusLabel.TEXT = "Search cleared"
 END SUB
 
-SUB on_canvas_click(x, y)
+SUB onCanvasClick(x, y)
     cv.CIRCLE(x, y, 6, "#569cd6", "#ffffff")
     cv.TEXT(x + 10, y, "(" + STR(x) + "," + STR(y) + ")")
-    status_label.TEXT = "Drew at " + STR(x) + ", " + STR(y)
+    statusLabel.TEXT = "Drew at " + STR(x) + ", " + STR(y)
 END SUB
