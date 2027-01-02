@@ -1463,9 +1463,11 @@ function renderAll(j){
     const key = JSON.stringify(treeKey(w)) + "|" + (w.props.THEME || "");
     const cached = winCache[w.id];
     let win;
-    if (cached && cached.key === key && cached.el.parentNode === root){
+    if (cached && cached.key === key && cached.el.isConnected){
       win = cached.el;
     } else {
+      const old = document.getElementById("win-" + w.id);
+      if (old) old.remove();
       win = renderWindow(w);
       winCache[w.id] = {key: key, el: win};
     }
