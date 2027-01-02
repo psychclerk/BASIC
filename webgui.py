@@ -107,8 +107,20 @@ class WebBackend:
                     for it in v]
             elif callable(v):
                 out[k] = "<fn>"
+            elif isinstance(v, (set, frozenset)):
+                try:
+                    out[k] = sorted(v)
+                except TypeError:
+                    out[k] = [str(x) for x in v]
+            elif isinstance(v, (list, tuple)):
+                out[k] = json.loads(json.dumps(
+                    list(v), default=str))
             else:
-                out[k] = v
+                try:
+                    json.dumps(v)
+                    out[k] = v
+                except (TypeError, ValueError):
+                    out[k] = str(v)
         return out
 
     def _serialize(self, node):
@@ -665,6 +677,12 @@ class WebBackend:
                 return None
             if up in ("SET_LANGUAGE", "SET_LINE_NUMBERS", "SET_FOLDING",
                       "SET_INDENTATION_GUIDES"):
+                if up == "SET_LANGUAGE":
+                    node["props"]["LANGUAGE"] = str(arg(0, "none") or "none")
+                    self.bump()
+                elif up == "SET_LINE_NUMBERS":
+                    node["props"]["LINE_NUMBERS"] = bool(arg(0, True))
+                    self.bump()
                 return None
             if up == "SET_READ_ONLY":
                 node["props"]["READONLY"] = bool(arg(0, True))
@@ -1033,7 +1051,13 @@ button.pbtn:disabled { opacity:.5; cursor:default; }
 input.pe, textarea.pta, select.pe { background:#1b1b1b; color:var(--fg);
       border:1px solid var(--line); border-radius:4px; padding:4px 6px;
       font: 13px "Segoe UI", sans-serif; }
-textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; }
+textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none;
+      font-size:14px; }
+.pta, .q-field__native { font-size:14px; }
+.pmonaco-host { flex:1 1 auto; width:100%; min-height:260px; position:relative;
+      border:1px solid var(--line); }
+.pmonaco-host textarea.pmonaco-fallback { position:absolute; inset:0; }
+.pmonaco-host .monaco-fallback { position:absolute; inset:0; }
 .lbl { padding:2px; }
 .menubar { display:flex; background:var(--panel); border-bottom:1px solid var(--line); }
 .menu { position:relative; }
@@ -1217,7 +1241,9 @@ body.theme-macos .dlg .pbtn { background:#fff; color:#1d1d1f;
 .dlg .row { display:flex; gap:8px; justify-content:flex-end; margin-top:10px; }
 .dlg input, .dlg select { width:100%; }
 .dlg.err { border-color:#c44; }
-</style></head>
+</style>
+<script src="/monaco/vs/loader.js"></script>
+</head>
 <body><div id="root"></div><div id="overlays"></div>
 <script>
 "use strict";
@@ -1508,6 +1534,173 @@ function applyDocumentTheme(name){
   document.body.className = "theme-" + name;
 }
 
+// ---- Monaco code editor (EDITOR kind; textarea fallback) -----------------
+const monacoPool = {};      // wid -> {host, ed, rev, lang, built}
+let monacoReady = false, monacoTried = false;
+const monacoQueue = [];
+
+const BASIC_KEYWORDS = ["AND","AS","ASK","BYREF","CALL","CASE","CATCH","CLASS",
+ "CLOSE","CONST","DIM","DO","ELSE","ELSEIF","END","EXIT","EXTENDS","FALSE",
+ "FOR","FUNCTION","GLOBAL","GOTO","IF","IMPORT","IN","IS","LOOP","MOD","NEW",
+ "NEXT","NOT","NULL","ON","OR","PROPERTY","RETURN","SELECT","STEP","SUB",
+ "SWITCH","THEN","THIS","THROW","TO","TRUE","TRY","UNTIL","WEND","WHILE","XOR"];
+const BASIC_BUILTINS = ["ABS","APPEND","ASC","ATN","CHR","COS","COUNT","EXP",
+ "HEX","INPUT","INSTR","IS_LIST","IS_NULL","JOIN","LEFT","LEN","LIST","LOWER",
+ "LTRIM","MAX","MID","MIN","NOW","OPEN","POP","PRINT","REPLACE","REVERSED",
+ "RIGHT","RND","ROUND","RTRIM","SIN","SPLIT","SQR","STR","TAN","TODAY","TRIM",
+ "TYP","UPPER","VAL","MSG","ERROR","YES_NO","NUMBER_DIALOG","DIR_DIALOG",
+ "DATE_DIALOG","OPENFILE","SAVEFILE","SHOW","RUN","HOTKEY","RANGE","SORTED",
+ "SUM","AVERAGE","ENUMERATE","ZIP","TYPE","DIR","LEN"];
+
+function registerBasicLanguage(){
+  if(!window.monaco) return;
+  if(monaco.languages.getLanguages().some(l => l.id === "pybasic")) return;
+  monaco.languages.register({id: "pybasic"});
+  monaco.languages.setMonarchTokensProvider("pybasic", {
+    ignoreCase: true,
+    builtins: BASIC_BUILTINS,
+    keywords: BASIC_KEYWORDS,
+    tokenizer: {
+      root: [
+        [/REM\b.*$/, "comment"],
+        [/'[^'\\n]*$/, "comment"],
+        [/"([^"\\\\]|\\\\.)*"/, "string"],
+        [/\\$\\{[^}\\n]*\\}/, "string"],
+        [/\b(\d+\.?\d*|0x[0-9a-fA-F]+)\b/, "number"],
+        [/[A-Za-z_][\w]*/, {
+          cases: {
+            "@keywords": "keyword",
+            "@builtins": "type.identifier",
+            "@default": "identifier"
+          }
+        }],
+        [/[=+\-*/<>!&|]/, "operators"],
+        [/[()\[\],.:]/, "delimiter"]
+      ]
+    }
+  });
+  // keywords need word matching: supply them via the cases above
+}
+
+function buildMonacoEditor(wid, host, text, lang, font, readonly){
+  const entry = monacoPool[wid];
+  const tryBuild = () => {
+    if(!window.monaco){ fallbackTextarea(entry, wid, text); return; }
+    registerBasicLanguage();
+    const langMap = {basic: "pybasic", pybasic: "pybasic", none: "plaintext",
+                     text: "plaintext", ini: "ini", json: "json",
+                     python: "python", py: "python", html: "html", css: "css",
+                     js: "javascript", javascript: "javascript", xml: "xml",
+                     sql: "sql", markdown: "markdown", md: "markdown"};
+    const mlang = langMap[(lang || "none").toLowerCase()] || "plaintext";
+    const ed = monaco.editor.create(entry.host, {
+      value: text, language: mlang, automaticLayout: true,
+      fontSize: Math.max(12, (font && font[1]) || 14),
+      fontFamily: (font && font[0]) || "Consolas, monospace",
+      minimap: {enabled: false}, lineNumbers: (entry.lineNumbers === false) ? "off" : "on",
+      readOnly: !!readonly, scrollBeyondLastLine: false, theme: "vs-dark"
+    });
+    entry.ed = ed;
+    est[wid] = est[wid] || {rev: -1, text: text, dirty: false};
+    entry.rev = entry.rev < 0 ? text.length + 1 : entry.rev;
+    ed.onDidChangeModelContent(debounce(()=>{
+      const val = ed.getValue();
+      est[wid] = {rev: entry.rev, text: val, dirty: false};
+      const pos = ed.getPosition();
+      const off = ed.getModel().getOffsetAt(pos);
+      rpc({op:"event", wid:wid, event:"CHANGE",
+        payload:{text:val, sel:[off, off]}});
+    },250));
+    ed.onDidChangeCursorPosition(debounce(()=>{
+      const pos = ed.getPosition();
+      const sel = ed.getSelection();
+      const m_ = ed.getModel();
+      rpc({op:"event", wid:wid, event:"CURSOR",
+        payload:{args:[pos.lineNumber, pos.column],
+                 sel:[m_.getOffsetAt(sel.getStartPosition()),
+                      m_.getOffsetAt(sel.getEndPosition())]}});
+    },150));
+    syncMonacoTheme(ed);
+  };
+  if(window.monaco){ tryBuild(); }
+  else if(window.require && !monacoTried){
+    monacoTried = true;
+    window.require.config({paths: {vs: "/monaco/vs"}});
+    window.require(["vs/editor/editor.main"], ()=>{ monacoReady = true;
+      monacoQueue.splice(0).forEach(j=>j()); tryBuild(); },
+      ()=>{ monacoReady = false; monacoQueue.splice(0).forEach(j=>j()); });
+  } else if(window.require && monacoTried && !monacoReady){
+    monacoQueue.push(tryBuild);
+  } else {
+    // loader failed or not present: build fallbacks for anything queued
+    fallbackTextarea(entry, wid, text);
+  }
+}
+
+function fallbackTextarea(entry, wid, text){
+  if(entry.fb) return;
+  entry.fb = document.createElement("textarea");
+  entry.fb.className = "pta monaco-fallback";
+  entry.fb.value = text;
+  entry.fb.style.width = "100%"; entry.fb.style.height = "100%";
+  entry.fb.style.fontFamily = "Consolas,monospace";
+  entry.fb.addEventListener("input", debounce(()=>{
+    est[wid] = {rev: entry.rev, text: entry.fb.value, dirty: false};
+    rpc({op:"event", wid:wid, event:"CHANGE",
+      payload:{text:entry.fb.value, sel:[entry.fb.selectionStart, entry.fb.selectionEnd]}});
+  },200));
+  entry.host.appendChild(entry.fb);
+}
+
+function syncMonacoTheme(ed){
+  const dark = !document.body.classList.contains("theme-light") &&
+               !document.body.classList.contains("theme-winxp") &&
+               !document.body.classList.contains("theme-win7") &&
+               !document.body.classList.contains("theme-macos");
+  try{ monaco.editor.setTheme(dark ? "vs-dark" : "vs"); }catch(e){}
+}
+
+function buildMonacoHost(n){
+  const host = el("div","pmonaco-host", n.id);
+  let entry = monacoPool[n.id];
+  if(!entry){
+    entry = monacoPool[n.id] = {host: document.createElement("div"),
+      ed: null, rev: -1, lang: n.props.LANGUAGE || "basic",
+      lineNumbers: n.props.LINE_NUMBERS};
+    entry.host.style.cssText = "position:absolute; inset:0;";
+    host.appendChild(entry.host);
+    buildMonacoEditor(n.id, host, n.text || "", entry.lang,
+                      n.props.FONT, n.props.READONLY);
+  } else {
+    host.appendChild(entry.host);
+    if(entry.ed){ syncMonacoTheme(entry.ed); }
+    if(entry.ed && entry.rev !== n.text_rev && !(est[n.id] && est[n.id].dirty)){
+      entry.rev = n.text_rev;
+      entry.ed.setValue(n.text || "");
+    }
+    if(!entry.ed && entry.fb && entry.rev !== n.text_rev){
+      entry.rev = n.text_rev;
+      entry.fb.value = n.text || "";
+    }
+  }
+  if(n.sel_cmd && entry.ed){
+    try{
+      const m_ = entry.ed.getModel();
+      const st = m_.getPositionAt(Math.min(n.sel_cmd[0], m_.getValueLength()));
+      const en = m_.getPositionAt(Math.min(n.sel_cmd[1], m_.getValueLength()));
+      entry.ed.setSelection(monaco.Selection.fromPositions(st, en));
+      entry.ed.revealPositionInCenter(st);
+      entry.ed.focus();
+    }catch(e){}
+  } else if(n.sel_cmd && entry.fb){
+    try{ entry.fb.setSelectionRange(n.sel_cmd[0], n.sel_cmd[1]);
+      entry.fb.focus(); }catch(e){}
+  } else if(n.focus_cmd && entry.ed){
+    entry.ed.focus();
+  }
+  return host;
+}
+
 function renderNode(n){
   const k = n.kind;
   const kids = (d) => { for(const c of n.children) d.appendChild(renderNode(c));
@@ -1600,7 +1793,10 @@ function renderNode(n){
       payload:{checked: cb.checked}});
     return lab;
   }
-  if(k === "EDITOR" || k === "TEXTAREA"){
+  if(k === "EDITOR"){
+    return buildMonacoHost(n);
+  }
+  if(k === "TEXTAREA"){
     const t = el("textarea","pta", n.id);
     t.style.fontFamily = "Consolas,monospace";
     if(n.props.FONT){ t.style.fontFamily = "'"+n.props.FONT[0]+"', monospace";
@@ -2828,6 +3024,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path.startswith("/monaco/"):
+            self._serve_monaco()
+            return
         if self.path.startswith("/poll"):
             try:
                 seq = int(self.path.split("seq=")[1].split("&")[0])
@@ -2842,6 +3041,30 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         self.send_response(404)
         self.end_headers()
+
+    _MONACO_MIME = {".js": "text/javascript", ".css": "text/css",
+                    ".ttf": "font/ttf", ".woff": "font/woff",
+                    ".svg": "image/svg+xml", ".html": "text/html"}
+
+    def _serve_monaco(self):
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "tools", "monaco")
+        rel = self.path[len("/monaco/"):].split("?")[0]
+        path = os.path.normpath(os.path.join(base, rel))
+        if not path.startswith(os.path.abspath(base)) or not os.path.isfile(path):
+            self.send_response(404)
+            self.end_headers()
+            return
+        ext = os.path.splitext(path)[1].lower()
+        with open(path, "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type",
+                         self._MONACO_MIME.get(ext, "application/octet-stream"))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "max-age=86400")
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         if self.path != "/rpc":
