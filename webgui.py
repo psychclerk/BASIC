@@ -1072,9 +1072,12 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none; 
   box-shadow:0 12px 34px rgba(0,0,0,.4); }
 .win.theme-macos .titlebar { color:var(--title-fg);
   background:linear-gradient(#ececec,#dcdcdc);
-  border-bottom:1px solid #c0c0c4; }
+  border-bottom:1px solid #c0c0c4; justify-content:flex-start; }
+.win.theme-macos .titlebar .tl-group { display:flex; align-items:center; gap:8px;
+  margin-right:14px; }
+.win.theme-macos .titlebar .tl-group + .tb-title { flex:1; text-align:center; }
 .win.theme-macos .titlebar .tl { width:12px; height:12px; border-radius:50%;
-  display:inline-block; margin-left:7px; cursor:pointer;
+  display:inline-block; cursor:pointer; margin-left:0;
   box-shadow:inset 0 0 2px rgba(0,0,0,.25); }
 .win.theme-macos .titlebar .tl-close { background:#ff5f57; }
 .win.theme-macos .titlebar .tl-min { background:#febc2e; }
@@ -1283,15 +1286,15 @@ function renderWindow(w){
   }
   const tb = el("div","titlebar");
   const t = el("span"); t.textContent = w.props.TITLE || w.id;
-  tb.appendChild(t);
   if(thm === "macos"){
+    const grp = el("span","tl-group");
     const mk = (cls, fn) => { const d = el("span","tl "+cls);
       if(fn) d.onclick = fn; return d; };
-    tb.appendChild(mk("tl-close", () =>
+    grp.appendChild(mk("tl-close", () =>
       rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
         if(!resp.veto) win.remove(); })));
-    tb.appendChild(mk("tl-min", () => { win.classList.add("hidden"); }));
-    tb.appendChild(mk("tl-max", () => {
+    grp.appendChild(mk("tl-min", () => { win.classList.add("hidden"); }));
+    grp.appendChild(mk("tl-max", () => {
       if(win.style.width === "100vw"){
         win.style.width = (w.props.WIDTH||640)+"px";
         win.style.height = (w.props.HEIGHT||480)+"px";
@@ -1300,7 +1303,11 @@ function renderWindow(w){
         win.style.left = "0px"; win.style.top = "0px";
       }
     }));
+    tb.appendChild(grp);
+    t.classList.add("tb-title");
+    tb.appendChild(t);
   } else {
+    tb.appendChild(t);
     const x = el("span","x"); x.textContent = "\\u2715";
     x.onclick = () => rpc({op:"event", wid:w.id, event:"CLOSE"}).then(resp=>{
        if(!resp.veto) win.remove(); });
