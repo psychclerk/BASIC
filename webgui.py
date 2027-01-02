@@ -1430,9 +1430,7 @@ function renderWindow(w){
   const body = el("div","wbody");
   for(const c of w.children){
     const node = renderNode(c);
-    if(hasTallWidget(c)){ node.style.flex = "1 1 0"; node.style.minHeight = "0";
-      if(node.tagName !== "TEXTAREA" && node.tagName !== "SELECT")
-        node.style.overflow = "auto"; }
+    if(hasTallWidget(c)){ node.style.flex = "1 0 auto"; node.style.minHeight = "0"; }
     else { node.style.flex = "0 0 auto"; }
     body.appendChild(node);
   }
