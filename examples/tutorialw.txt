@@ -116,89 +116,78 @@ CREATE WINDOW tut
                 END ON
                 END CREATE
             END CREATE
-            CREATE VBOX content
-                FILL = "both"
-                CREATE WEBVIEW lesson_view
-                    FILL = "both"
-                END CREATE
-                CREATE HBOX lessonbar
-                    SPACING = 8
-                    CREATE BUTTON btn_demo
-                        TEXT = "Run live demo"
-                        ON CLICK DO
-                            run_demo()
-                        END ON
-                    END CREATE
-                    CREATE LABEL lbl_prog
-                        TEXT = ""
-                    END CREATE
-                    CREATE SPACER sp1
-                    END CREATE
-                END CREATE
-                CREATE NOTEBOOK bottomnb
-                    CREATE TAB tabplay
-                        TITLE = "Playground — edit and run"
-                        CREATE VBOX playcol
-                            CREATE HBOX playbar
-                                SPACING = 8
-                                CREATE BUTTON btn_runplay
-                                    TEXT = "Run my code"
-                                    ON CLICK DO
-                                        run_playground()
-                                END ON
-                                END CREATE
-                                CREATE BUTTON btn_resetplay
-                                    TEXT = "Reset code"
-                                    ON CLICK DO
-                                        reset_playground()
-                                END ON
-                                END CREATE
-                                CREATE LABEL lbl_play
-                                    TEXT = "Runs in a new tab (GUI code) or the console (plain code)."
-                                END CREATE
-                            END CREATE
-                            CREATE EDITOR sandbox_ed
-                                FILL = "both"
-                                LANGUAGE = "basic"
-                            END CREATE
-                        END CREATE
-                    END CREATE
-                    CREATE TAB tabquiz
-                        TITLE = "Check yourself"
-                        CREATE VBOX quizcol
-                            PADDING = 12
-                            SPACING = 8
-                            CREATE LABEL quiz_q
-                                TEXT = ""
-                            END CREATE
-                            CREATE RADIO quiz_r1
-                                GROUP = "quiz"
-                                TEXT = ""
-                            END CREATE
-                            CREATE RADIO quiz_r2
-                                GROUP = "quiz"
-                                TEXT = ""
-                            END CREATE
-                            CREATE RADIO quiz_r3
-                                GROUP = "quiz"
-                                TEXT = ""
-                            END CREATE
-                            CREATE HBOX quizbar
-                                SPACING = 8
-                                CREATE BUTTON btn_check
-                                    TEXT = "Check answer"
-                                    ON CLICK DO
-                                        check_quiz()
-                                    END ON
-                            END CREATE
-                            CREATE LABEL quiz_fb
-                                TEXT = ""
-                            END CREATE
-                            END CREATE
-                        END CREATE
-                    END CREATE
-                END CREATE
-            END CREATE
+CREATE NOTEBOOK mainnb
+    FILL = "both"
+    CREATE TAB tablesson
+    TITLE = "Lesson"
+    CREATE VBOX lessoncol
+        CREATE WEBVIEW lesson_view
+        FILL = "both"
+        END CREATE
+    END CREATE
+    END CREATE
+    CREATE TAB tabplay
+    TITLE = "Playground"
+    CREATE VBOX playcol
+        CREATE HBOX playbar
+        SPACING = 8
+        CREATE BUTTON btn_runplay
+            TEXT = "Run my code"
+            ON CLICK DO
+            run_playground()
+        END ON
+        END CREATE
+        CREATE BUTTON btn_resetplay
+        TEXT = "Reset code"
+        ON CLICK DO
+            reset_playground()
+        END ON
+        END CREATE
+        CREATE LABEL lbl_play
+        TEXT = "Runs in a new tab (GUI code) or the console (plain code)."
+        END CREATE
+        END CREATE
+        CREATE EDITOR sandbox_ed
+        FILL = "both"
+        LANGUAGE = "basic"
+        END CREATE
+    END CREATE
+    END CREATE
+    CREATE TAB tabquiz
+    TITLE = "Check yourself"
+    CREATE VBOX quizcol
+        PADDING = 12
+        SPACING = 8
+        CREATE LABEL quiz_q
+        TEXT = ""
+        END CREATE
+        CREATE RADIO quiz_r1
+        GROUP = "quiz"
+        TEXT = ""
+        END CREATE
+        CREATE RADIO quiz_r2
+        GROUP = "quiz"
+        TEXT = ""
+        END CREATE
+        CREATE RADIO quiz_r3
+        GROUP = "quiz"
+        TEXT = ""
+        END CREATE
+        CREATE HBOX quizbar
+        SPACING = 8
+        CREATE BUTTON btn_check
+            TEXT = "Check answer"
+            ON CLICK DO
+            check_quiz()
+        END ON
+        END CREATE
+        CREATE LABEL quiz_fb
+        TEXT = ""
+        END CREATE
+        END CREATE
+    END CREATE
+    END CREATE
+END CREATE
         END CREATE
     END CREATE
     CREATE STATUS_BAR sb
@@ -963,7 +952,7 @@ SUB run_demo()
     les = S["lessons"][S["cur"]]
     demo = les["demo"]
     IF demo == NULL THEN
-        MSG("This lesson has no live demo window.\nUse the Playground tab below to run the example code instead.", "Run demo")
+        MSG("This lesson has no live demo window.\nSwitch to the Playground tab to run the example code yourself.", "Run demo")
         RETURN
     END IF
     set_status("Demo window opened - interact with it, then close it.")
@@ -975,8 +964,8 @@ SUB show_lesson(i)
     les = S["lessons"][i]
     n = LEN(S["lessons"])
     lesson_view.LOAD_HTML(page_for(i))
+    mainnb.tabs_select(0)
     tut.TITLE = "PyBASIC Tutorial - Lesson " + str(i + 1) + "/" + str(n) + " - " + les["title"]
-    lbl_prog.TEXT = "Lesson " + str(i + 1) + " of " + str(n) + "   -   " + str(LEN(S["done"])) + " completed"
     IF i IN S["done"] THEN
         tb_mark.TEXT = CHR(10003) + " completed (click to undo)"
     ELSE
@@ -996,7 +985,7 @@ FUNCTION page_for(i)
     FOR x IN les["html"] DO
         h = h + x + NL
     END FOR
-    h = h + "<div class='tip'><b>Play:</b> edit the code in the Playground tab below, then press "
+    h = h + "<div class='tip'><b>Play:</b> open the Playground tab, edit the code, then press "
     h = h + "<b>Run my code</b>. GUI examples open in a new browser tab.</div>"
     h = h + "<p style='color:#777;font-size:12px;margin-top:18px'>F7 previous - F8 next - Ctrl+M mark complete</p>"
     RETURN h

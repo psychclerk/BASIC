@@ -1106,6 +1106,7 @@ textarea.pta { flex:1; width:100%; font-family:Consolas,monospace; resize:none;
 .toolbar { display:flex; gap:4px; padding:4px; background:var(--panel);
            border-bottom:1px solid var(--line); flex-wrap:wrap; }
 .toolbar .tsep { width:1px; background:var(--line); margin:2px 4px; }
+.psplit { flex:1 1 auto; }
 .tbtn { background:var(--btn); color:inherit; border:1px solid var(--line);
         border-radius:4px; padding:3px 10px; cursor:pointer; font:inherit; }
 .tbtn:hover { filter:brightness(1.25); }
@@ -2145,7 +2146,13 @@ function renderNode(n){
     n.children.forEach((c, i)=>{
       const pane = el("div","vbox");
       pane.style.flex = (i === 0 && n.props.SASH) ? "0 0 " + n.props.SASH + "px" : "1";
-      pane.appendChild(renderNode(c));
+      const ce = renderNode(c);
+      const f = String((c.props||{}).FILL || "").toLowerCase();
+      if(f === "both" || f === "y" || f === "x"){
+        ce.style.flexGrow = "1";
+        ce.style.flexShrink = "1";
+      }
+      pane.appendChild(ce);
       d.appendChild(pane);
     });
     return d;
