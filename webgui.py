@@ -1741,7 +1741,17 @@ function renderNode(n){
     const d = el("div","vbox", n.id);
     d.style.padding = (n.props.PADDING||0)+"px";
     d.style.gap = (n.props.SPACING||4)+"px";
-    return kids(d); }
+    for(const c of n.children){
+      const ce = renderNode(c);
+      const f = String((c.props||{}).FILL || "").toLowerCase();
+      if(f === "both" || f === "y"){
+        ce.style.flexGrow = "1";
+        ce.style.flexShrink = "1";
+      }
+      d.appendChild(ce);
+    }
+    return d;
+  }
   if(k === "HBOX"){
     const d = el("div","hbox", n.id);
     d.style.padding = (n.props.PADDING||0)+"px";

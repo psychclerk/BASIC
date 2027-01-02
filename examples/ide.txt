@@ -33,7 +33,8 @@ IMPORT subprocess
 IMPORT sys
 
 S = {"cur_path": "", "dirty": FALSE, "find_pos": 0, "find_last": "",
-     "outline": [], "help_titles": [], "help_bodies": [],
+     "outline": [], "nav_entries": [], "nav_filter": "", "nav_map": [],
+     "help_titles": [], "help_bodies": [],
      "help_all_titles": [], "help_all_bodies": [], "help_from": "",
      "cursor": "Ln 1, Col 1", "status_left": "Ready",
      "help_routed": FALSE, "help_hist": [], "help_pos": -1,
@@ -381,7 +382,13 @@ CREATE WINDOW ui
 
         CREATE VBOX navcol
             FILL = "both"
+            CREATE ENTRY navsearch
+                ON CHANGE DO
+                    nav_filter_changed()
+                END ON
+            END CREATE
             CREATE LISTBOX nav
+                FILL = "both"
                 ITEMS = []
                 ON SELECT DO
                     nav_jump()
@@ -803,12 +810,42 @@ SUB scan_outline()
             S["outline"].append(i + 1)
         END IF
     END FOR
-    nav.ITEMS = entries
+    S["nav_entries"] = entries
+    apply_nav_filter()
+END SUB
+
+SUB nav_filter_changed()
+    S["nav_filter"] = navsearch.VALUE
+    apply_nav_filter()
+END SUB
+
+SUB apply_nav_filter()
+    items = []
+    mapping = []
+    fup = S["nav_filter"].upper()
+    total = LEN(S["nav_entries"])
+    FOR i = 0, total - 1 DO
+        e = S["nav_entries"][i]
+        IF fup == "" OR e.upper().find(fup) > -1 THEN
+            items = items + [e]
+            mapping.append(i)
+        END IF
+    END FOR
+    S["nav_map"] = mapping
+    nav.ITEMS = items
     nav.SEL = -1
 END SUB
 
 SUB nav_jump()
     idx = nav.SEL
+    IF idx < 0 THEN
+        RETURN
+    END IF
+    m = S["nav_map"]
+    IF LEN(m) == 0 OR idx >= LEN(m) THEN
+        RETURN
+    END IF
+    idx = m[idx]
     IF idx < 0 OR idx >= LEN(S["outline"]) THEN
         RETURN
     END IF
