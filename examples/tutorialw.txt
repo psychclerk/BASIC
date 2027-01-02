@@ -1276,7 +1276,7 @@ END SUB
 SUB buildLessons()
     S["lessons"] = []
 
-    # ------------------------------------------------ 1
+    # -------------------------------------- 1
     addLesson("Welcome — how this course works", NULL)
     h("<p><b>PyBASIC</b> is a modern BASIC interpreter written in Python — classes, lists, dicts, string interpolation, SQLite, HTTP, and a <b>declarative GUI dialect</b> that runs natively (wxWidgets) or in the browser. This tutorial itself is a webgui app.</p>")
     h("<h2>How this course works</h2><ul>"
@@ -1292,7 +1292,7 @@ SUB buildLessons()
           0, "The w tag (todow, idew, tutorialw) auto-selects the web GUI backend.")
     starter("# Lesson 1 - your first program\nPRINT " + Q("Hello, PyBASIC!") + "\nPRINT " + Q("2 + 2 = ") + " + str(2 + 2)\nPRINT " + Q("strings glue together with +"))
 
-    # ------------------------------------------------ 2
+    # -------------------------------------- 2
     addLesson("Variables and types", NULL)
     h("<p>Variables get their type from the value — no declarations needed.</p>")
     codeblock("name = " + Q("Ada") + "     # string\nage = 36          # int\nheight = 1.65     # float\nok = TRUE         # bool (TRUE / FALSE)\nnothing = NULL    # null\n\nPRINT str(age) + " + Q(" years") + "   # convert to string\nPRINT INT(" + Q("42") + ") + 1            # text to number")
@@ -1306,7 +1306,7 @@ SUB buildLessons()
           0, "Put the variable inside " + DOLLAR + "{...} right in the string literal.")
     starter("# Lesson 2 - variables and types\nname = " + Q("Ada") + "\nage = 36\nheight = 1.65\nok = TRUE\nnothing = NULL\nPRINT name, age, height, ok\nPRINT " + Q("next year: ") + " + str(age + 1)")
 
-    # ------------------------------------------------ 3
+    # -------------------------------------- 3
     addLesson("Lists, dicts and sets", NULL)
     h("<p><b>Lists</b> are ordered, <b>dicts</b> map keys to values, and <code>set([...])</code> keeps unique values.</p>")
     codeblock("fruits = [" + Q("apple") + ", " + Q("banana") + "]\nfruits.append(" + Q("cherry") + ")     # add at the end\nfruits.pop()                # remove last\nPRINT fruits[0], LEN(fruits)\n\nages = {" + Q("ada") + ": 36}\nages[" + Q("alan") + "] = 41\nPRINT ages[" + Q("alan") + "]\n\ntags = set([" + Q("red") + ", " + Q("red") + ", " + Q("green") + "])\nPRINT LEN(tags)             # 2 - duplicates removed")
@@ -1317,7 +1317,109 @@ SUB buildLessons()
           0, "Lists use .append() and .pop() — just like Python lists.")
     starter("# Lesson 3 - collections\nfruits = [" + Q("apple") + ", " + Q("banana") + "]\nfruits.append(" + Q("cherry") + ")\nPRINT fruits[0], LEN(fruits)\n\nages = {" + Q("ada") + ": 36}\nages[" + Q("grace") + "] = 85\nPRINT ages[" + Q("grace") + "]\n\nFOR key IN ages DO\n    PRINT key + " + Q(" = ") + " + str(ages[key])\nEND FOR")
 
-    # ------------------------------------------------ 4
+    # -------------------------------------- 4
+    addLesson("Lists I - create, read, change", NULL)
+    h("<p>A <b>list</b> is an ordered collection. Create it with square brackets, read items by index (starting at 0), change it with its methods.</p>")
+    codeblock("nums = [10, 20, 30, 40]\nPRINT nums[0]        # 10  first item\nPRINT nums[3]        # 40  fourth item\nPRINT nums[-1]       # 40  negative counts from the end\nPRINT LEN(nums)      # 4\n\nnums[1] = 99\nPRINT nums")
+    h("<h2>Adding and removing</h2>")
+    codeblock("pets = [" + Q("cat") + ", " + Q("dog") + "]\npets.append(" + Q("fish") + ")       # add at the end\npets.insert(0, " + Q("cow") + ")     # insert at position 0\nPRINT pets\n\nlast = pets.pop()\nPRINT " + Q("removed: ") + " + last\n\npets.remove(" + Q("cow") + ")       # remove first matching value\nPRINT pets")
+    h("<div class='tip'>A list knows its length: <code>LEN(l)</code>. First item <code>l[0]</code>, last item <code>l[-1]</code>.</div>")
+    quizk("nums = [10, 20, 30]. What is nums[-1]?", "30", "10", "an error", 0,
+          "Negative indexes count from the end: -1 is the last item.")
+    starter("# Lists I - create, read, change\nnums = [10, 20, 30, 40]\nPRINT nums[0], nums[-1], LEN(nums)\nnums[1] = 99\nPRINT nums\npets = [" + Q("cat") + ", " + Q("dog") + "]\npets.append(" + Q("fish") + ")\npets.insert(0, " + Q("cow") + ")\nPRINT pets\nlast = pets.pop()\nPRINT " + Q("removed: ") + " + last\npets.remove(" + Q("cow") + ")\nPRINT pets")
+
+    # ------------------------------------------------
+    addLesson("Lists II - slices, sorting, aggregates", NULL)
+    h("<p>A <b>slice</b> copies a section of a list: <code>l[start:end]</code> - start included, end excluded.</p>")
+    codeblock("nums = [10, 20, 30, 40, 50]\nPRINT nums[1:3]\nPRINT nums[:2]\nPRINT nums[2:]\nPRINT nums[:]")
+    h("<h2>Sorting and reversing</h2>")
+    codeblock("nums = [3, 1, 4, 1, 5]\nPRINT SORTED(nums)\nPRINT REVERSED(nums)\nnums.sort()\nPRINT nums\nnums.reverse()\nPRINT nums\nbackup = nums.copy()\nbackup.append(99)\nPRINT LEN(nums), LEN(backup)")
+    h("<h2>Aggregates</h2>")
+    codeblock("scores = [7, 9, 4, 10]\nPRINT SUM(scores)\nPRINT AVERAGE(scores)\nPRINT MAX(scores)\nPRINT MIN(scores)\nPRINT RANGE(4)\nPRINT RANGE(2, 5)")
+    h("<div class='warn'><b>Copy pitfall:</b> <code>b = a</code> does not copy - both names point at the <i>same</i> list. Use <code>a.copy()</code> or <code>a[:]</code> for a real copy.</div>")
+    quizk("nums = [10, 20, 30, 40]. What is nums[1:3]?", "[20, 30]", "[20, 30, 40]", "[10, 20]", 0,
+          "Slices include the start index and exclude the end index.")
+    starter("# Lists II - slices, sorting, aggregates\nnums = [10, 20, 30, 40, 50]\nPRINT nums[1:3]\nPRINT nums[:2]\nPRINT nums[2:]\nnums2 = [3, 1, 4, 1, 5]\nPRINT SORTED(nums2)\nPRINT REVERSED(nums2)\nnums2.sort()\nPRINT nums2\nscores = [7, 9, 4, 10]\nPRINT SUM(scores), AVERAGE(scores), MAX(scores), MIN(scores)\nPRINT RANGE(4)\nPRINT RANGE(2, 6)")
+
+    # ------------------------------------------------
+    addLesson("Lists III - search, convert, nest", NULL)
+    h("<h2>Search and count</h2>")
+    codeblock("pets = [" + Q("cat") + ", " + Q("dog") + ", " + Q("cat") + "]\nIF " + Q("dog") + " IN pets THEN\n    PRINT " + Q("we have a dog") + "\nEND IF\nPRINT pets.index(" + Q("dog") + ")\nPRINT pets.count(" + Q("cat") + ")")
+    h("<h2>Lists and strings convert to each other</h2>")
+    codeblock("parts = SPLIT(" + Q("red,green,blue") + ", " + Q(",") + ")\nPRINT parts[1]\nPRINT LEN(parts)\n\n# build a display string from a list:\ntext = " + Q("") + "\nFOR p IN parts DO\n    IF text != " + Q("") + " THEN\n        text = text + " + Q(" | ") + "\n    END IF\n    text = text + p\nEND FOR\nPRINT text")
+    h("<h2>Nesting: lists in lists, lists of dicts</h2>")
+    codeblock("grid = [[1, 2], [3, 4]]\nPRINT grid[1][0]\n\npeople = []\npeople.append({" + Q("name") + ": " + Q("Ada") + "})\npeople.append({" + Q("name") + ": " + Q("Alan") + "})\nPRINT people[0][" + Q("name") + "]\n\nFOR pair IN ENUMERATE(pets) DO\n    PRINT pair\nEND FOR")
+    h("<div class='tip'><code>FOR x IN list</code> gives values; <code>ENUMERATE(list)</code> gives <code>(index, value)</code> pairs.</div>")
+    quizk("pets = [" + Q("cat") + ", " + Q("dog") + ", " + Q("cat") + "]. What is pets.count(" + Q("cat") + ")?", "2", "1", "0", 0,
+          ".count(x) returns how many times x appears in the list.")
+    starter("# Lists III - search, convert, nest\npets = [" + Q("cat") + ", " + Q("dog") + ", " + Q("cat") + "]\nIF " + Q("dog") + " IN pets THEN\n    PRINT " + Q("we have a dog") + "\nEND IF\nPRINT pets.index(" + Q("dog") + "), pets.count(" + Q("cat") + ")\nparts = SPLIT(" + Q("red,green,blue") + ", " + Q(",") + ")\nPRINT parts[1], LEN(parts)\ngrid = [[1, 2], [3, 4]]\nPRINT grid[1][0]\npeople = []\npeople.append({" + Q("name") + ": " + Q("Ada") + "})\nPRINT people[0][" + Q("name") + "]\nFOR pair IN ENUMERATE(pets) DO\n    PRINT pair\nEND FOR")
+
+    # ------------------------------------------------
+    addLesson("Dicts I - key to value essentials", NULL)
+    h("<p>A <b>dict</b> maps keys to values. Keys are usually strings; values can be anything.</p>")
+    codeblock("ages = {" + Q("ada") + ": 36, " + Q("alan") + ": 41}\nPRINT ages[" + Q("ada") + "]\n\nages[" + Q("grace") + "] = 45\nages[" + Q("ada") + "] = 37\nPRINT LEN(ages)\n\nIF " + Q("alan") + " IN ages THEN\n    PRINT " + Q("alan is here") + "\nEND IF")
+    h("<h2>Iterate over the keys</h2>")
+    codeblock("FOR key IN ages DO\n    PRINT key + " + Q(" is ") + " + str(ages[key])\nEND FOR")
+    h("<div class='warn'>Reading a missing key with <code>d[key]</code> raises an error. Use <code>d.get(key, fallback)</code> when the key might be absent (next lesson).</div>")
+    quizk("How do you add bob: 25 to dict ages?", "ages[" + Q("bob") + "] = 25", "ages.append(" + Q("bob") + ", 25)", "ADD(ages, " + Q("bob") + ", 25)", 0,
+          "Assigning to a new key adds it: ages[" + Q("bob") + "] = 25.")
+    starter("# Dicts I - essentials\nages = {" + Q("ada") + ": 36, " + Q("alan") + ": 41}\nPRINT ages[" + Q("ada") + "]\nages[" + Q("grace") + "] = 45\nages[" + Q("ada") + "] = 37\nPRINT LEN(ages)\nIF " + Q("alan") + " IN ages THEN\n    PRINT " + Q("alan is here") + "\nEND IF\nFOR key IN ages DO\n    PRINT key + " + Q(" is ") + " + str(ages[key])\nEND FOR")
+
+    # ------------------------------------------------
+    addLesson("Dicts II - every dict tool", NULL)
+    h("<h2>Safe reading, deleting</h2>")
+    codeblock("ages = {" + Q("ada") + ": 36, " + Q("alan") + ": 41}\nPRINT ages.get(" + Q("bob") + ", 0)\nPRINT ages.get(" + Q("ada") + ", 0)\nremoved = ages.pop(" + Q("alan") + ")\nPRINT removed, LEN(ages)")
+    h("<h2>keys() and values()</h2>")
+    codeblock("ages = {" + Q("ada") + ": 36, " + Q("alan") + ": 41}\nFOR k IN ages.keys() DO\n    PRINT k\nEND FOR\nFOR v IN ages.values() DO\n    PRINT v * 2\nEND FOR\nPRINT LEN(ages)")
+    h("<h2>Nested dicts and records</h2>")
+    codeblock("user = {" + Q("name") + ": " + Q("Ada") + ", " + Q("langs") + ": [" + Q("BASIC") + ", " + Q("Python") + "], " + Q("active") + ": TRUE}\nPRINT user[" + Q("name") + "]\nPRINT user[" + Q("langs") + "][0]\nIF user[" + Q("active") + "] THEN\n    PRINT user[" + Q("name") + "] + " + Q(" is active") + "\nEND IF\nuser[" + Q("city") + "] = " + Q("London"))
+    h("<div class='tip'>Dicts keep insertion order, so iterating gives keys back in the order you added them. <code>TYP(d)</code> returns <code>dict</code>, <code>TYP(l)</code> returns <code>list</code>.</div>")
+    quizk("What does ages.get(" + Q("bob") + ", 0) return when bob is missing?", "0", "an error", "NULL", 0,
+          ".get(key, fallback) returns the fallback when the key is absent.")
+    starter("# Dicts II - every tool\nages = {" + Q("ada") + ": 36, " + Q("alan") + ": 41}\nPRINT ages.get(" + Q("bob") + ", 0)\nremoved = ages.pop(" + Q("alan") + ")\nPRINT removed, LEN(ages)\nFOR k IN ages.keys() DO\n    PRINT k\nEND FOR\nFOR v IN ages.values() DO\n    PRINT v * 2\nEND FOR\nuser = {" + Q("name") + ": " + Q("Ada") + ", " + Q("langs") + ": [" + Q("BASIC") + ", " + Q("Python") + "]}\nPRINT user[" + Q("langs") + "][1]\nuser[" + Q("city") + "] = " + Q("London") + "\nPRINT TYP(user), LEN(user)")
+
+    # ------------------------------------------------
+    addLesson("Strings in depth", NULL)
+    h("<p>Strings come with a toolbox of built-ins:</p>")
+    codeblock("s = " + Q("Hello World") + "\nPRINT LEN(s)\nPRINT UPPER(s)\nPRINT LOWER(s)\nPRINT TRIM(" + Q("  pad  ") + ")\nPRINT LEFT(s, 5)\nPRINT RIGHT(s, 5)\nPRINT MID(s, 7, 5)\nPRINT INSTR(s, " + Q("World") + ")\nPRINT REPLACE(s, " + Q("World") + ", " + Q("PyBASIC") + ")\nPRINT ASC(" + Q("A") + ")\nPRINT CHR(66)")
+    h("<h2>Splitting</h2>")
+    codeblock("csv = " + Q("ada,alan,grace") + "\nnames = SPLIT(csv, " + Q(",") + ")\nPRINT names[0]\nPRINT LEN(names)\nPRINT UPPER(names[1])")
+    h("<h2>Interpolation - values inside strings</h2>")
+    codeblock("name = " + Q("Ada") + "\nage = 36\nPRINT " + CHR(34) + DOLLAR + "{name} is " + DOLLAR + "{age}" + CHR(34) + "\nPRINT " + CHR(34) + DOLLAR + "{name} has " + DOLLAR + "{LEN(name)} letters" + CHR(34))
+    h("<div class=" + Q("tip") + "><b>" + DOLLAR + "{...}</b> runs any expression - but you cannot nest double quotes inside it. Compute into a variable first, then interpolate.</div>")
+    quizk("What does INSTR(" + Q("hello") + ", " + Q("lo") + ") return?", "3", "4", "0", 0,
+          "INSTR returns the 1-based position of the first match - l first appears at position 3.")
+    starter("s = " + Q("Hello World") + "\nPRINT LEN(s), UPPER(s), LOWER(s)\nPRINT LEFT(s, 5), RIGHT(s, 5), MID(s, 7, 5)\nPRINT INSTR(s, " + Q("World") + ")\nPRINT REPLACE(s, " + Q("World") + ", " + Q("PyBASIC") + ")\ncsv = " + Q("ada,alan,grace") + "\nnames = SPLIT(csv, " + Q(",") + ")\nPRINT names[1], LEN(names)\nname = " + Q("Ada") + "\nPRINT " + CHR(34) + DOLLAR + "{name} - ready" + DOLLAR + "{1 + 1}!" + CHR(34))
+
+    # ------------------------------------------------
+    addLesson("Numbers and math", NULL)
+    h("<p>Numbers work as you expect. <b>Division is true division</b> - it can produce decimals.</p>")
+    codeblock("PRINT 7 + 2, 7 - 2, 7 * 2\nPRINT 7 / 2\nPRINT 7 % 2\nPRINT (2 + 3) * 4\nx = 3.7\nPRINT INT(x)\nPRINT ROUND(x)\nPRINT ABS(-5)\nPRINT SQR(16)\nPRINT MIN(3, 9), MAX(3, 9)")
+    h("<h2>Random and conversions</h2>")
+    codeblock("die = RND(6)\nPRINT " + Q("you rolled ") + " + str(die + 1)\nPRINT VAL(" + Q("42") + ") + 1\nPRINT STR(42) + " + Q("!") + "\nPRINT VAL(" + Q("3.5") + " * 2)")
+    h("<div class=" + Q("tip") + ">Comparisons: <code>==</code> equal, <code>!=</code> not equal, plus <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code>. They combine with AND, OR, NOT.</div>")
+    quizk("What is 7 / 2 in PyBASIC?", "3.5", "3", "an error", 0,
+          "Division is true division - use INT(7 / 2) when you want the whole part.")
+    starter("PRINT 7 / 2, 7 % 2\nPRINT (2 + 3) * 4\nPRINT INT(3.9), ROUND(2.5), ABS(-8)\nPRINT SQR(144), MIN(3, 9), MAX(3, 9)\nPRINT RND(10)\nPRINT VAL(" + Q("42") + ") + 1\nPRINT STR(42) + " + Q(" OK"))
+
+    # ------------------------------------------------
+    addLesson("Conventions and constants", NULL)
+    h("<h2>Built-in constants</h2>")
+    codeblock("ok = TRUE\nnotOk = FALSE\nnothing = NULL\nnl = CHR(10)\nPRINT TRUE AND NOT FALSE\nPRINT FALSE OR TRUE")
+    h("<h2>Conventions used in every PyBASIC codebase</h2>")
+    h("<ul>"
+      + "<li><b>camelCase</b> for everything you name: <code>runCaptureWorker</code>, <code>cliOut</code>, <code>loadConfig</code>. Built-ins are UPPERCASE (<code>PRINT</code>, <code>LEN</code>, <code>PROCESS_START</code>).</li>"
+      + "<li>A file name ending in <b>w</b> (like <code>todow.txt</code>) selects the browser GUI backend; plain files are console programs.</li>"
+      + "<li>Comments start with <code>#</code> (or REM) and run to the end of the line.</li>"
+      + "<li>Strings use double quotes; <code>&#92;n</code> is a newline escape and <code>&amp;quot;</code> is the quote character itself.</li>"
+      + "<li><code>PRINT a, b</code> prints several values separated by spaces.</li>"
+      + "<li>Dict keys stay strings: <code>S[\"cur\"]</code> - keys are data, not code names.</li></ul>")
+    h("<div class=" + Q("tip") + ">Block structure is always <code>KEYWORD ... END KEYWORD</code>: IF/END IF, FOR/END FOR, WHILE/END WHERE... <code>WHILE</code> and <code>FOR</code> need <b>DO</b> after the condition, and every CREATE block ends with <code>END CREATE</code>.</div>")
+    quizk("Which SUB name follows the PyBASIC convention?", "SUB parseFile()", "SUB parse_file()", "SUB PARSEFILE()", 0,
+          "Code names use camelCase: parseFile, loadConfig, runWorker.")
+    starter("# conventions and constants\nFOR i = 1, 3 DO\n    IF i == 2 THEN\n        PRINT " + Q("middle") + "\n    ELSE\n        PRINT i\n    END IF\nEND FOR\nWHILE FALSE DO\n    PRINT " + Q("never") + "\nEND WHILE\nPRINT TRUE AND NOT FALSE\nPRINT 1 != 2\nSELECT CASE 2\n    CASE 1\n        PRINT " + Q("one") + "\n    CASE 2\n        PRINT " + Q("two") + "\n    CASE ELSE\n        PRINT " + Q("many") + "\nEND SELECT")
+
+    # -------------------------------------- 5
     addLesson("Control flow", NULL)
     h("<p>Classic decisions and loops, with a few PyBASIC rules.</p>")
     codeblock("IF score >= 90 THEN\n    grade = " + Q("A") + "\nELSEIF score >= 80 THEN\n    grade = " + Q("B") + "\nELSE\n    grade = " + Q("C") + "\nEND IF\n\n# one-line form also works:\nIF n < 0 THEN n = 0")
@@ -1327,7 +1429,7 @@ SUB buildLessons()
           "PyBASIC writes: WHILE cond DO ... END WHILE.")
     starter("# Lesson 4 - control flow\nFOR i = 1, 5 DO\n    IF i % 2 == 0 THEN\n        PRINT i, " + Q("even") + "\n    ELSE\n        PRINT i, " + Q("odd") + "\n    END IF\nEND FOR\n\nn = 3\nWHILE n > 0 DO\n    PRINT n\n    n = n - 1\nEND WHILE")
 
-    # ------------------------------------------------ 5
+    # -------------------------------------- 6
     addLesson("SUBs and FUNCTIONs", NULL)
     h("<p><b>SUBs</b> do steps; <b>FUNCTIONs</b> return a value.</p>")
     codeblock("SUB greet(name)\n    PRINT " + Q("Hello, ") + " + name\nEND SUB\n\nFUNCTION add(a, b)\n    RETURN a + b\nEND FUNCTION\n\ngreet(" + Q("Ada") + ")\ntotal = add(2, 3)")
@@ -1341,7 +1443,7 @@ SUB buildLessons()
           0, "Assignments inside a SUB are local; mutating a dict or list acts on the shared object.")
     starter("# Lesson 5 - subs and functions\nS = {" + Q("clicks") + ": 0}\n\nSUB bump()\n    S[" + Q("clicks") + "] = S[" + Q("clicks") + "] + 1\nEND SUB\n\nFUNCTION add(a, b)\n    RETURN a + b\nEND FUNCTION\n\nbump()\nPRINT " + Q("clicks:") + " + str(S[" + Q("clicks") + "])\nPRINT " + Q("add: ") + " + str(add(2, 3))")
 
-    # ------------------------------------------------ 6
+    # -------------------------------------- 7
     addLesson("Classes and objects", NULL)
     h("<p>Classes bundle data and behaviour. The constructor is <b>new</b>; <code>self</code> is injected automatically.</p>")
     codeblock("CLASS Counter\n    count = 0                  # class default\n\n    SUB new(start)\n        self.count = start\n    END SUB\n\n    SUB bump()\n        self.count = self.count + 1\n    END SUB\nEND CLASS\n\nc = Counter(10)\nc.bump()\nPRINT c.count            # 11")

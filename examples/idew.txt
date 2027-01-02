@@ -601,7 +601,7 @@ END FUNCTION
 
 SUB bufferAdd(title, path, text)
     ed2 = docs.ADD_EDITOR(title)
-    ed2.SET_FONT("Courier New", 12)
+    ed2.SET_FONT("Consolas", 15)
     ed2.SET_FOLDING(TRUE)
     ed2.SET_CARET("BLOCK")
     ed2.SET_CURRENT_LINE(TRUE)
